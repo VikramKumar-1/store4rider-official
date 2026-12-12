@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { formatPrice } from "@store4riders/shared-utils";
 import { useAdminLogisticsStats } from "@/core/hooks/useAdminDashboard";
+import { useSyncTracking } from "@/core/hooks/useAdminShipments";
 import { OrderFulfillmentPanel } from "./OrderFulfillmentPanel";
 import { OrderQuickViewModal } from "@/modules/admin-orders/components/OrderQuickViewModal";
 import { ShippingLabelModal } from "./ShippingLabelModal";
@@ -43,6 +44,8 @@ export function AdminLogisticsDashboard() {
   const [selectedQuickViewOrder, setSelectedQuickViewOrder] = useState<any | null>(null);
   const [selectedLabelOrder, setSelectedLabelOrder] = useState<any | null>(null);
   const [selectedTrackingOrder, setSelectedTrackingOrder] = useState<any | null>(null);
+  const [syncingShipmentId, setSyncingShipmentId] = useState<string | null>(null);
+  const syncTrackingMutation = useSyncTracking();
 
   // Debounce search input to avoid lag and re-render thrashing
   useEffect(() => {
@@ -123,18 +126,24 @@ export function AdminLogisticsDashboard() {
     <div className="space-y-6">
       
       {/* Top Warehouse Header */}
-      <div className="bg-slate-900 text-white rounded-2xl p-6 shadow-sm border border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-brand/20 border border-brand/30 text-brand">
-              <Truck className="w-6 h-6" />
-            </div>
-            <div>
-              <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white flex items-center gap-2">
+      <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-slate-800 text-white rounded-2xl px-6 py-5 shadow-md border border-slate-800/90 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center text-amber-400 shadow-inner shrink-0">
+            <Truck className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2.5">
+              <h1 className="text-lg sm:text-xl font-bold tracking-tight text-white">
                 Logistics Dispatch &amp; Tracking
               </h1>
-              
+              <span className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                Live Sync
+              </span>
             </div>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Manage packing, courier AWB assignment, and real-time transit milestones
+            </p>
           </div>
         </div>
 
@@ -143,10 +152,10 @@ export function AdminLogisticsDashboard() {
           <button
             onClick={() => refetch()}
             disabled={isFetching}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 transition-colors shadow-sm disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold border border-white/15 transition-all shadow-xs disabled:opacity-50"
             title="Refresh order list"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? "animate-spin text-amber-400" : ""}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? "animate-spin text-amber-400" : "text-slate-200"}`} />
             <span>{isFetching ? "Updating..." : "Refresh"}</span>
           </button>
         </div>
@@ -159,21 +168,21 @@ export function AdminLogisticsDashboard() {
         <button
           type="button"
           onClick={() => handleFilterChange("NEW")}
-          className={`p-3 rounded-xl border-2 text-left flex flex-col justify-between transition-all ${
+          className={`group p-4 rounded-2xl border text-left flex flex-col justify-between transition-all duration-200 ${
             activeFilter === "NEW"
-              ? "bg-amber-50 border-amber-500 shadow-sm ring-1 ring-amber-500"
-              : "bg-white border-slate-200 hover:border-slate-300 shadow-sm"
+              ? "bg-amber-50/70 border-amber-400 shadow-sm ring-2 ring-amber-400/25"
+              : "bg-white border-slate-200/90 hover:border-slate-300 hover:shadow-md shadow-xs"
           }`}
         >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-amber-800 uppercase tracking-wider">
+          <div className="flex items-center justify-between w-full">
+            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
               To Pack
             </span>
-            <div className="p-1.5 rounded-lg bg-amber-100 text-amber-700">
+            <div className="w-8 h-8 rounded-xl bg-amber-100/80 text-amber-700 flex items-center justify-center group-hover:scale-105 transition-transform">
               <Package className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-xl sm:text-2xl font-black text-slate-900 mt-2 font-mono">
+          <div className="text-2xl font-bold text-slate-900 mt-3 tabular-nums tracking-tight">
             {isLoading ? "-" : newOrdersCount}
           </div>
         </button>
@@ -182,21 +191,21 @@ export function AdminLogisticsDashboard() {
         <button
           type="button"
           onClick={() => handleFilterChange("PACKED")}
-          className={`p-3 rounded-xl border-2 text-left flex flex-col justify-between transition-all ${
+          className={`group p-4 rounded-2xl border text-left flex flex-col justify-between transition-all duration-200 ${
             activeFilter === "PACKED"
-              ? "bg-sky-50 border-sky-500 shadow-sm ring-1 ring-sky-500"
-              : "bg-white border-slate-200 hover:border-slate-300 shadow-sm"
+              ? "bg-sky-50/70 border-sky-400 shadow-sm ring-2 ring-sky-400/25"
+              : "bg-white border-slate-200/90 hover:border-slate-300 hover:shadow-md shadow-xs"
           }`}
         >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-sky-800 uppercase tracking-wider">
+          <div className="flex items-center justify-between w-full">
+            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
               Packed &amp; Ready
             </span>
-            <div className="p-1.5 rounded-lg bg-sky-100 text-sky-700">
+            <div className="w-8 h-8 rounded-xl bg-sky-100/80 text-sky-700 flex items-center justify-center group-hover:scale-105 transition-transform">
               <Package className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-xl sm:text-2xl font-black text-slate-900 mt-2 font-mono">
+          <div className="text-2xl font-bold text-slate-900 mt-3 tabular-nums tracking-tight">
             {isLoading ? "-" : packedOrdersCount}
           </div>
         </button>
@@ -205,21 +214,21 @@ export function AdminLogisticsDashboard() {
         <button
           type="button"
           onClick={() => handleFilterChange("IN_TRANSIT")}
-          className={`p-3 rounded-xl border-2 text-left flex flex-col justify-between transition-all ${
+          className={`group p-4 rounded-2xl border text-left flex flex-col justify-between transition-all duration-200 ${
             activeFilter === "IN_TRANSIT"
-              ? "bg-blue-50 border-blue-500 shadow-sm ring-1 ring-blue-500"
-              : "bg-white border-slate-200 hover:border-slate-300 shadow-sm"
+              ? "bg-blue-50/70 border-blue-400 shadow-sm ring-2 ring-blue-400/25"
+              : "bg-white border-slate-200/90 hover:border-slate-300 hover:shadow-md shadow-xs"
           }`}
         >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-blue-800 uppercase tracking-wider">
+          <div className="flex items-center justify-between w-full">
+            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
               In Transit
             </span>
-            <div className="p-1.5 rounded-lg bg-blue-100 text-blue-700">
+            <div className="w-8 h-8 rounded-xl bg-blue-100/80 text-blue-700 flex items-center justify-center group-hover:scale-105 transition-transform">
               <Truck className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-xl sm:text-2xl font-black text-slate-900 mt-2 font-mono">
+          <div className="text-2xl font-bold text-slate-900 mt-3 tabular-nums tracking-tight">
             {isLoading ? "-" : inTransitCount}
           </div>
         </button>
@@ -228,21 +237,21 @@ export function AdminLogisticsDashboard() {
         <button
           type="button"
           onClick={() => handleFilterChange("DELIVERED")}
-          className={`p-3 rounded-xl border-2 text-left flex flex-col justify-between transition-all ${
+          className={`group p-4 rounded-2xl border text-left flex flex-col justify-between transition-all duration-200 ${
             activeFilter === "DELIVERED"
-              ? "bg-emerald-50 border-emerald-500 shadow-sm ring-1 ring-emerald-500"
-              : "bg-white border-slate-200 hover:border-slate-300 shadow-sm"
+              ? "bg-emerald-50/70 border-emerald-400 shadow-sm ring-2 ring-emerald-400/25"
+              : "bg-white border-slate-200/90 hover:border-slate-300 hover:shadow-md shadow-xs"
           }`}
         >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-emerald-800 uppercase tracking-wider">
+          <div className="flex items-center justify-between w-full">
+            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
               Delivered
             </span>
-            <div className="p-1.5 rounded-lg bg-emerald-100 text-emerald-700">
+            <div className="w-8 h-8 rounded-xl bg-emerald-100/80 text-emerald-700 flex items-center justify-center group-hover:scale-105 transition-transform">
               <CheckCircle2 className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-xl sm:text-2xl font-black text-slate-900 mt-2 font-mono">
+          <div className="text-2xl font-bold text-slate-900 mt-3 tabular-nums tracking-tight">
             {isLoading ? "-" : deliveredCount}
           </div>
         </button>
@@ -251,21 +260,21 @@ export function AdminLogisticsDashboard() {
         <button
           type="button"
           onClick={() => handleFilterChange("ISSUE")}
-          className={`p-3 rounded-xl border-2 text-left flex flex-col justify-between transition-all ${
+          className={`group p-4 rounded-2xl border text-left flex flex-col justify-between transition-all duration-200 ${
             activeFilter === "ISSUE"
-              ? "bg-rose-50 border-rose-500 shadow-sm ring-1 ring-rose-500"
-              : "bg-white border-slate-200 hover:border-slate-300 shadow-sm"
+              ? "bg-rose-50/70 border-rose-400 shadow-sm ring-2 ring-rose-400/25"
+              : "bg-white border-slate-200/90 hover:border-slate-300 hover:shadow-md shadow-xs"
           }`}
         >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-rose-800 uppercase tracking-wider">
+          <div className="flex items-center justify-between w-full">
+            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
               Issues
             </span>
-            <div className="p-1.5 rounded-lg bg-rose-100 text-rose-700">
+            <div className="w-8 h-8 rounded-xl bg-rose-100/80 text-rose-700 flex items-center justify-center group-hover:scale-105 transition-transform">
               <AlertTriangle className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-xl sm:text-2xl font-black text-slate-900 mt-2 font-mono">
+          <div className="text-2xl font-bold text-slate-900 mt-3 tabular-nums tracking-tight">
             {isLoading ? "-" : issuesCount}
           </div>
         </button>
@@ -273,11 +282,11 @@ export function AdminLogisticsDashboard() {
       </div>
 
       {/* Orders Table Container (min-h-[580px] keeps layout 100% stable, zero jump) */}
-      <div className="bg-white border border-slate-200 shadow-sm rounded-2xl overflow-hidden min-h-[580px] flex flex-col justify-between">
+      <div className="bg-white border border-slate-200/90 shadow-sm rounded-2xl overflow-hidden min-h-[580px] flex flex-col justify-between">
         
         {/* Table Search & Status Chips */}
         <div>
-          <div className="p-3 border-b border-slate-200 bg-slate-50/70 flex flex-col xl:flex-row gap-2.5 justify-between items-stretch xl:items-center">
+          <div className="p-3.5 border-b border-slate-200/80 bg-slate-50/50 flex flex-col xl:flex-row gap-3 justify-between items-stretch xl:items-center">
             
             <div className="relative w-full sm:w-64 xl:w-72 shrink-0">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -286,7 +295,7 @@ export function AdminLogisticsDashboard() {
                 placeholder="Search order #, customer, city, AWB..."
                 value={searchInputValue}
                 onChange={(e) => setSearchInputValue(e.target.value)}
-                className="w-full pl-8 pr-7 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-medium focus:outline-none focus:border-brand focus:ring-1 focus:ring-brand shadow-sm"
+                className="w-full pl-8 pr-7 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:border-slate-400 focus:ring-2 focus:ring-slate-900/5 shadow-xs transition-all"
               />
               {searchInputValue && (
                 <button
@@ -607,31 +616,69 @@ export function AdminLogisticsDashboard() {
                               </span>
                             )}
                             {order.whatsappVerificationStatus === "confirmed" && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 whitespace-nowrap">
-                                WA: Confirmed
+                              <span
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap"
+                                title="Customer confirmed this order on WhatsApp"
+                              >
+                                <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                                <span>WhatsApp Confirmed</span>
                               </span>
                             )}
                             {order.whatsappVerificationStatus === "cancelled" && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800 border border-red-200 whitespace-nowrap">
-                                WA: Cancel Req
+                              <span
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap"
+                                title="Customer requested order cancellation on WhatsApp"
+                              >
+                                <AlertTriangle className="w-3 h-3 text-rose-600 shrink-0" />
+                                <span>WhatsApp Cancel Request</span>
                               </span>
                             )}
                             {order.whatsappVerificationStatus === "replied" && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200 whitespace-nowrap">
-                                WA: Replied
+                              <span
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-cyan-50 text-cyan-700 border border-cyan-200 whitespace-nowrap"
+                                title="Customer replied to WhatsApp message"
+                              >
+                                <MessageCircle className="w-3 h-3 text-cyan-600 shrink-0" />
+                                <span>WhatsApp Replied</span>
                               </span>
                             )}
                             {order.whatsappVerificationStatus === "sent" && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200 whitespace-nowrap">
-                                WA: Sent
+                              <span
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-teal-50 text-teal-700 border border-teal-200 whitespace-nowrap"
+                                title="WhatsApp order confirmation message sent to customer"
+                              >
+                                <MessageCircle className="w-3 h-3 text-teal-600 shrink-0" />
+                                <span>WhatsApp Confirm Your Order Message Sent</span>
                               </span>
                             )}
-                            {isPacked && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-800 border border-sky-200 whitespace-nowrap">
-                                <span className="w-1.5 h-1.5 rounded-full bg-sky-500"></span>
-                                Packed &amp; Ready
-                              </span>
-                            )}
+                            {isPacked && (() => {
+                              const shSt = String(order.shipment?.status || "").toUpperCase();
+                              const hasAwb = Boolean(order.shipment?.awb);
+                              const packedLabel =
+                                !hasAwb || shSt === "SHIPMENT_CREATED"
+                                  ? "Sent to Courier"
+                                  : shSt === "READY_TO_SHIP"
+                                  ? "Ready for Pickup"
+                                  : "Courier Assigned";
+                              const badgeClasses =
+                                !hasAwb || shSt === "SHIPMENT_CREATED"
+                                  ? "bg-violet-50 text-violet-700 border-violet-200"
+                                  : shSt === "READY_TO_SHIP"
+                                  ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                                  : "bg-sky-50 text-sky-700 border-sky-200";
+                              const dotColor =
+                                !hasAwb || shSt === "SHIPMENT_CREATED"
+                                  ? "bg-violet-500"
+                                  : shSt === "READY_TO_SHIP"
+                                  ? "bg-indigo-500"
+                                  : "bg-sky-500";
+                              return (
+                                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap ${badgeClasses}`}>
+                                  <span className={`w-1.5 h-1.5 rounded-full ${dotColor}`}></span>
+                                  {packedLabel}
+                                </span>
+                              );
+                            })()}
                             {isInTransit && (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-800 border border-blue-200 whitespace-nowrap">
                                 <span className="w-1.5 h-1.5 rounded-full bg-blue-500"></span>
@@ -678,38 +725,90 @@ export function AdminLogisticsDashboard() {
                               );
                             })()}
 
-                            {order.shipment?.awb ? (
-                              <div className="flex flex-col gap-0.5 mt-0.5">
-                                <div className="flex items-center gap-1">
-                                  <span className="font-bold text-slate-800 uppercase text-[10px] truncate max-w-[80px]">
-                                    {order.shipment.courierName || order.shipment.provider || "Carrier"}
+                            {order.shipment?.awb ? (() => {
+                              const rawProvider = String(order.shipment.provider || "").trim();
+                              const rawCourier = String(order.shipment.courierName || "").trim();
+                              const courierLabel =
+                                rawCourier && rawProvider && rawCourier.toLowerCase() !== rawProvider.toLowerCase()
+                                  ? `${rawProvider.toUpperCase()} · ${rawCourier}`
+                                  : (rawCourier || rawProvider || "Carrier").toUpperCase();
+                              return (
+                                <div className="flex flex-col gap-1 mt-1">
+                                  <span className="text-[10px] font-bold text-slate-600 tracking-wide truncate max-w-[190px]">
+                                    {courierLabel}
                                   </span>
-                                  <span className="font-mono text-[10px] font-semibold text-slate-700 bg-slate-100 px-1 py-0.2 rounded border border-slate-200 truncate max-w-[95px]">
-                                    {order.shipment.awb}
-                                  </span>
+                                  <div className="inline-flex items-center gap-1.5 w-fit bg-slate-50 border border-slate-200/90 rounded-md px-2 py-0.5">
+                                    <span className="text-[10px] font-bold text-slate-400 uppercase">AWB:</span>
+                                    <span className="font-mono text-[11px] font-semibold text-slate-900 select-all">
+                                      {order.shipment.awb}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCopyAwb(order.shipment?.awb)}
+                                      className="text-slate-400 hover:text-slate-700 p-0.5 rounded transition-colors shrink-0"
+                                      title="Copy AWB number"
+                                    >
+                                      <Copy className="w-3 h-3" />
+                                    </button>
+                                  </div>
                                   <button
-                                    onClick={() => handleCopyAwb(order.shipment?.awb)}
-                                    className="text-slate-400 hover:text-slate-700 p-0.5 rounded shrink-0"
-                                    title="Copy AWB number"
+                                    type="button"
+                                    onClick={() => setSelectedTrackingOrder(order)}
+                                    className="text-[11px] font-semibold text-blue-600 hover:text-blue-700 inline-flex items-center gap-1 w-fit group"
+                                    title="View live transit scans"
                                   >
-                                    <Copy className="w-3 h-3" />
+                                    <Truck className="w-3 h-3 text-blue-500 group-hover:translate-x-0.5 transition-transform" />
+                                    <span>Live Tracking</span>
                                   </button>
                                 </div>
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedTrackingOrder(order)}
-                                  className="text-[10px] font-bold text-blue-600 hover:text-blue-800 hover:underline flex items-center gap-0.5"
-                                  title="View live transit scans"
-                                >
-                                  <Truck className="w-2.5 h-2.5 text-blue-600" />
-                                  <span>Live Tracking</span>
-                                </button>
-                              </div>
-                            ) : (
-                              <span className="text-[10px] text-slate-400 font-medium">
-                                AWB Pending
-                              </span>
-                            )}
+                              );
+                            })() : (() => {
+                              const pendingShipmentId = order.shipment
+                                ? String((order.shipment as any)._id || order.shipment.id || "")
+                                : "";
+                              const pendingProvider = order.shipment?.provider
+                                ? String(order.shipment.provider).toUpperCase()
+                                : "";
+                              return (
+                                <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                  <span className="inline-flex items-center gap-1 text-[10px] text-slate-500 font-semibold whitespace-nowrap">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
+                                    {pendingProvider ? `${pendingProvider} · No AWB` : "No AWB"}
+                                  </span>
+                                  {pendingShipmentId && (
+                                    <button
+                                      type="button"
+                                      disabled={syncingShipmentId === pendingShipmentId}
+                                      onClick={() => {
+                                        setSyncingShipmentId(pendingShipmentId);
+                                        syncTrackingMutation.mutate(pendingShipmentId, {
+                                          onSuccess: (synced: any) => {
+                                            const syncToastId = `shipment-live-${pendingShipmentId}`;
+                                            if (synced?.awb) {
+                                              toast.success(`AWB ${synced.awb} synced!`, { id: syncToastId });
+                                            } else {
+                                              toast.info(synced?.message || "AWB not assigned in courier dashboard yet.", { id: syncToastId });
+                                            }
+                                            refetch();
+                                          },
+                                          onError: (err: any) => {
+                                            toast.error(err?.response?.data?.error || err?.response?.data?.message || err?.message || "Failed to sync AWB", {
+                                              id: `shipment-live-${pendingShipmentId}`,
+                                            });
+                                          },
+                                          onSettled: () => setSyncingShipmentId(null),
+                                        });
+                                      }}
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white hover:bg-blue-50 text-blue-600 border border-slate-200 hover:border-blue-200 text-[10px] font-semibold transition-all disabled:opacity-50 whitespace-nowrap shrink-0 shadow-xs"
+                                      title="Sync AWB and tracking from courier dashboard"
+                                    >
+                                      <RefreshCw className={`w-2.5 h-2.5 ${syncingShipmentId === pendingShipmentId ? "animate-spin" : ""}`} />
+                                      <span>Sync</span>
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </div>
                         </td>
 

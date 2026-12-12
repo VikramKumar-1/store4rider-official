@@ -4,6 +4,10 @@ import { useEffect, useState, useRef } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { CheckCircleIcon, XCircleIcon } from "@heroicons/react/24/solid";
 import Button from "@/components/ui/Button";
+import {
+  publishPaymentWindowResult,
+  isManagedGatewayWindow,
+} from "@/core/utils/paymentSubmit";
 
 export const CheckoutCallbackModule = () => {
   const searchParams = useSearchParams();
@@ -21,6 +25,36 @@ export const CheckoutCallbackModule = () => {
   const isFailed = status === "failed" || status === "failure";
   const isSuccess = status === "success";
   const isVerifying = status === "pending" || status === "verifying";
+
+  // Notify parent checkout Control Tower if this callback landed inside the managed gateway popup window
+  useEffect(() => {
+    const resolvedStatus = isSuccess
+      ? "success"
+      : isCancelled
+      ? "cancelled"
+      : isFailed
+      ? "failed"
+      : isVerifying
+      ? "verifying"
+      : orderId
+      ? "verifying"
+      : "failed";
+    publishPaymentWindowResult({
+      status: resolvedStatus,
+      orderId: orderId || undefined,
+      guestToken: guestToken || undefined,
+    });
+    if (isManagedGatewayWindow()) {
+      const closeTimer = setTimeout(() => {
+        try {
+          window.close();
+        } catch {
+          // Browser prevented auto-close; callback page still redirects cleanly below
+        }
+      }, 250);
+      return () => clearTimeout(closeTimer);
+    }
+  }, [isSuccess, isCancelled, isFailed, isVerifying, orderId, guestToken]);
 
   useEffect(() => {
     timerRef.current = setInterval(() => {

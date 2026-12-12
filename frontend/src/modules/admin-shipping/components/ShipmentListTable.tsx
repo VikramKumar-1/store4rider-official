@@ -130,11 +130,27 @@ export const ShipmentListTable = () => {
         </span>
       );
     }
-    if (["READY_TO_SHIP", "AWB_ASSIGNED", "SHIPMENT_CREATED"].includes(s)) {
+    if (s === "READY_TO_SHIP") {
+      return (
+        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 whitespace-nowrap">
+          <span className="w-1.5 h-1.5 rounded-full bg-indigo-500"></span>
+          Ready for Pickup
+        </span>
+      );
+    }
+    if (s === "AWB_ASSIGNED") {
       return (
         <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-800 border border-sky-200 whitespace-nowrap">
           <span className="w-1.5 h-1.5 rounded-full bg-sky-500"></span>
-          Packed &amp; Ready
+          Courier Assigned
+        </span>
+      );
+    }
+    if (s === "SHIPMENT_CREATED") {
+      return (
+        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-50 text-violet-700 border border-violet-200 whitespace-nowrap">
+          <span className="w-1.5 h-1.5 rounded-full bg-violet-500"></span>
+          Sent to Courier
         </span>
       );
     }

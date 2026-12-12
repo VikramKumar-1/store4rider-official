@@ -305,6 +305,15 @@ export class OrderService {
           amount: existingOrder.pricing.total,
           orderNumber: existingOrder.orderNumber,
           paymentMethod: existingOrder.paymentMethod,
+          orderStatus: existingOrder.status,
+          ...(!userId && !existingOrder.userId
+            ? {
+                guestOrderToken: signGuestOrderToken(
+                  existingOrder.gatewayOrderId || existingOrder.orderNumber,
+                  (existingOrder as any).guestEmail || existingOrder.shippingAddress?.email
+                ),
+              }
+            : {}),
         };
       }
     }
@@ -881,6 +890,7 @@ export class OrderService {
             amount: existingOrder.pricing.total,
             orderNumber: existingOrder.orderNumber,
             paymentMethod: existingOrder.paymentMethod,
+            orderStatus: existingOrder.status,
             ...(!userId && !existingOrder.userId
               ? {
                   guestOrderToken: signGuestOrderToken(
@@ -1699,59 +1709,83 @@ export class OrderService {
     let failureReason: string | undefined = undefined;
 
     if (gateway === "payu") {
-      const rawTransObj = liveStatus?.transaction_details?.[gatewayOrderId];
-      const transObj = typeof rawTransObj === "object" && rawTransObj !== null ? rawTransObj : null;
-
-      if (!transObj) {
-        // PayU returns "Not Found" when customer left PayU / pressed Back without initiating a transaction
-        isNotInitiated = true;
+      const payuMsgLower = String(liveStatus?.msg || "").trim().toLowerCase();
+      if (
+        !liveStatus ||
+        (liveStatus?.status === 0 &&
+          !liveStatus?.transaction_details &&
+          !payuMsgLower.includes("not found"))
+      ) {
+        isPending = true;
       } else {
-        const rawStatus = String(transObj?.status || "").trim().toLowerCase();
-        const rawUnmapped = String(transObj?.unmappedstatus || "").trim().toLowerCase();
-        const errMsg = String(transObj?.error_Message || transObj?.field9 || "").trim();
-        const errLower = errMsg.toLowerCase();
+        const rawTransObj = liveStatus?.transaction_details?.[gatewayOrderId];
+        const transObj = typeof rawTransObj === "object" && rawTransObj !== null ? rawTransObj : null;
 
-        const pendingSet = new Set(["pending", "initiated", "in progress", "in_progress", "auth"]);
-        const cancelledUnmappedSet = new Set([
-          "usercancelled",
-          "user_cancelled",
-          "user cancelled",
-          "cancelled",
-          "canceled",
-          "cancel",
-          "dropped",
-          "bounced",
-          "abandoned",
-          "auto_cancelled",
-        ]);
-        isSuccess = rawStatus === "success" || rawUnmapped === "captured";
-        isCancelled =
-          !isSuccess &&
-          (cancelledUnmappedSet.has(rawUnmapped) ||
-            rawUnmapped.includes("cancel") ||
-            rawStatus === "cancel" ||
-            rawStatus === "cancelled" ||
-            rawStatus === "canceled" ||
-            rawStatus === "dropped" ||
-            rawStatus === "bounced" ||
-            rawStatus === "aborted" ||
-            errLower.includes("cancel") ||
-            errLower.includes("dropped") ||
-            errLower.includes("abandoned"));
-        isPending = !isSuccess && !isCancelled && (rawStatus === "pending" || pendingSet.has(rawUnmapped));
-        gatewayPaymentId = transObj?.mihpayid || "";
+        if (!transObj) {
+          // PayU returns "Not Found" when customer left PayU / pressed Back without initiating a transaction
+          isNotInitiated = true;
+        } else {
+          const rawStatus = String(transObj?.status || "").trim().toLowerCase();
+          const rawUnmapped = String(transObj?.unmappedstatus || "").trim().toLowerCase();
+          const errMsg = String(transObj?.error_Message || transObj?.field9 || "").trim();
+          const errLower = errMsg.toLowerCase();
 
-        if (isSuccess && expectedAmount && transObj?.amt !== undefined && transObj?.amt !== "") {
-          const paidAmt = parseFloat(String(transObj.amt));
-          if (!isNaN(paidAmt) && Math.round(paidAmt * 100) < Math.round(expectedAmount * 100)) {
-            logger.error(`PayU sync amount mismatch for ${gatewayOrderId}: expected ${expectedAmount}, got ${paidAmt}`);
-            isSuccess = false;
-            isPending = false;
-            failureReason = "Amount mismatch detected";
+          const pendingSet = new Set(["pending", "in progress", "in_progress", "auth"]);
+          const cancelledUnmappedSet = new Set([
+            "usercancelled",
+            "user_cancelled",
+            "user cancelled",
+            "cancelled",
+            "canceled",
+            "cancel",
+            "dropped",
+            "bounced",
+            "abandoned",
+            "auto_cancelled",
+          ]);
+          isSuccess = rawStatus === "success" || rawUnmapped === "captured";
+          isCancelled =
+            !isSuccess &&
+            (cancelledUnmappedSet.has(rawUnmapped) ||
+              rawUnmapped.includes("cancel") ||
+              rawStatus === "cancel" ||
+              rawStatus === "cancelled" ||
+              rawStatus === "canceled" ||
+              rawStatus === "dropped" ||
+              rawStatus === "bounced" ||
+              rawStatus === "aborted" ||
+              errLower.includes("cancel") ||
+              errLower.includes("dropped") ||
+              errLower.includes("abandoned"));
+          const hasPaymentInstrument = Boolean(
+            String(transObj?.mode || "").trim() ||
+              String(transObj?.PG_TYPE || "").trim() ||
+              String(transObj?.bank_ref_num || "").trim()
+          );
+          isNotInitiated =
+            !isSuccess &&
+            !isCancelled &&
+            (rawUnmapped === "initiated" ||
+              (rawStatus === "pending" && !rawUnmapped && !hasPaymentInstrument));
+          isPending =
+            !isSuccess &&
+            !isCancelled &&
+            !isNotInitiated &&
+            (rawStatus === "pending" || pendingSet.has(rawUnmapped));
+          gatewayPaymentId = transObj?.mihpayid || "";
+
+          if (isSuccess && expectedAmount && transObj?.amt !== undefined && transObj?.amt !== "") {
+            const paidAmt = parseFloat(String(transObj.amt));
+            if (!isNaN(paidAmt) && Math.round(paidAmt * 100) < Math.round(expectedAmount * 100)) {
+              logger.error(`PayU sync amount mismatch for ${gatewayOrderId}: expected ${expectedAmount}, got ${paidAmt}`);
+              isSuccess = false;
+              isPending = false;
+              failureReason = "Amount mismatch detected";
+            }
           }
-        }
-        if (!isSuccess && !isPending && !isCancelled && errMsg && errLower !== "no error") {
-          failureReason = errMsg;
+          if (!isSuccess && !isPending && !isCancelled && errMsg && errLower !== "no error") {
+            failureReason = errMsg;
+          }
         }
       }
     } else if (gateway === "ccavenue") {
@@ -1776,6 +1810,7 @@ export class OrderService {
       isNotInitiated =
         !isSuccess &&
         (ccStatus === "not_initiated" ||
+          ccStatus === "initiated" ||
           (ccStatus === "unknown" &&
             (ccErrCode === "51313" ||
               ccErrCode === "51308" ||
@@ -1799,7 +1834,6 @@ export class OrderService {
         !isCancelled &&
         (!ccStatus ||
           ccStatus === "awaited" ||
-          ccStatus === "initiated" ||
           ccStatus === "pending" ||
           ccStatus === "timeout" ||
           ccStatus === "unknown" ||
@@ -1835,7 +1869,8 @@ export class OrderService {
         snapStatus === "authorized" ||
         snapStatus === "captured";
       isNotInitiated =
-        !isSuccess && (snapStatus === "not_initiated" || snapStatus === "not_found");
+        !isSuccess &&
+        (snapStatus === "not_initiated" || snapStatus === "not_found" || snapStatus === "initiated");
       isCancelled =
         !isSuccess &&
         !isNotInitiated &&
@@ -1852,7 +1887,6 @@ export class OrderService {
         !isCancelled &&
         (!snapStatus ||
           snapStatus === "pending" ||
-          snapStatus === "initiated" ||
           snapStatus === "in_progress" ||
           snapStatus === "in progress" ||
           snapStatus === "processing" ||
@@ -4575,6 +4609,84 @@ export class OrderService {
     } catch {}
 
     return updatedOrder;
+  }
+
+  private static isReconcilingRecentPayments = false;
+
+  /**
+   * Fast background S2S reconciliation for recent pending_payment orders & exchange-fee payments (90s to 30m old).
+   * Prevents customers who got stuck on gateway relay pages (e.g. PayU newResponse) or lost network
+   * from waiting 30+ minutes for order confirmation.
+   */
+  static async reconcileRecentPendingPayments(): Promise<{ checked: number; confirmed: number }> {
+    const metrics = { checked: 0, confirmed: 0 };
+    if (this.isReconcilingRecentPayments) {
+      return metrics;
+    }
+
+    this.isReconcilingRecentPayments = true;
+    try {
+      const now = Date.now();
+      const thirtyMinutesAgo = new Date(now - 30 * 60 * 1000);
+      const ninetySecondsAgo = new Date(now - 90 * 1000);
+
+      if (typeof OrderRepository.findRecentPendingGatewayOrders === "function") {
+        const recentOrders = await OrderRepository.findRecentPendingGatewayOrders(
+          thirtyMinutesAgo,
+          ninetySecondsAgo,
+          25
+        );
+        for (const pendingOrder of recentOrders) {
+          const orderRef =
+            pendingOrder.orderNumber ||
+            pendingOrder.gatewayOrderId ||
+            String((pendingOrder as any)._id || pendingOrder.id || "");
+          if (!orderRef) continue;
+          metrics.checked++;
+          try {
+            const syncResult = await this.syncPaymentStatus(orderRef);
+            if (syncResult?.isConfirmed) {
+              metrics.confirmed++;
+            }
+          } catch {
+            // Non-blocking: continue reconciling remaining pending orders
+          }
+        }
+      }
+
+      if (typeof PaymentRepository.findRecentPendingExchangeFeePayments === "function") {
+        const recentFeePayments = await PaymentRepository.findRecentPendingExchangeFeePayments(
+          thirtyMinutesAgo,
+          ninetySecondsAgo,
+          25
+        );
+        for (const feePayment of recentFeePayments) {
+          const gwOrderId = feePayment.gatewayOrderId;
+          if (!gwOrderId) continue;
+          metrics.checked++;
+          try {
+            const syncResult = await this.syncPaymentStatus(gwOrderId);
+            if (syncResult?.isConfirmed) {
+              metrics.confirmed++;
+            }
+          } catch {
+            // Non-blocking: continue reconciling remaining exchange fee payments
+          }
+        }
+      }
+
+      if (metrics.confirmed > 0) {
+        logger.info(
+          `Fast pending-payment reconciliation complete: checked=${metrics.checked}, confirmed=${metrics.confirmed}`
+        );
+      }
+      return metrics;
+    } catch (error: any) {
+      logger.error("Failed to run fast pending-payment reconciliation", { error: error?.message });
+      return metrics;
+    } finally {
+      this.isReconcilingRecentPayments = false;
+    }
   }
 
   static async cleanupAbandonedOrders(): Promise<number> {

@@ -159,6 +159,7 @@ export function useResetPassword(options?: { scope?: "admin" | "customer"; redir
 export function useResetPasswordWithOtp(options?: {
   scope?: "admin" | "customer";
   redirectTo?: string;
+  disableRedirect?: boolean;
 }) {
   const router = useRouter();
   const scope: "admin" | "customer" = options?.scope || "customer";
@@ -174,7 +175,9 @@ export function useResetPasswordWithOtp(options?: {
     },
     onSuccess: () => {
       toast.success("Password reset successfully. You can now log in.");
-      router.push(options?.redirectTo || (scope === "admin" ? getAdminLoginPath() : "/login"));
+      if (!options?.disableRedirect) {
+        router.push(options?.redirectTo || (scope === "admin" ? getAdminLoginPath() : "/login"));
+      }
     },
     onError: (error: any) => {
       toast.error(

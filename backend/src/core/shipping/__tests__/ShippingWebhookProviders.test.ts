@@ -176,4 +176,57 @@ describe("Shipping Webhook Auth, Aliases & Edge Cases", () => {
       expect(sentPayload.order_items[1]).not.toHaveProperty("hsn");
     });
   });
+
+  describe("Tracking parsing across Shiprocket, Delhivery, and Xpressbees", () => {
+    it("handles Xpressbees object response.data.data.history and Delhivery Scan status safely", async () => {
+      (ENV as any).XPRESSBEES_API_KEY = "xb_test_key";
+      (ENV as any).DELHIVERY_API_KEY = "dlv_test_key";
+
+      const getSpy = vi.spyOn(shippingApiClient, "shippingGet");
+
+      getSpy.mockResolvedValueOnce({
+        data: {
+          data: {
+            current_status: "In Transit",
+            expected_delivery: "2026-12-15",
+            history: [
+              { status: "Manifested", location: "Pune", timestamp: "2026-12-11T08:00:00Z", remark: "Manifested" },
+              { status: "In Transit", location: "Mumbai", timestamp: "2026-12-12T10:00:00Z", remark: "Reached Hub" },
+            ],
+          },
+        },
+      } as any);
+
+      const xb = new XpressbeesProvider();
+      const xbTrack = await xb.getTrackingInfo("XB12345");
+      expect(xbTrack.success).toBe(true);
+      expect(xbTrack.currentStatus).toBe("In Transit");
+      expect(xbTrack.events).toHaveLength(2);
+      expect(xbTrack.events[0].location).toBe("Mumbai");
+
+      getSpy.mockResolvedValueOnce({
+        data: {
+          ShipmentData: [
+            {
+              Shipment: {
+                Status: { Status: "Out for Delivery" },
+                ExpectedDeliveryDate: "2026-12-13",
+                Scans: [
+                  { ScanDetail: { ScanType: "UD", Scan: "In Transit", ScannedLocation: "Hub A", ScanDateTime: "2026-12-11T10:00:00Z", Instructions: "In transit" } },
+                  { ScanDetail: { ScanType: "UD", Scan: "Out for Delivery", ScannedLocation: "Hub B", ScanDateTime: "2026-12-12T09:00:00Z", Instructions: "OFD" } },
+                ],
+              },
+            },
+          ],
+        },
+      } as any);
+
+      const dlv = new DelhiveryProvider();
+      const dlvTrack = await dlv.getTrackingInfo("DLV12345");
+      expect(dlvTrack.success).toBe(true);
+      expect(dlvTrack.currentStatus).toBe("Out for Delivery");
+      expect(dlvTrack.events[0].providerStatus).toBe("Out for Delivery");
+      expect(dlvTrack.events[0].location).toBe("Hub B");
+    });
+  });
 });

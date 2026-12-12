@@ -45,6 +45,14 @@ import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
 import { usePayExchangeFee } from "@/core/hooks/useOrderActions";
 import { useOrderShipments } from "@/core/hooks/useShipments";
 import { DirectUpiModal } from "@/modules/checkout/components/DirectUpiModal";
+import {
+  publishPaymentWindowResult,
+  subscribePaymentWindowResult,
+  isManagedGatewayWindow,
+  getActiveGatewaySession,
+  setActiveGatewaySession,
+  clearPendingPaymentOrder,
+} from "@/core/utils/paymentSubmit";
 
 function getOrderHeaderBadge(status: string = "") {
   switch (status.toLowerCase()) {
@@ -166,6 +174,16 @@ export function OrderDetails({ orderId }: { orderId: string }) {
   const loadedOrderStatus = data?.data?.status ? String(data.data.status).toLowerCase() : "";
   const loadedOrderRef = data?.data?.orderNumber || data?.data?._id || data?.data?.id || "";
   const autoSyncedPendingOrderRef = React.useRef<string | null>(null);
+  const feePollTimerRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (feePollTimerRef.current) {
+        clearInterval(feePollTimerRef.current);
+        feePollTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // One-time silent reconciliation when customer opens a pending_payment order (e.g. after mobile app/tab kill)
   useEffect(() => {
@@ -185,12 +203,30 @@ export function OrderDetails({ orderId }: { orderId: string }) {
       .catch(() => {});
   }, [loadedOrderRef, loadedOrderStatus, orderId, queryClient]);
 
-  // Handle gateway redirect callback toast (?exchangeFeePaid=true|false|pending)
+  // Handle gateway redirect callback toast (?exchangeFeePaid=true|false|pending) & popup Control Tower sync
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     const feeParam = params.get("exchangeFeePaid");
+    if (feeParam === "true" || feeParam === "false" || feeParam === "pending") {
+      publishPaymentWindowResult({
+        status: feeParam === "true" ? "success" : feeParam === "pending" ? "pending" : "failed",
+        orderId,
+        isExchangeFee: true,
+      });
+      if (isManagedGatewayWindow()) {
+        const closeTimer = setTimeout(() => {
+          try {
+            window.close();
+          } catch {
+            // Browser blocked auto-close; popup renders normal order details view cleanly
+          }
+        }, 250);
+        return () => clearTimeout(closeTimer);
+      }
+    }
     if (feeParam === "true") {
+      clearPendingPaymentOrder();
       toast.success("Exchange shipping fee paid successfully! Your replacement is queued for dispatch.");
       queryClient.invalidateQueries({ queryKey: ["order", orderId] });
       queryClient.invalidateQueries({ queryKey: ["orders"] });
@@ -208,6 +244,7 @@ export function OrderDetails({ orderId }: { orderId: string }) {
         .post("/orders/sync-payment", { orderId: loadedExchangeGatewayOrderId })
         .then((res) => {
           if (res.data?.data?.isConfirmed) {
+            clearPendingPaymentOrder();
             toast.success("Exchange shipping fee verified! Your replacement is queued for dispatch.");
             queryClient.invalidateQueries({ queryKey: ["order", orderId] });
             queryClient.invalidateQueries({ queryKey: ["orders"] });
@@ -220,10 +257,41 @@ export function OrderDetails({ orderId }: { orderId: string }) {
           window.history.replaceState(null, "", window.location.pathname);
         });
     } else if (feeParam === "false") {
+      clearPendingPaymentOrder();
       toast.error("Exchange shipping fee payment was cancelled or failed. Please try again.");
       window.history.replaceState(null, "", window.location.pathname);
     }
   }, [orderId, queryClient, loadedExchangeGatewayOrderId, isLoading]);
+
+  // Listen for popup completion events for exchange-fee payments so parent OrderDetails updates automatically
+  useEffect(() => {
+    const unsubscribe = subscribePaymentWindowResult((msg) => {
+      if (!msg.isExchangeFee) return;
+      setActiveGatewaySession(null);
+      if (msg.status === "success") {
+        clearPendingPaymentOrder();
+        toast.success("Exchange shipping fee paid successfully! Your replacement is queued for dispatch.");
+      } else if (msg.status === "pending" || msg.status === "verifying") {
+        if (loadedExchangeGatewayOrderId) {
+          void apiClient
+            .post("/orders/sync-payment", { orderId: loadedExchangeGatewayOrderId })
+            .then((res) => {
+              if (res.data?.data?.isConfirmed) {
+                clearPendingPaymentOrder();
+                toast.success("Exchange shipping fee verified! Your replacement is queued for dispatch.");
+              }
+            })
+            .catch(() => {});
+        }
+      } else if (msg.status === "failed" || msg.status === "cancelled") {
+        clearPendingPaymentOrder();
+        toast.error("Exchange shipping fee payment was cancelled or failed. Please try again.");
+      }
+      queryClient.invalidateQueries({ queryKey: ["order", orderId] });
+      queryClient.invalidateQueries({ queryKey: ["orders"] });
+    });
+    return unsubscribe;
+  }, [orderId, queryClient, loadedExchangeGatewayOrderId]);
 
   const availableFeeGateways = React.useMemo(() => {
     const enabled = Array.isArray(publicSettings?.enabledGateways) ? publicSettings.enabledGateways : [];
@@ -384,6 +452,60 @@ export function OrderDetails({ orderId }: { orderId: string }) {
               payeeName: gw.payeeName,
               payeeVpa: gw.payeeVpa,
             });
+          } else {
+            const session = getActiveGatewaySession();
+            const feeRef = res?.gatewayOrderId || res?.orderNumber;
+            if (session?.mode === "window" && session.windowRef && feeRef) {
+              toast.info("Complete the exchange fee payment in the opened window. This page will sync automatically.");
+              const gwWin = session.windowRef;
+              let pollCount = 0;
+              if (feePollTimerRef.current) {
+                clearInterval(feePollTimerRef.current);
+              }
+              feePollTimerRef.current = setInterval(async () => {
+                pollCount++;
+                if (pollCount > 45 || gwWin.closed) {
+                  if (feePollTimerRef.current) {
+                    clearInterval(feePollTimerRef.current);
+                    feePollTimerRef.current = null;
+                  }
+                  setActiveGatewaySession(null);
+                  try {
+                    const syncRes = await apiClient.post("/orders/sync-payment", { orderId: feeRef });
+                    if (syncRes.data?.data?.isConfirmed) {
+                      clearPendingPaymentOrder();
+                      toast.success("Exchange shipping fee verified! Your replacement is queued for dispatch.");
+                    }
+                  } catch {
+                    // Non-blocking
+                  }
+                  queryClient.invalidateQueries({ queryKey: ["order", orderId] });
+                  queryClient.invalidateQueries({ queryKey: ["orders"] });
+                  return;
+                }
+                if (pollCount % 2 === 0) {
+                  try {
+                    const syncRes = await apiClient.post("/orders/sync-payment", { orderId: feeRef });
+                    if (syncRes.data?.data?.isConfirmed) {
+                      if (feePollTimerRef.current) {
+                        clearInterval(feePollTimerRef.current);
+                        feePollTimerRef.current = null;
+                      }
+                      setActiveGatewaySession(null);
+                      clearPendingPaymentOrder();
+                      try {
+                        if (!gwWin.closed) gwWin.close();
+                      } catch {}
+                      toast.success("Exchange shipping fee verified! Your replacement is queued for dispatch.");
+                      queryClient.invalidateQueries({ queryKey: ["order", orderId] });
+                      queryClient.invalidateQueries({ queryKey: ["orders"] });
+                    }
+                  } catch {
+                    // Keep polling silently
+                  }
+                }
+              }, 2000);
+            }
           }
         },
       }

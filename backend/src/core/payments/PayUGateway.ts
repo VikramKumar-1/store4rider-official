@@ -16,7 +16,6 @@ function timingSafeCompare(a?: string, b?: string): boolean {
 
 const PENDING_UNMAPPED_STATUSES = new Set([
   "pending",
-  "initiated",
   "in progress",
   "in_progress",
   "auth",

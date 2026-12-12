@@ -15,6 +15,8 @@ import {
   ExclamationCircleIcon
 } from "@heroicons/react/24/outline";
 import { useOrderShipments } from "@/core/hooks/useShipments";
+import { useSyncTracking } from "@/core/hooks/useAdminShipments";
+import { formatTrackingEventDisplay } from "@/modules/order-tracking/utils/formatTrackingEvent";
 
 interface AdminTrackingModalProps {
   order: any;
@@ -41,6 +43,7 @@ export const AdminTrackingModal: React.FC<AdminTrackingModalProps> = ({ order, o
 
   // Fetch live shipment events from backend unconditionally
   const { data: shipments, isLoading, isFetching, refetch } = useOrderShipments(orderId);
+  const syncTrackingMutation = useSyncTracking();
 
   if (!mounted || typeof document === "undefined" || !order) return null;
 
@@ -65,6 +68,7 @@ export const AdminTrackingModal: React.FC<AdminTrackingModalProps> = ({ order, o
   }
 
   const isRto = rawStatus.includes("rto") || rawStatus.includes("returned");
+  const isCancelled = rawStatus.includes("cancel");
   const isFailed = rawStatus.includes("issue") || rawStatus.includes("failed");
 
   // Customer Destination
@@ -112,7 +116,9 @@ export const AdminTrackingModal: React.FC<AdminTrackingModalProps> = ({ order, o
                   Live Tracking • Order #{orderNum}
                 </h2>
                 <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider ${
-                  currentStep === 5
+                  isCancelled
+                    ? "bg-rose-100 text-rose-800 border border-rose-200"
+                    : currentStep === 5
                     ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
                     : currentStep === 4
                     ? "bg-indigo-100 text-indigo-800 border border-indigo-200"
@@ -122,7 +128,13 @@ export const AdminTrackingModal: React.FC<AdminTrackingModalProps> = ({ order, o
                     ? "bg-amber-100 text-amber-800 border border-amber-200"
                     : "bg-sky-100 text-sky-800 border border-sky-200"
                 }`}>
-                  {isRto ? "Return to Origin (RTO)" : isFailed ? "Delivery Issue" : steps[currentStep - 1]?.title || "Processing"}
+                  {isCancelled
+                    ? "Cancelled"
+                    : isRto
+                    ? "Return to Origin (RTO)"
+                    : isFailed
+                    ? "Delivery Issue"
+                    : steps[currentStep - 1]?.title || "Processing"}
                 </span>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -134,12 +146,22 @@ export const AdminTrackingModal: React.FC<AdminTrackingModalProps> = ({ order, o
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => refetch()}
-              disabled={isFetching}
+              onClick={async () => {
+                const shipmentId = activeShipment?._id || activeShipment?.id;
+                if (shipmentId) {
+                  try {
+                    await syncTrackingMutation.mutateAsync(String(shipmentId));
+                  } catch {
+                    // Fallback to refetching stored DB tracking if courier API is temporarily unavailable
+                  }
+                }
+                refetch();
+              }}
+              disabled={isFetching || syncTrackingMutation.isPending}
               className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors"
-              title="Refresh tracking status"
+              title="Refresh live tracking from courier"
             >
-              <ArrowPathIcon className={`w-4 h-4 ${isFetching ? "animate-spin text-brand" : ""}`} />
+              <ArrowPathIcon className={`w-4 h-4 ${isFetching || syncTrackingMutation.isPending ? "animate-spin text-brand" : ""}`} />
             </button>
             <button
               type="button"
@@ -280,30 +302,66 @@ export const AdminTrackingModal: React.FC<AdminTrackingModalProps> = ({ order, o
               </div>
             ) : (
               <div className="space-y-3 relative before:absolute before:left-2 before:top-2 before:bottom-2 before:w-0.5 before:bg-slate-200">
-                {events.map((ev: any, idx: number) => (
-                  <div key={idx} className="flex items-start gap-3 relative pl-6">
-                    <div className="w-2.5 h-2.5 rounded-full bg-blue-600 absolute left-1 top-1.5 ring-4 ring-white" />
-                    <div className="bg-slate-50 border border-slate-100 rounded-lg p-2.5 w-full">
-                      <div className="flex justify-between items-start gap-2">
-                        <span className="font-bold text-xs text-slate-900 capitalize">
-                          {ev.status?.replace(/_/g, " ") || ev.activity || "In Transit"}
-                        </span>
-                        <span className="text-[10px] font-mono text-slate-500 shrink-0">
-                          {ev.timestamp ? format(new Date(ev.timestamp), "dd MMM, hh:mm a") : "-"}
-                        </span>
+                {events.map((ev: any, idx: number) => {
+                  const isLatest = idx === 0;
+                  const { stageTag, headline, detail, location, isIssue, isDelivered } = formatTrackingEventDisplay(ev);
+
+                  const dotClass = isIssue
+                    ? "bg-amber-500 ring-4 ring-amber-100"
+                    : isDelivered
+                    ? "bg-emerald-500 ring-4 ring-emerald-100"
+                    : isLatest
+                    ? "bg-blue-600 ring-4 ring-blue-100"
+                    : "bg-slate-300 ring-4 ring-white";
+
+                  const cardClass = isIssue
+                    ? "bg-amber-50/70 border-amber-200"
+                    : isLatest
+                    ? "bg-blue-50/40 border-blue-200"
+                    : "bg-slate-50 border-slate-100";
+
+                  return (
+                    <div key={idx} className="flex items-start gap-3 relative pl-6">
+                      <div className={`w-2.5 h-2.5 rounded-full absolute left-1 top-2 ${dotClass}`} />
+                      <div className={`border rounded-xl p-3 w-full transition-colors ${cardClass}`}>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {isLatest && (
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-wider bg-blue-600 text-white">
+                                Latest
+                              </span>
+                            )}
+                            {isIssue && (
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-300">
+                                Action Needed
+                              </span>
+                            )}
+                            {stageTag && stageTag.toLowerCase() !== headline.toLowerCase() && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-white text-slate-600 border border-slate-200">
+                                {stageTag}
+                              </span>
+                            )}
+                            <span className="font-bold text-xs text-slate-900">
+                              {headline}
+                            </span>
+                          </div>
+                          <span className="text-[10px] font-mono font-semibold text-slate-500 shrink-0">
+                            {ev.timestamp ? format(new Date(ev.timestamp), "dd MMM, hh:mm a") : "-"}
+                          </span>
+                        </div>
+                        {location && (
+                          <p className="text-[11px] text-slate-600 mt-1 flex items-center gap-1 font-medium">
+                            <MapPinIcon className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span>{location}</span>
+                          </p>
+                        )}
+                        {detail && (
+                          <p className="text-[11px] text-slate-500 mt-0.5">{detail}</p>
+                        )}
                       </div>
-                      {ev.location && (
-                        <p className="text-[11px] text-slate-600 mt-0.5 flex items-center gap-1 font-medium">
-                          <MapPinIcon className="w-3 h-3 text-slate-400 shrink-0" />
-                          <span>{ev.location}</span>
-                        </p>
-                      )}
-                      {ev.description && ev.description !== ev.status && (
-                        <p className="text-[11px] text-slate-500 mt-0.5">{ev.description}</p>
-                      )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

@@ -76,22 +76,30 @@ export class XpressbeesProvider implements ShippingProvider {
 
     try {
       const response = await shippingPost(`${this.baseUrl}/shipments`, payload, { headers });
-      const data = response.data.data;
-      
-      if (!response.data.status) {
-        throw new AppError(response.data.message || "Failed to create Xpressbees shipment", 400);
+      const data = response.data?.data || response.data;
+
+      if (response.data?.status === false) {
+        throw new AppError(response.data?.message || "Failed to create Xpressbees shipment", 400);
       }
+
+      const awb = (data?.awb_number || data?.awb || data?.tracking_id || "").toString().trim() || undefined;
+      const shipmentId = data?.shipment_id ? String(data.shipment_id) : (data?.id ? String(data.id) : (awb || input.orderNumber));
 
       return {
         success: true,
-        shipmentId: data.shipment_id,
-        awb: data.awb_number,
-        courierName: "Xpressbees Express",
-        message: "Shipment created successfully in Xpressbees"
+        shipmentId,
+        providerOrderId: data?.order_id ? String(data.order_id) : input.orderNumber,
+        awb,
+        courierName: data?.courier_name || "Xpressbees Express",
+        message: awb
+          ? `Shipment created in Xpressbees (AWB: ${awb})`
+          : "Shipment created in Xpressbees (AWB Pending)",
       };
     } catch (error: any) {
+      if (error instanceof AppError) throw error;
+      const errDetail = error.response?.data?.message || error.message;
       logger.error(`Xpressbees Create Shipment Error: ${JSON.stringify(error.response?.data || error.message)}`);
-      throw new AppError("Failed to create Xpressbees shipment", 400);
+      throw new AppError(errDetail || "Failed to create Xpressbees shipment", 400);
     }
   }
 
@@ -238,28 +246,89 @@ export class XpressbeesProvider implements ShippingProvider {
     }
   }
 
+  async getShipmentDetails(shipmentId: string): Promise<{ awb?: string; courierName?: string; status?: string } | null> {
+    const headers = this.getHeaders();
+    try {
+      const response = await shippingGet(`${this.baseUrl}/shipments/${shipmentId}`, { headers });
+      const data = response.data?.data || response.data;
+      if (!data) return null;
+      const awb = (data.awb_number || data.awb || data.tracking_id || "").toString().trim() || undefined;
+      return {
+        awb,
+        courierName: data.courier_name || (awb ? "Xpressbees Express" : undefined),
+        status: data.status || data.current_status,
+      };
+    } catch (error: any) {
+      logger.warn(`Xpressbees Shipment Lookup Error (${shipmentId}): ${error.response?.data?.message || error.message}`);
+      return null;
+    }
+  }
+
   async getTrackingInfo(awb: string): Promise<TrackingInfoResult> {
     const headers = this.getHeaders();
     try {
       const response = await shippingGet(`${this.baseUrl}/track/${awb}`, { headers });
-      
-      const trackData = response.data.data;
-      if (!trackData || trackData.length === 0) {
+
+      const rawData = response.data?.data ?? response.data;
+      if (!rawData || (Array.isArray(rawData) && rawData.length === 0)) {
         return { success: false, currentStatus: "UNKNOWN", events: [] };
       }
 
+      const historyArray: any[] = Array.isArray(rawData)
+        ? rawData
+        : Array.isArray(rawData.history)
+        ? rawData.history
+        : Array.isArray(rawData.tracking_data)
+        ? rawData.tracking_data
+        : Array.isArray(rawData.scans)
+        ? rawData.scans
+        : [];
+
+      const mappedEvents = historyArray
+        .map((activity: any) => ({
+          status: activity.status || activity.status_code || activity.current_status,
+          providerStatus: activity.status || activity.current_status || activity.status_code,
+          location: activity.location || activity.city || "",
+          timestamp: activity.timestamp || activity.status_time || activity.event_time || activity.date,
+          activity: activity.remark || activity.message || activity.activity || activity.status,
+          description: activity.remark || activity.message || activity.activity || activity.status,
+        }))
+        .sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+
+      const currentStatus =
+        (!Array.isArray(rawData) ? rawData.current_status || rawData.status : undefined) ||
+        mappedEvents[0]?.providerStatus ||
+        "UNKNOWN";
+
+      if (!Array.isArray(rawData)) {
+        const topXbStatus = String(rawData.current_status || rawData.status || "").trim();
+        if (
+          topXbStatus &&
+          topXbStatus.toUpperCase() !== "UNKNOWN" &&
+          (!mappedEvents[0] ||
+            String(mappedEvents[0].providerStatus || "").trim().toLowerCase() !== topXbStatus.toLowerCase())
+        ) {
+          const topMsg = String(rawData.message || rawData.remark || topXbStatus).trim();
+          mappedEvents.unshift({
+            status: topXbStatus,
+            providerStatus: topXbStatus,
+            location: String(rawData.current_location || rawData.location || "").trim(),
+            timestamp: rawData.status_time || rawData.updated_at || new Date().toISOString(),
+            activity: topMsg,
+            description: topMsg,
+          });
+        }
+      }
+
+      const estimatedDelivery =
+        (!Array.isArray(rawData) ? rawData.expected_delivery || rawData.edd || rawData.estimated_delivery_date : undefined) ||
+        historyArray[0]?.expected_delivery;
+
       return {
         success: true,
-        currentStatus: trackData[0]?.status || "UNKNOWN",
-        events: trackData.map((activity: any) => ({
-          status: activity.status,
-          providerStatus: activity.status,
-          location: activity.location,
-          timestamp: activity.timestamp,
-          activity: activity.remark,
-          description: activity.remark,
-        })),
-        estimatedDelivery: trackData[0]?.expected_delivery
+        currentStatus: String(currentStatus),
+        events: mappedEvents,
+        estimatedDelivery,
       };
     } catch (error: any) {
       logger.error(`Xpressbees Tracking Error: ${error.response?.data?.message || error.message}`);

@@ -133,4 +133,24 @@ export class PaymentRepository {
       { $unset: { refundLockToken: 1, refundLockExpiresAt: 1 } }
     ).exec();
   }
+
+  /**
+   * Finds recent unresolved exchange-fee online payments for fast background S2S reconciliation.
+   */
+  static async findRecentPendingExchangeFeePayments(
+    sinceDate: Date,
+    untilDate: Date,
+    limit = 25
+  ): Promise<IPayment[]> {
+    return PaymentModel.find({
+      paymentPurpose: "exchange_fee",
+      status: { $in: ["created", "pending"] },
+      gatewayOrderId: { $exists: true, $nin: ["", null] },
+      createdAt: { $gte: sinceDate, $lte: untilDate },
+    })
+      .sort({ createdAt: 1 })
+      .limit(limit)
+      .lean()
+      .exec() as unknown as IPayment[];
+  }
 }

@@ -3,6 +3,15 @@ import { OrderService } from "../../modules/order/order.service";
 import { logger } from "../utils/logger";
 
 export function initCronJobs() {
+  // 0. Run every 2 minutes to reconcile recent pending_payment orders & exchange fees (90s–30m old) via S2S
+  cron.schedule("*/2 * * * *", async () => {
+    try {
+      await OrderService.reconcileRecentPendingPayments();
+    } catch (error) {
+      logger.error("Failed to run fast pending-payment reconciliation cron job", error);
+    }
+  });
+
   // 1. Run every 30 minutes to reconcile stale pending_payment orders with gateways before expiring them
   cron.schedule("*/30 * * * *", async () => {
     logger.info("Running cleanup & S2S reconciliation cron job for stale pending orders...");

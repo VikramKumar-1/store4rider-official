@@ -52,7 +52,19 @@ export function Providers({
   return (
     <QueryClientProvider client={queryClient}>
       {children}
-      <Toaster position="top-center" richColors />
+      <Toaster
+        position="top-right"
+        richColors
+        closeButton
+        visibleToasts={2}
+        expand={false}
+        gap={10}
+        duration={3500}
+        toastOptions={{
+          className: "font-sans rounded-xl border border-slate-200/80 shadow-lg text-xs font-medium",
+          descriptionClassName: "text-[11px] opacity-90",
+        }}
+      />
     </QueryClientProvider>
   );
 }

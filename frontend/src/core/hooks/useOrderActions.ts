@@ -1,7 +1,12 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api/client";
 import { toast } from "sonner";
-import { submitGatewayPaymentForm } from "../utils/paymentSubmit";
+import {
+  launchGatewayPayment,
+  savePendingPaymentOrder,
+  setActiveGatewaySession,
+  isLikelyMobileOrWebView,
+} from "../utils/paymentSubmit";
 
 export interface ExchangeRequestItemPayload {
   orderItemId?: string;
@@ -119,8 +124,26 @@ export function usePayExchangeFee() {
     },
     onSuccess: (data: any) => {
       const method = String(data?.paymentMethod || "").toLowerCase();
-      if ((method === "payu" || method === "ccavenue") && data?.gatewayResponse) {
-        submitGatewayPaymentForm(method, data.gatewayResponse);
+      if ((method === "payu" || method === "ccavenue" || method === "snapmint") && data?.gatewayResponse) {
+        const orderNumber = data?.orderNumber || data?.orderId;
+        if (orderNumber || data?.gatewayOrderId) {
+          savePendingPaymentOrder({
+            orderNumber: orderNumber ? String(orderNumber) : undefined,
+            gatewayOrderId: data?.gatewayOrderId ? String(data.gatewayOrderId) : undefined,
+            paymentMethod: method,
+          });
+        }
+        const launchResult = launchGatewayPayment(method, data.gatewayResponse, {
+          preferManagedWindow: !isLikelyMobileOrWebView(),
+        });
+        setActiveGatewaySession({
+          orderNumber: orderNumber ? String(orderNumber) : undefined,
+          gatewayOrderId: data?.gatewayOrderId ? String(data.gatewayOrderId) : undefined,
+          paymentMethod: method,
+          mode: launchResult.mode,
+          windowRef: launchResult.windowRef,
+          launchedAt: Date.now(),
+        });
       }
     },
     onError: (error: any) => {

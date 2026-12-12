@@ -64,6 +64,11 @@ import {
   saveConfirmedOrderSnapshot,
   loadConfirmedOrderSnapshot,
   ConfirmedOrderSnapshot,
+  getActiveGatewaySession,
+  setActiveGatewaySession,
+  subscribePaymentWindowResult,
+  publishPaymentWindowResult,
+  isManagedGatewayWindow,
 } from "@/core/utils/paymentSubmit";
 import { 
   UserIcon, 
@@ -320,7 +325,7 @@ export const CheckoutPageModule = () => {
 
   // Automatic verification & polling state when returning from PayU/CCAvenue/Snapmint in pending state
   const [verificationPhase, setVerificationPhase] = useState<
-    "idle" | "verifying" | "pending_timeout" | "confirmed" | "failed" | "cancelled"
+    "idle" | "gateway_window" | "verifying" | "pending_timeout" | "confirmed" | "failed" | "cancelled"
   >(
     isVerifyingParam && orderIdParam
       ? "verifying"
@@ -328,6 +333,10 @@ export const CheckoutPageModule = () => {
       ? "pending_timeout"
       : "idle"
   );
+  const [activeGatewayWindowOrderId, setActiveGatewayWindowOrderId] = useState<string | null>(null);
+  const [gatewayWindowElapsedSec, setGatewayWindowElapsedSec] = useState(0);
+  const [isCheckingWindowNow, setIsCheckingWindowNow] = useState(false);
+  const gatewayWindowRef = useRef<Window | null>(null);
   const [verificationAttempt, setVerificationAttempt] = useState(1);
   const [verifiedGatewayMethod, setVerifiedGatewayMethod] = useState<string | undefined>(undefined);
   const [isCheckingVerificationNow, setIsCheckingVerificationNow] = useState(false);
@@ -368,6 +377,9 @@ export const CheckoutPageModule = () => {
   const handleDismissPaymentNotice = React.useCallback(() => {
     setDismissedUrlSignature(urlNoticeSignature);
     setVerificationPhase("idle");
+    setActiveGatewayWindowOrderId(null);
+    setActiveGatewaySession(null);
+    gatewayWindowRef.current = null;
     setRecoveredOrderId(null);
     setResolvedFailureReason(undefined);
     setIsRecoveringPendingOrder(false);
@@ -907,6 +919,195 @@ export const CheckoutPageModule = () => {
     };
   }, [isSuccessParam, isVerifyingParam, isPendingUrlParam, hasPaymentIssue, orderIdParam, isOrderCompleted, handleVerifiedSuccess]);
 
+  // If a payment callback URL landed inside the managed gateway popup window, broadcast result to parent tab & auto-close
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const statusFromUrl = isSuccessParam
+      ? "success"
+      : isCancelledParam
+      ? "cancelled"
+      : isFailedParam
+      ? "failed"
+      : isPendingUrlParam
+      ? "pending"
+      : isVerifyingParam
+      ? "verifying"
+      : null;
+
+    if (!statusFromUrl) return;
+    publishPaymentWindowResult({
+      status: statusFromUrl,
+      orderId: orderIdParam || undefined,
+      guestToken: guestTokenParam || undefined,
+    });
+    if (isManagedGatewayWindow()) {
+      const closeTimer = setTimeout(() => {
+        try {
+          window.close();
+        } catch {
+          // Browser blocked auto-close; popup still renders the normal checkout status view cleanly
+        }
+      }, 250);
+      return () => clearTimeout(closeTimer);
+    }
+  }, [isSuccessParam, isCancelledParam, isFailedParam, isPendingUrlParam, isVerifyingParam, orderIdParam, guestTokenParam]);
+
+  // Control Tower lifecycle while a managed gateway popup window is open (PayU / CCAvenue / Snapmint)
+  useEffect(() => {
+    if (verificationPhase !== "gateway_window" || !activeGatewayWindowOrderId) {
+      setGatewayWindowElapsedSec(0);
+      return;
+    }
+
+    let cancelled = false;
+    let inFlight = false;
+    setGatewayWindowElapsedSec(0);
+
+    const closePopupSafely = () => {
+      try {
+        if (gatewayWindowRef.current && !gatewayWindowRef.current.closed) {
+          gatewayWindowRef.current.close();
+        }
+      } catch {
+        // Ignore cross-origin close restrictions
+      }
+      gatewayWindowRef.current = null;
+      setActiveGatewaySession(null);
+    };
+
+    const promoteToVerifying = (targetOrderId?: string) => {
+      if (cancelled) return;
+      const resolvedId = targetOrderId || activeGatewayWindowOrderId;
+      closePopupSafely();
+      setActiveGatewayWindowOrderId(null);
+      setGeneratedOrderNumber(resolvedId);
+      setRecoveredOrderId(resolvedId);
+      setVerificationPhase("verifying");
+      if (typeof window !== "undefined") {
+        const guestSuffix = guestTokenParam ? `&guestToken=${encodeURIComponent(guestTokenParam)}` : "";
+        window.history.replaceState(
+          null,
+          "",
+          `/checkout?verifying=true&orderId=${encodeURIComponent(resolvedId)}${guestSuffix}`
+        );
+      }
+    };
+
+    const pollOnce = async (manual = false) => {
+      if (cancelled || inFlight) return;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setIsNetworkWeakOrOffline(true);
+        return;
+      }
+      inFlight = true;
+      if (manual) setIsCheckingWindowNow(true);
+      try {
+        const result = await syncOrderPaymentStatus(activeGatewayWindowOrderId);
+        if (cancelled) return;
+        setIsNetworkWeakOrOffline(false);
+        if (result?.paymentMethod) setVerifiedGatewayMethod(result.paymentMethod);
+
+        if (result?.isConfirmed) {
+          closePopupSafely();
+          clearPendingPaymentOrder();
+          setActiveGatewayWindowOrderId(null);
+          toast.success(result.message || "Payment verified with bank! Your order is confirmed.");
+          handleVerifiedSuccess(result.orderNumber || activeGatewayWindowOrderId, result.paymentMethod);
+          return;
+        }
+        if (result?.isCancelled) {
+          closePopupSafely();
+          clearPendingPaymentOrder();
+          setActiveGatewayWindowOrderId(null);
+          setResolvedFailureReason(result.failureReason);
+          setVerificationPhase("cancelled");
+          setCurrentStep(2);
+          return;
+        }
+        if (result?.gatewayStatus === "failed" && !result?.isPending) {
+          closePopupSafely();
+          clearPendingPaymentOrder();
+          setActiveGatewayWindowOrderId(null);
+          setResolvedFailureReason(result.failureReason);
+          setVerificationPhase("failed");
+          setCurrentStep(2);
+          return;
+        }
+        if (manual && (result?.isNotInitiated || result?.isPending)) {
+          toast.info("Waiting for payment completion in the gateway window...");
+        }
+      } catch {
+        if (!cancelled) setIsNetworkWeakOrOffline(true);
+      } finally {
+        inFlight = false;
+        if (manual && !cancelled) setIsCheckingWindowNow(false);
+      }
+    };
+
+    const unsubscribe = subscribePaymentWindowResult((msg) => {
+      if (cancelled) return;
+      if (msg.isExchangeFee) return;
+      if (msg.orderId && activeGatewayWindowOrderId && msg.orderId !== activeGatewayWindowOrderId) {
+        // Still allow if gateway txnid vs orderNumber differs, by running live sync
+      }
+      if (msg.status === "success" || msg.status === "verifying" || msg.status === "pending") {
+        promoteToVerifying(msg.orderId || activeGatewayWindowOrderId);
+      } else if (msg.status === "cancelled" || msg.status === "failed") {
+        promoteToVerifying(msg.orderId || activeGatewayWindowOrderId);
+      }
+    });
+
+    const maxWindowWaitSec = 300;
+    let elapsedSec = 0;
+    const elapsedTimer = setInterval(() => {
+      if (cancelled) return;
+      elapsedSec++;
+      setGatewayWindowElapsedSec(elapsedSec);
+      if (elapsedSec >= maxWindowWaitSec || (gatewayWindowRef.current && gatewayWindowRef.current.closed)) {
+        promoteToVerifying(activeGatewayWindowOrderId);
+      }
+    }, 1000);
+
+    let pollInterval: ReturnType<typeof setInterval> | null = null;
+    const graceTimer = setTimeout(() => {
+      if (cancelled) return;
+      void pollOnce(false);
+      pollInterval = setInterval(() => {
+        void pollOnce(false);
+      }, 4000);
+    }, 4000);
+
+    const handleOnlineOrFocus = () => {
+      if (!cancelled && typeof navigator !== "undefined" && navigator.onLine !== false) {
+        setIsNetworkWeakOrOffline(false);
+        void pollOnce(false);
+      }
+    };
+    const handleOffline = () => {
+      if (!cancelled) setIsNetworkWeakOrOffline(true);
+    };
+
+    manualVerifyTriggerRef.current = () => {
+      void pollOnce(true);
+    };
+
+    window.addEventListener("online", handleOnlineOrFocus);
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("focus", handleOnlineOrFocus);
+
+    return () => {
+      cancelled = true;
+      manualVerifyTriggerRef.current = null;
+      unsubscribe();
+      clearInterval(elapsedTimer);
+      clearTimeout(graceTimer);
+      if (pollInterval) clearInterval(pollInterval);
+      window.removeEventListener("online", handleOnlineOrFocus);
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("focus", handleOnlineOrFocus);
+    };
+  }, [verificationPhase, activeGatewayWindowOrderId, guestTokenParam, handleVerifiedSuccess]);
+
   // Automatic progressive-backoff polling when returning from gateway with ?verifying=true&orderId=... or crash recovery
   useEffect(() => {
     if (!activeIsVerifyingParam && !recoveredOrderId) {
@@ -922,8 +1123,10 @@ export const CheckoutPageModule = () => {
     let pollTimeout: ReturnType<typeof setTimeout> | null = null;
     let inFlight = false;
     let currentAttempt = 0;
+    let networkRetryCount = 0;
     let lastCheckedAt = 0;
     const maxAttempts = PAYMENT_VERIFY_RETRY_DELAYS_MS.length + 1;
+    const maxNetworkRetries = 12;
 
     setVerificationPhase("verifying");
     setVerificationAttempt(1);
@@ -940,6 +1143,21 @@ export const CheckoutPageModule = () => {
       }, delayMs);
     };
 
+    const scheduleOfflineReconnectRetry = () => {
+      if (cancelled) return;
+      if (pollTimeout) clearTimeout(pollTimeout);
+      // If browser explicitly knows it is offline, wait for `online` event (plus a gentle 10s heartbeat);
+      // otherwise use the responsive progressive delay so transient glitches recover in 1.5s.
+      const onlineDelay =
+        PAYMENT_VERIFY_RETRY_DELAYS_MS[currentAttempt] ??
+        PAYMENT_VERIFY_RETRY_DELAYS_MS[PAYMENT_VERIFY_RETRY_DELAYS_MS.length - 1];
+      const waitMs =
+        typeof navigator !== "undefined" && navigator.onLine === false ? 10000 : onlineDelay;
+      pollTimeout = setTimeout(() => {
+        void runVerificationAttempt(Math.max(1, currentAttempt));
+      }, waitMs);
+    };
+
     const runVerificationAttempt = async (requestedAttempt?: number) => {
       if (cancelled || inFlight) return;
       if (pollTimeout) {
@@ -948,15 +1166,17 @@ export const CheckoutPageModule = () => {
       }
 
       const nextAttempt = requestedAttempt ?? Math.min(currentAttempt + 1, maxAttempts);
-      currentAttempt = nextAttempt;
       inFlight = true;
       lastCheckedAt = Date.now();
       setIsCheckingVerificationNow(true);
-      setVerificationAttempt(nextAttempt);
+      let hadNetworkFailure = false;
 
       try {
         const result = await syncOrderPaymentStatus(activeVerifyOrderId);
         if (cancelled) return;
+        currentAttempt = nextAttempt;
+        networkRetryCount = 0;
+        setVerificationAttempt(nextAttempt);
         setIsNetworkWeakOrOffline(false);
 
         if (result?.paymentMethod) {
@@ -1012,7 +1232,9 @@ export const CheckoutPageModule = () => {
           return;
         }
       } catch {
-        // Transient network/slow-internet glitch: notify user and keep polling / waiting for reconnect
+        // Transient network/slow-internet glitch: preserve remaining bank retry budget up to maxNetworkRetries
+        hadNetworkFailure = true;
+        networkRetryCount++;
         if (!cancelled) {
           setIsNetworkWeakOrOffline(true);
         }
@@ -1024,6 +1246,15 @@ export const CheckoutPageModule = () => {
       }
 
       if (cancelled) return;
+
+      if (hadNetworkFailure && networkRetryCount <= maxNetworkRetries) {
+        scheduleOfflineReconnectRetry();
+        return;
+      }
+
+      if (hadNetworkFailure) {
+        currentAttempt = maxAttempts;
+      }
 
       if (currentAttempt < maxAttempts) {
         scheduleNextCheck(currentAttempt);
@@ -1046,7 +1277,7 @@ export const CheckoutPageModule = () => {
       }
     };
 
-    const handleResumeCheck = () => {
+    const handleResumeCheck = (event?: Event) => {
       if (cancelled || inFlight) return;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
@@ -1054,7 +1285,8 @@ export const CheckoutPageModule = () => {
         return;
       }
       setIsNetworkWeakOrOffline(false);
-      if (Date.now() - lastCheckedAt < 1200) return;
+      // Explicit browser reconnect (`online`) bypasses throttle so recovery feels instant
+      if (event?.type !== "online" && Date.now() - lastCheckedAt < 1200) return;
       void runVerificationAttempt();
     };
 
@@ -1896,7 +2128,24 @@ export const CheckoutPageModule = () => {
         if (hasGatewayRedirect) {
           const ordId = resData.orderNumber || resData.orderId || generatedOrderNumber;
           buildAndSaveConfirmedOrder(ordId, method);
-          // Keep checkout locked while external payment gateway page opens, with safety auto-unlock if navigation stalls
+          const gwSession = getActiveGatewaySession();
+          if (gwSession && gwSession.mode === "window" && gwSession.windowRef) {
+            if (redirectFallbackTimerRef.current) {
+              clearTimeout(redirectFallbackTimerRef.current);
+              redirectFallbackTimerRef.current = null;
+            }
+            submitLockRef.current = false;
+            setIsRedirectingToGateway(false);
+            setIsProcessing(false);
+            gatewayWindowRef.current = gwSession.windowRef;
+            setGeneratedOrderNumber(ordId);
+            setVerifiedGatewayMethod(method);
+            setActiveGatewayWindowOrderId(ordId);
+            setVerificationPhase("gateway_window");
+            return;
+          }
+
+          // Fallback _self redirect: keep checkout locked while external page opens, with safety auto-unlock if stalled
           setIsRedirectingToGateway(true);
           if (redirectFallbackTimerRef.current) clearTimeout(redirectFallbackTimerRef.current);
           redirectFallbackTimerRef.current = setTimeout(() => {
@@ -1905,6 +2154,26 @@ export const CheckoutPageModule = () => {
             setIsProcessing(false);
             toast.info("Gateway redirect was interrupted or took too long. You can safely retry.");
           }, 15000);
+          return;
+        }
+
+        // Idempotent retry recovered an already-created pending online order after initial HTTP response timed out
+        if (
+          !resData.gatewayResponse &&
+          resData.orderNumber &&
+          resData.orderStatus === "pending_payment" &&
+          (method === "payu" ||
+            method === "ccavenue" ||
+            method === "snapmint" ||
+            (method === "cod" && Boolean(gatewayOrderId)))
+        ) {
+          submitLockRef.current = false;
+          setIsRedirectingToGateway(false);
+          setIsProcessing(false);
+          setGeneratedOrderNumber(resData.orderNumber);
+          setVerifiedGatewayMethod(method);
+          setRecoveredOrderId(resData.orderNumber);
+          setVerificationPhase("verifying");
           return;
         }
 
@@ -2486,6 +2755,107 @@ export const CheckoutPageModule = () => {
             <p className="text-slate-600 text-xs sm:text-sm max-w-md leading-relaxed font-sans">
               Checking whether your previous checkout session was completed before continuing.
             </p>
+          </div>
+        ) : verificationPhase === "gateway_window" && activeGatewayWindowOrderId && currentStep !== 3 ? (
+          <div className="max-w-xl mx-auto py-8 sm:py-12 px-4 sm:px-8 text-center flex flex-col items-center bg-white rounded-xl sm:rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.04)] border border-slate-200/90 animate-in fade-in duration-300 my-4 sm:my-6">
+            <div className="w-14 h-14 rounded-2xl bg-slate-900 text-white flex items-center justify-center mb-5 relative">
+              <LockClosedIcon className="w-6 h-6 text-emerald-400" />
+            </div>
+
+            <h1 className="font-sans text-xl sm:text-2xl font-black text-slate-900 tracking-tight uppercase mb-2">
+              COMPLETE PAYMENT IN {formatGatewayDisplayName(verifiedGatewayMethod).toUpperCase()} WINDOW
+            </h1>
+
+            <div className="flex flex-wrap items-center justify-center gap-2 mb-3">
+              <span className="inline-block text-[11px] font-mono font-bold bg-slate-100 text-slate-800 px-3 py-1 rounded-md border border-slate-200">
+                Order Ref: #{activeGatewayWindowOrderId}
+              </span>
+              <span className="inline-block text-[11px] font-mono font-bold bg-blue-50 text-blue-800 px-2.5 py-1 rounded-md border border-blue-200 tabular-nums">
+                {String(Math.floor(gatewayWindowElapsedSec / 60)).padStart(2, "0")}:
+                {String(gatewayWindowElapsedSec % 60).padStart(2, "0")}
+              </span>
+            </div>
+
+            <p className="text-slate-600 text-xs sm:text-sm max-w-md mb-4 leading-relaxed font-sans">
+              Finish your payment in the opened {formatGatewayDisplayName(verifiedGatewayMethod)} window.{" "}
+              <strong className="text-slate-900">
+                This checkout page stays synced with your bank automatically
+              </strong>{" "}
+              — even if the gateway page hangs or takes longer on slow networks.
+            </p>
+
+            {gatewayWindowElapsedSec >= 60 && (
+              <div className="w-full max-w-md mb-3 bg-blue-50 border border-blue-200 rounded-xl px-3.5 py-2.5 text-left text-xs text-blue-950">
+                <strong>Gateway page stuck or taking too long?</strong> If you already completed payment (for example, PayU shows &ldquo;transaction is not yet complete&rdquo;), click <strong>I&apos;ve Paid — Verify Now</strong> below. Do not pay twice.
+              </div>
+            )}
+
+            {isNetworkWeakOrOffline && (
+              <div className="w-full max-w-md mb-3 bg-amber-50 border border-amber-300 rounded-xl px-3.5 py-2.5 text-left text-xs text-amber-950 font-medium">
+                <strong>Weak or disconnected internet detected.</strong> We will automatically verify your order once your connection stabilizes.
+              </div>
+            )}
+
+            <div className="mt-2 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => manualVerifyTriggerRef.current?.()}
+                disabled={isCheckingWindowNow}
+                className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold rounded-lg transition-colors cursor-pointer flex items-center gap-2"
+              >
+                {isCheckingWindowNow ? (
+                  <>
+                    <span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    <span>Checking Bank Status...</span>
+                  </>
+                ) : (
+                  <span>I&apos;ve Paid — Verify Now</span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    if (gatewayWindowRef.current && !gatewayWindowRef.current.closed) {
+                      gatewayWindowRef.current.focus();
+                      return;
+                    }
+                  } catch {
+                    // Ignore focus error
+                  }
+                  toast.info("Gateway window was closed. Checking payment status with your bank...");
+                  setRecoveredOrderId(activeGatewayWindowOrderId);
+                  setActiveGatewayWindowOrderId(null);
+                  setVerificationPhase("verifying");
+                }}
+                className="px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+              >
+                Focus Payment Window
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    if (gatewayWindowRef.current && !gatewayWindowRef.current.closed) {
+                      gatewayWindowRef.current.close();
+                    }
+                  } catch {
+                    // Ignore close error
+                  }
+                  gatewayWindowRef.current = null;
+                  setActiveGatewaySession(null);
+                  const closingId = activeGatewayWindowOrderId;
+                  setActiveGatewayWindowOrderId(null);
+                  setRecoveredOrderId(closingId);
+                  setVerificationPhase("verifying");
+                }}
+                className="px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-600 border border-slate-200 text-xs font-medium rounded-lg transition-colors cursor-pointer"
+              >
+                Cancel &amp; Choose Another Method
+              </button>
+            </div>
           </div>
         ) : verificationPhase === "verifying" && currentStep !== 3 ? (
           <div className="max-w-xl mx-auto py-8 sm:py-12 px-4 sm:px-8 text-center flex flex-col items-center bg-white rounded-xl sm:rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.04)] border border-slate-200/90 animate-in fade-in duration-300 my-4 sm:my-6">

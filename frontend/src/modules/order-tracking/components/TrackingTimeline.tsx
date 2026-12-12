@@ -1,6 +1,7 @@
 import React from "react";
 import { format } from "date-fns";
 import { ITrackingEvent, ShipmentStatus } from "@store4riders/shared-types";
+import { formatTrackingEventDisplay } from "../utils/formatTrackingEvent";
 import { 
   CheckCircleIcon, 
   MapPinIcon, 
@@ -146,29 +147,62 @@ export const TrackingTimeline: React.FC<TrackingTimelineProps> = ({ events, curr
           <div className="flex flex-col gap-6 relative">
             <div className="absolute left-2.5 top-2 bottom-2 w-px bg-neutral-200" />
             
-            {sortedEvents.map((event, idx) => (
-              <div key={idx} className="flex gap-4 relative">
-                <div className="mt-1.5 w-5 h-5 rounded-full bg-white border-[3px] border-neutral-300 z-10 shrink-0" />
-                <div className="flex flex-col bg-neutral-50 border border-neutral-100 p-3 w-full group hover:border-neutral-200 transition-colors">
-                  <div className="flex justify-between items-start gap-4">
-                    <span className="font-bold text-sm text-neutral-900 capitalize">
-                      {event.status.toLowerCase().replace(/_/g, " ")}
-                    </span>
-                    <span className="text-[11px] font-bold text-neutral-500 uppercase shrink-0 whitespace-nowrap bg-white px-2 py-0.5 border border-neutral-200">
-                      {format(new Date(event.timestamp), "dd MMM, hh:mm a")}
-                    </span>
+            {sortedEvents.map((event, idx) => {
+              const isLatest = idx === 0;
+              const { stageTag, headline, detail, location, isIssue } = formatTrackingEventDisplay(event);
+
+              return (
+                <div key={idx} className="flex gap-4 relative">
+                  <div
+                    className={`mt-1.5 w-5 h-5 rounded-full bg-white border-[3px] z-10 shrink-0 ${
+                      isIssue
+                        ? "border-amber-500"
+                        : isLatest
+                        ? "border-emerald-600"
+                        : "border-neutral-300"
+                    }`}
+                  />
+                  <div
+                    className={`flex flex-col border rounded-lg p-3 w-full group transition-colors ${
+                      isIssue
+                        ? "bg-amber-50/60 border-amber-200"
+                        : isLatest
+                        ? "bg-emerald-50/40 border-emerald-200"
+                        : "bg-neutral-50 border-neutral-100 hover:border-neutral-200"
+                    }`}
+                  >
+                    <div className="flex justify-between items-start gap-4">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {isLatest && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-emerald-600 text-white">
+                            Latest
+                          </span>
+                        )}
+                        {stageTag && stageTag.toLowerCase() !== headline.toLowerCase() && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-white text-neutral-600 border border-neutral-200">
+                            {stageTag}
+                          </span>
+                        )}
+                        <span className="font-bold text-sm text-neutral-900">
+                          {headline}
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-bold text-neutral-500 uppercase shrink-0 whitespace-nowrap bg-white px-2 py-0.5 border border-neutral-200 rounded">
+                        {format(new Date(event.timestamp), "dd MMM, hh:mm a")}
+                      </span>
+                    </div>
+                    {detail && (
+                      <p className="text-xs text-neutral-600 mt-1 font-medium">{detail}</p>
+                    )}
+                    {location && (
+                      <p className="text-[11px] text-neutral-500 mt-1 uppercase flex items-center gap-1">
+                        <MapPinIcon className="w-3 h-3" /> {location}
+                      </p>
+                    )}
                   </div>
-                  {(event.activity || event.description) && (
-                    <p className="text-xs text-neutral-600 mt-1 font-medium">{event.activity || event.description}</p>
-                  )}
-                  {event.location && (
-                    <p className="text-[11px] text-neutral-500 mt-1 uppercase flex items-center gap-1">
-                      <MapPinIcon className="w-3 h-3" /> {event.location}
-                    </p>
-                  )}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

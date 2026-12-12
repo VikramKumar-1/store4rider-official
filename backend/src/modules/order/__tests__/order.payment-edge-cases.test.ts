@@ -430,6 +430,44 @@ describe("OrderService Payment & Reconciliation Edge Cases", () => {
       expect(res.gatewayStatus).toBe("not_initiated");
     });
 
+    it("treats PayU unmappedstatus 'initiated' as not_initiated rather than pending or failed when user backs out before paying", async () => {
+      for (const status of ["pending", "failure"]) {
+        vi.mocked(OrderRepository.findByGatewayOrderId).mockResolvedValue({
+          _id: `ord_init_${status}`,
+          orderNumber: `OD-INIT-${status.toUpperCase()}`,
+          status: "pending_payment",
+          paymentMethod: "payu",
+          gatewayOrderId: `TXN_INIT_${status}`,
+        } as any);
+        vi.mocked(PaymentRepository.findByGatewayOrderId).mockResolvedValue({
+          _id: `pay_init_${status}`,
+          gateway: "payu",
+          gatewayOrderId: `TXN_INIT_${status}`,
+          amount: 1499,
+          status: "created",
+        } as any);
+        vi.mocked(PaymentGatewayFactory.create).mockReturnValue({
+          getPaymentStatus: vi.fn().mockResolvedValue({
+            status: 1,
+            transaction_details: {
+              [`TXN_INIT_${status}`]: {
+                status,
+                unmappedstatus: "initiated",
+                mihpayid: `MP_INIT_${status}`,
+              },
+            },
+          }),
+        } as any);
+
+        const res = await OrderService.syncPaymentStatus(`TXN_INIT_${status}`);
+        expect(res.isConfirmed).toBe(false);
+        expect(res.isPending).toBe(false);
+        expect(res.isCancelled).toBe(false);
+        expect(res.isNotInitiated).toBe(true);
+        expect(res.gatewayStatus).toBe("not_initiated");
+      }
+    });
+
     it("treats PayU unmappedstatus 'dropped' and 'bounced' as cancelled rather than failed or pending", async () => {
       for (const unmappedstatus of ["dropped", "bounced"]) {
         vi.mocked(OrderRepository.findByGatewayOrderId).mockResolvedValue({
@@ -529,6 +567,58 @@ describe("OrderService Payment & Reconciliation Edge Cases", () => {
       expect(res.isCancelled).toBe(false);
       expect(res.isNotInitiated).toBe(true);
       expect(res.gatewayStatus).toBe("not_initiated");
+    });
+
+    it("treats CCAvenue 'Initiated' and Snapmint 'initiated' as not_initiated rather than pending", async () => {
+      vi.mocked(OrderRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "ord_cc_init",
+        orderNumber: "OD-CC-INIT",
+        status: "pending_payment",
+        paymentMethod: "ccavenue",
+        gatewayOrderId: "OD-CC-INIT",
+      } as any);
+      vi.mocked(PaymentRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "pay_cc_init",
+        gateway: "ccavenue",
+        gatewayOrderId: "OD-CC-INIT",
+        amount: 2500,
+        status: "created",
+      } as any);
+      vi.mocked(PaymentGatewayFactory.create).mockReturnValue({
+        getPaymentStatus: vi.fn().mockResolvedValue({
+          Order_Status_Result: { order_status: "Initiated" },
+        }),
+      } as any);
+
+      const ccRes = await OrderService.syncPaymentStatus("OD-CC-INIT");
+      expect(ccRes.isPending).toBe(false);
+      expect(ccRes.isNotInitiated).toBe(true);
+      expect(ccRes.gatewayStatus).toBe("not_initiated");
+
+      vi.mocked(OrderRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "ord_snap_init",
+        orderNumber: "OD-SNAP-INIT",
+        status: "pending_payment",
+        paymentMethod: "snapmint",
+        gatewayOrderId: "OD-SNAP-INIT",
+      } as any);
+      vi.mocked(PaymentRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "pay_snap_init",
+        gateway: "snapmint",
+        gatewayOrderId: "OD-SNAP-INIT",
+        amount: 2500,
+        status: "created",
+      } as any);
+      vi.mocked(PaymentGatewayFactory.create).mockReturnValue({
+        getPaymentStatus: vi.fn().mockResolvedValue({
+          status: "initiated",
+        }),
+      } as any);
+
+      const snapRes = await OrderService.syncPaymentStatus("OD-SNAP-INIT");
+      expect(snapRes.isPending).toBe(false);
+      expect(snapRes.isNotInitiated).toBe(true);
+      expect(snapRes.gatewayStatus).toBe("not_initiated");
     });
 
     it("rolls back stock and triggers auto-refund if syncPaymentStatus captures an out-of-stock item", async () => {
@@ -1370,6 +1460,59 @@ describe("OrderService Payment & Reconciliation Edge Cases", () => {
         expect.objectContaining({ text: expect.stringContaining("[REFUND FAILED ALERT]") }),
         expect.anything()
       );
+    });
+
+    it("treats transient PayU verify_payment API errors without transaction_details as pending (not not_initiated)", async () => {
+      vi.mocked(OrderRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "ord_payu_rl",
+        orderNumber: "OD-PAYU-RL",
+        gatewayOrderId: "TXN_RL_1",
+        status: "pending_payment",
+        paymentMethod: "payu",
+        items: [],
+      } as any);
+      vi.mocked(PaymentRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "pay_payu_rl",
+        orderId: "ord_payu_rl",
+        gateway: "payu",
+        gatewayOrderId: "TXN_RL_1",
+        amount: 1999,
+        status: "created",
+      } as any);
+      vi.mocked(PaymentGatewayFactory.create).mockReturnValue({
+        getPaymentStatus: vi.fn().mockResolvedValue({
+          status: 0,
+          msg: "Too many requests, please retry",
+        }),
+      } as any);
+
+      const syncRes = await OrderService.syncPaymentStatus("OD-PAYU-RL");
+      expect(syncRes.isPending).toBe(true);
+      expect(syncRes.isNotInitiated).toBe(false);
+      expect(syncRes.gatewayStatus).toBe("pending");
+    });
+
+    it("reconcileRecentPendingPayments reconciles both recent pending orders and pending exchange fees", async () => {
+      vi.mocked(OrderRepository.findRecentPendingGatewayOrders).mockResolvedValueOnce([
+        { _id: "ord_rec_1", orderNumber: "OD-REC-1", gatewayOrderId: "TXN_REC_1", status: "pending_payment" },
+        { _id: "ord_rec_2", orderNumber: "OD-REC-2", gatewayOrderId: "TXN_REC_2", status: "pending_payment" },
+      ] as any);
+      vi.mocked(PaymentRepository.findRecentPendingExchangeFeePayments).mockResolvedValueOnce([
+        { _id: "pay_fee_1", orderId: "ord_ex_1", gatewayOrderId: "TXN_EX_FEE_1", paymentPurpose: "exchange_fee" },
+      ] as any);
+
+      const syncSpy = vi
+        .spyOn(OrderService, "syncPaymentStatus")
+        .mockResolvedValueOnce({ isConfirmed: true } as any)
+        .mockResolvedValueOnce({ isConfirmed: false, isPending: true } as any)
+        .mockResolvedValueOnce({ isConfirmed: true } as any);
+
+      const metrics = await OrderService.reconcileRecentPendingPayments();
+      expect(metrics).toEqual({ checked: 3, confirmed: 2 });
+      expect(syncSpy).toHaveBeenCalledWith("OD-REC-1");
+      expect(syncSpy).toHaveBeenCalledWith("OD-REC-2");
+      expect(syncSpy).toHaveBeenCalledWith("TXN_EX_FEE_1");
+      syncSpy.mockRestore();
     });
   });
 });

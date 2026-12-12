@@ -1,10 +1,31 @@
 import React, { useState, useEffect, useId } from "react";
-import { useRegister, useLogin, useForgotPassword, useSendRegisterOtp } from "@/core/hooks/useAuth";
+import {
+  useRegister,
+  useLogin,
+  useForgotPassword,
+  useSendRegisterOtp,
+  useResetPasswordWithOtp,
+} from "@/core/hooks/useAuth";
 import { apiClient } from "@/core/api/client";
 import { CheckCircleIcon, XCircleIcon } from "@heroicons/react/24/solid";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { EmailOtpVerificationStep } from "@/modules/auth/components/EmailOtpVerificationStep";
+import { OtpCodeInput } from "@/modules/auth/components/OtpCodeInput";
+
+const getPasswordChecks = (value: string) => {
+  const hasMinLength = value.length >= 8;
+  const hasNumber = /\d/.test(value);
+  const hasUpperAndLowerCase = /[A-Z]/.test(value) && /[a-z]/.test(value);
+  const hasSymbol = /[^A-Za-z0-9\s]/.test(value);
+  return {
+    hasMinLength,
+    hasNumber,
+    hasUpperAndLowerCase,
+    hasSymbol,
+    isValid: hasMinLength && hasNumber && hasUpperAndLowerCase && hasSymbol,
+  };
+};
 
 const ValidationItem = ({ isValid, text }: { isValid: boolean; text: string }) => (
   <div className="flex items-center gap-2 mb-1">
@@ -45,6 +66,9 @@ export function PostCheckoutRegisterForm({
   const [isChecking, setIsChecking] = useState(true);
   const [resetSent, setResetSent] = useState(false);
   const [resetCooldownSeconds, setResetCooldownSeconds] = useState(0);
+  const [resetOtp, setResetOtp] = useState("");
+  const [resetPassword, setResetPassword] = useState("");
+  const [resetError, setResetError] = useState("");
 
   const [step, setStep] = useState<"details" | "otp">("details");
   const [otp, setOtp] = useState("");
@@ -56,11 +80,14 @@ export function PostCheckoutRegisterForm({
 
   const emailFieldId = useId();
   const passwordFieldId = useId();
+  const resetOtpFieldId = useId();
+  const resetPasswordFieldId = useId();
 
   const sendOtpMutation = useSendRegisterOtp();
   const registerMutation = useRegister({ disableRedirect: true });
   const loginMutation = useLogin({ disableRedirect: true });
-  const forgotMutation = useForgotPassword();
+  const forgotMutation = useForgotPassword({ silentToast: true });
+  const resetOtpMutation = useResetPasswordWithOtp({ disableRedirect: true });
   const router = useRouter();
 
   const normalizedEmail = (email || "").trim().toLowerCase();
@@ -84,28 +111,34 @@ export function PostCheckoutRegisterForm({
   const handleForgotPassword = (e: React.MouseEvent) => {
     e.preventDefault();
     if (!email || forgotMutation.isPending || resetCooldownSeconds > 0) return;
+    setResetError("");
     forgotMutation.mutate(
       { email },
       {
         onSuccess: () => {
           setResetSent(true);
+          setResetOtp("");
           setResetCooldownSeconds(60);
           toast.success(`6-digit password reset OTP sent to ${email}`);
         },
         onError: (err: any) => {
-          toast.error(err.response?.data?.error || "Failed to send verification OTP");
+          const message = err.response?.data?.error || "Failed to send verification OTP";
+          setResetError(message);
+          toast.error(message);
         },
       }
     );
   };
 
   // Password validation checks for the UI checklist
-  const hasMinLength = password.length >= 8;
-  const hasNumber = /\d/.test(password);
-  const hasUpperAndLowerCase = /[A-Z]/.test(password) && /[a-z]/.test(password);
-  const hasSymbol = /[^A-Za-z0-9\s]/.test(password);
-
-  const isPasswordValid = hasMinLength && hasNumber && hasUpperAndLowerCase && hasSymbol;
+  const {
+    hasMinLength,
+    hasNumber,
+    hasUpperAndLowerCase,
+    hasSymbol,
+    isValid: isPasswordValid,
+  } = getPasswordChecks(password);
+  const resetPasswordChecks = getPasswordChecks(resetPassword);
 
   useEffect(() => {
     setStep("details");
@@ -115,6 +148,11 @@ export function PostCheckoutRegisterForm({
     setOtpSentEmail(null);
     setOtpExpiresAt(0);
     setCooldownSeconds(0);
+    setResetSent(false);
+    setResetOtp("");
+    setResetPassword("");
+    setResetError("");
+    setResetCooldownSeconds(0);
     setIsChecking(true);
 
     let mounted = true;
@@ -187,39 +225,76 @@ export function PostCheckoutRegisterForm({
     );
   };
 
+  const loginUserAndSyncCheckout = (loginPassword: string) => {
+    const trimmedName = (name || "").trim();
+    const nameParts = trimmedName ? trimmedName.split(/\s+/) : [];
+    const checkoutFirstName = nameParts[0] || "";
+    const checkoutLastName = nameParts.length > 1 ? nameParts.slice(1).join(" ") : "";
+
+    loginMutation.mutate(
+      { email, password: loginPassword },
+      {
+        onSuccess: async () => {
+          if (checkoutFirstName) {
+            try {
+              await apiClient.put("/users/me", {
+                firstName: checkoutFirstName,
+                lastName: checkoutLastName,
+              });
+            } catch {}
+          }
+          if (shippingAddress && shippingAddress.street) {
+            try {
+              await apiClient.post("/users/me/addresses", {
+                ...shippingAddress,
+                isDefault: true,
+              });
+            } catch {}
+          }
+        },
+      }
+    );
+  };
+
+  const handleResetPasswordWithOtp = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanOtp = resetOtp.replace(/\D/g, "");
+    if (cleanOtp.length !== 6) {
+      setResetError("Please enter the 6-digit OTP sent to your email.");
+      return;
+    }
+    if (!resetPasswordChecks.isValid) {
+      setResetError("Please choose a stronger password meeting all requirements below.");
+      return;
+    }
+
+    setResetError("");
+    resetOtpMutation.mutate(
+      {
+        email: normalizedEmail,
+        otp: cleanOtp,
+        password: resetPassword,
+      },
+      {
+        onSuccess: () => {
+          setResetSent(false);
+          loginUserAndSyncCheckout(resetPassword);
+        },
+        onError: (err: any) => {
+          setResetError(
+            err?.response?.data?.error || "Invalid or expired OTP. Please check and try again."
+          );
+        },
+      }
+    );
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!password) return;
 
     if (isExistingAccount) {
-      const trimmedName = (name || "").trim();
-      const nameParts = trimmedName ? trimmedName.split(/\s+/) : [];
-      const checkoutFirstName = nameParts[0] || "";
-      const checkoutLastName = nameParts.length > 1 ? nameParts.slice(1).join(" ") : "";
-
-      loginMutation.mutate(
-        { email, password },
-        {
-          onSuccess: async () => {
-            if (checkoutFirstName) {
-              try {
-                await apiClient.put("/users/me", {
-                  firstName: checkoutFirstName,
-                  lastName: checkoutLastName,
-                });
-              } catch {}
-            }
-            if (shippingAddress && shippingAddress.street) {
-              try {
-                await apiClient.post("/users/me/addresses", {
-                  ...shippingAddress,
-                  isDefault: true,
-                });
-              } catch {}
-            }
-          },
-        }
-      );
+      loginUserAndSyncCheckout(password);
       return;
     }
 
@@ -325,6 +400,122 @@ export function PostCheckoutRegisterForm({
     );
   }
 
+  if (isExistingAccount && resetSent) {
+    return (
+      <div className="w-full max-w-sm mt-1 mb-4 bg-white border border-neutral-200 p-4 sm:p-5 shadow-xs text-left">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-neutral-900 mb-1">
+          Reset Password
+        </h3>
+        <p className="text-[11px] text-neutral-500 mb-3 leading-normal">
+          Enter the 6-digit OTP sent to <strong className="text-neutral-800">{email}</strong> and set a new password.
+        </p>
+
+        <form noValidate onSubmit={handleResetPasswordWithOtp} className="flex flex-col gap-3">
+          {resetError && (
+            <div role="alert" className="bg-red-50 border border-red-100 p-2 rounded text-red-800 text-[11px] font-medium">
+              {resetError}
+            </div>
+          )}
+
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label
+                htmlFor={resetOtpFieldId}
+                className="text-[10px] font-bold uppercase tracking-wider text-neutral-700 block"
+              >
+                6-Digit OTP *
+              </label>
+              <button
+                type="button"
+                onClick={handleForgotPassword}
+                disabled={forgotMutation.isPending || resetCooldownSeconds > 0}
+                className="text-[10px] font-bold text-brand hover:underline cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {forgotMutation.isPending
+                  ? "Sending..."
+                  : resetCooldownSeconds > 0
+                  ? `Resend in ${resetCooldownSeconds}s`
+                  : "Resend OTP"}
+              </button>
+            </div>
+            <OtpCodeInput
+              id={resetOtpFieldId}
+              value={resetOtp}
+              onChange={(val) => {
+                setResetOtp(val);
+                if (resetError) setResetError("");
+              }}
+              length={6}
+              hasError={Boolean(resetError)}
+              disabled={resetOtpMutation.isPending || loginMutation.isPending}
+              autoFocus
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor={resetPasswordFieldId}
+              className="text-[10px] font-bold uppercase tracking-wider text-neutral-700 mb-0.5 block"
+            >
+              New Password *
+            </label>
+            <input
+              id={resetPasswordFieldId}
+              type="password"
+              autoComplete="new-password"
+              value={resetPassword}
+              onChange={(e) => {
+                setResetPassword(e.target.value);
+                if (resetError) setResetError("");
+              }}
+              placeholder="Min 8 characters"
+              required
+              className="w-full border border-neutral-300 focus:border-brand px-3 py-2 text-base md:text-xs text-neutral-900 focus:outline-none rounded-none transition-colors"
+            />
+          </div>
+
+          <div className="bg-neutral-50 p-2.5 rounded border border-neutral-100">
+            <ValidationItem isValid={resetPasswordChecks.hasMinLength} text="Minimum 8 characters" />
+            <ValidationItem isValid={resetPasswordChecks.hasNumber} text="Must contain at least 1 number" />
+            <ValidationItem
+              isValid={resetPasswordChecks.hasUpperAndLowerCase}
+              text="Must contain capital and lowercase letters"
+            />
+            <ValidationItem isValid={resetPasswordChecks.hasSymbol} text="Must contain at least 1 special character" />
+          </div>
+
+          <button
+            type="submit"
+            disabled={
+              resetOtpMutation.isPending ||
+              loginMutation.isPending ||
+              resetOtp.replace(/\D/g, "").length !== 6 ||
+              !resetPasswordChecks.isValid
+            }
+            className="w-full bg-neutral-900 hover:bg-black text-white min-h-[44px] text-[11px] font-bold uppercase tracking-wider py-2.5 transition-colors disabled:opacity-50 rounded-none cursor-pointer"
+          >
+            {resetOtpMutation.isPending
+              ? "Resetting..."
+              : loginMutation.isPending
+              ? "Logging in..."
+              : "Reset Password & Log In"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setResetSent(false);
+              setResetError("");
+            }}
+            className="text-[11px] font-semibold text-neutral-500 hover:text-neutral-800 text-center cursor-pointer"
+          >
+            &larr; Back to Sign In
+          </button>
+        </form>
+      </div>
+    );
+  }
+
   return (
     <div className="w-full max-w-sm mt-1 mb-4 bg-white border border-neutral-200 p-4 sm:p-5 shadow-xs text-left">
       <h3 className="text-xs font-bold uppercase tracking-wider text-neutral-900 mb-1">
@@ -346,39 +537,6 @@ export function PostCheckoutRegisterForm({
         {loginMutation.isError && (
           <div role="alert" className="bg-red-50 border border-red-100 p-2 rounded text-red-800 text-[11px] font-medium">
             {(loginMutation.error as any)?.response?.data?.error || "Invalid credentials. Please verify your password."}
-          </div>
-        )}
-
-        {resetSent && (
-          <div className="bg-emerald-50 border border-emerald-200 p-2.5 rounded text-emerald-900 text-[11px] leading-relaxed">
-            <div className="flex items-center gap-1.5 font-bold text-emerald-800 mb-0.5">
-              <CheckCircleIcon className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>6-Digit OTP Sent Directly to Email!</span>
-            </div>
-            <p className="text-emerald-700">
-              We sent a 6-digit verification OTP to <strong>{email}</strong>.{" "}
-              <a
-                href={`/forgot-password?email=${encodeURIComponent(email)}`}
-                className="font-bold underline text-emerald-900"
-              >
-                Enter OTP &amp; set new password &rarr;
-              </a>
-            </p>
-            <div className="mt-1.5 pt-1 border-t border-emerald-100 flex items-center justify-between text-[10px]">
-              <span className="text-neutral-500">Didn&apos;t get the email?</span>
-              <button
-                type="button"
-                onClick={handleForgotPassword}
-                disabled={forgotMutation.isPending || resetCooldownSeconds > 0}
-                className="font-bold text-brand hover:underline cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {forgotMutation.isPending
-                  ? "Sending..."
-                  : resetCooldownSeconds > 0
-                  ? `Resend in ${resetCooldownSeconds}s`
-                  : "Resend OTP"}
-              </button>
-            </div>
           </div>
         )}
 

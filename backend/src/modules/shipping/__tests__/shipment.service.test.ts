@@ -983,6 +983,145 @@ describe("ShipmentService - Deep Edge Case & Robustness Suite", () => {
       expect(updateCall.deliveredAt).toBeUndefined();
       expect(updateCall.status).toBeUndefined();
     });
+
+    it("assigns AWB, trackingUrl, and advances status when Shiprocket webhook arrives with shipment_id and newly assigned AWB", async () => {
+      (ShippingProviderFactory.create as any).mockReturnValue({
+        verifyWebhookSignature: vi.fn().mockReturnValue(true),
+      });
+
+      const mockOrder = {
+        _id: "ord_awb_1",
+        orderNumber: "OD-AWB-1",
+        status: "confirmed",
+        shippingAddress: { fullName: "Rider", phone: "9876543210" },
+      };
+      const mockShipment: any = {
+        _id: "ship_awb_1",
+        orderId: "ord_awb_1",
+        provider: "shiprocket",
+        providerOrderId: "998877",
+        providerShipmentId: "554433",
+        awb: undefined,
+        status: "SHIPMENT_CREATED",
+        save: vi.fn().mockResolvedValue(true),
+      };
+      (OrderModel.findOne as any).mockResolvedValue(mockOrder);
+      (ShipmentModel.findOne as any).mockResolvedValue(mockShipment);
+
+      await ShipmentService.handleWebhook(
+        "shiprocket",
+        {
+          shipment_id: 554433,
+          channel_order_id: "OD-AWB-1",
+          awb: "SR123456789",
+          courier_name: "Delhivery Air",
+          current_status: "AWB Generated",
+        },
+        {}
+      );
+
+      expect(mockShipment.awb).toBe("SR123456789");
+      expect(mockShipment.courierName).toBe("Delhivery Air");
+      expect(mockShipment.status).toBe("AWB_ASSIGNED");
+      expect(mockShipment.trackingUrl).toBe("https://shiprocket.co/tracking/SR123456789");
+      expect(OrderModel.findByIdAndUpdate).toHaveBeenCalledWith(
+        "ord_awb_1",
+        expect.objectContaining({
+          $set: { status: "packed" },
+        })
+      );
+    });
+
+    it("syncs AWB from Shiprocket when orderDetails.shipments is an object instead of an array", async () => {
+      const { ShiprocketProvider } = await import("../../../core/shipping/ShiprocketProvider");
+      vi.spyOn(ShiprocketProvider.prototype, "getOrderDetails").mockResolvedValue({
+        id: 998877,
+        shipments: {
+          id: 554433,
+          awb: "SR987654321",
+          courier: "BlueDart",
+        },
+      });
+      (ShippingProviderFactory.create as any).mockReturnValue({
+        getTrackingInfo: vi.fn().mockResolvedValue({ success: false, currentStatus: "UNKNOWN", events: [] }),
+      });
+
+      const mockShipment: any = {
+        _id: "ship_sync_obj_1",
+        orderId: "ord_sync_obj_1",
+        provider: "shiprocket",
+        providerOrderId: "998877",
+        providerShipmentId: "554433",
+        awb: undefined,
+        status: "SHIPMENT_CREATED",
+        save: vi.fn().mockResolvedValue(true),
+      };
+      const mockOrder: any = {
+        _id: "ord_sync_obj_1",
+        orderNumber: "OD-SYNC-1",
+        status: "confirmed",
+        notes: [],
+        save: vi.fn().mockResolvedValue(true),
+      };
+      (ShipmentModel.findById as any).mockResolvedValue(mockShipment);
+      (OrderModel.findById as any).mockResolvedValue(mockOrder);
+
+      await ShipmentService.syncTracking("ship_sync_obj_1");
+
+      expect(mockShipment.awb).toBe("SR987654321");
+      expect(mockShipment.courierName).toBe("BlueDart");
+      expect(mockShipment.status).toBe("AWB_ASSIGNED");
+      expect(mockShipment.trackingUrl).toBe("https://shiprocket.co/tracking/SR987654321");
+      expect(mockOrder.status).toBe("packed");
+    });
+
+    it("syncs AWB from Delhivery via reference lookup when shipment has no AWB yet", async () => {
+      const { DelhiveryProvider } = await import("../../../core/shipping/DelhiveryProvider");
+      vi.spyOn(DelhiveryProvider.prototype, "getShipmentByReference").mockResolvedValue({
+        awb: "DLV77889900",
+        status: "Manifested",
+      });
+      (ShippingProviderFactory.create as any).mockReturnValue({
+        getTrackingInfo: vi.fn().mockResolvedValue({
+          success: true,
+          currentStatus: "In Transit",
+          events: [
+            {
+              status: "In Transit",
+              providerStatus: "In Transit",
+              location: "Delhi Hub",
+              timestamp: "2026-12-12T10:00:00Z",
+              activity: "Shipment In Transit",
+            },
+          ],
+        }),
+      });
+
+      const mockShipment: any = {
+        _id: "ship_dlv_sync_1",
+        orderId: "ord_dlv_sync_1",
+        provider: "delhivery",
+        providerOrderId: "OD-DLV-1",
+        awb: undefined,
+        status: "SHIPMENT_CREATED",
+        save: vi.fn().mockResolvedValue(true),
+      };
+      const mockOrder: any = {
+        _id: "ord_dlv_sync_1",
+        orderNumber: "OD-DLV-1",
+        status: "confirmed",
+        notes: [],
+        save: vi.fn().mockResolvedValue(true),
+      };
+      (ShipmentModel.findById as any).mockResolvedValue(mockShipment);
+      (OrderModel.findById as any).mockResolvedValue(mockOrder);
+
+      await ShipmentService.syncTracking("ship_dlv_sync_1");
+
+      expect(mockShipment.awb).toBe("DLV77889900");
+      expect(mockShipment.trackingUrl).toBe("https://www.delhivery.com/track/package/DLV77889900");
+      expect(mockShipment.status).toBe("IN_TRANSIT");
+    });
   });
 });
 

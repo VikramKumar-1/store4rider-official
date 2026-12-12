@@ -8,6 +8,7 @@ const mockSendOtpMutate = vi.fn();
 const mockRegisterMutate = vi.fn();
 const mockLoginMutate = vi.fn();
 const mockForgotMutate = vi.fn();
+const mockResetOtpMutate = vi.fn();
 const mockPush = vi.fn();
 
 vi.mock("next/navigation", () => ({
@@ -46,6 +47,10 @@ vi.mock("@/core/hooks/useAuth", () => ({
   }),
   useForgotPassword: () => ({
     mutate: mockForgotMutate,
+    isPending: false,
+  }),
+  useResetPasswordWithOtp: () => ({
+    mutate: mockResetOtpMutate,
     isPending: false,
   }),
 }));
@@ -246,5 +251,52 @@ describe("PostCheckoutRegisterForm — Email OTP & Edge Cases", () => {
     // Clicking while in cooldown should not call mutate again
     fireEvent.click(resendBtn);
     expect(mockForgotMutate).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders inline OTP boxes and new password fields on forgot password, then resets and auto-logs in", async () => {
+    vi.mocked(apiClient.post).mockResolvedValueOnce({
+      data: { data: { exists: true } },
+    });
+
+    mockForgotMutate.mockImplementation((_payload, options) => {
+      options?.onSuccess?.();
+    });
+
+    mockResetOtpMutate.mockImplementation((_payload, options) => {
+      options?.onSuccess?.();
+    });
+
+    render(<PostCheckoutRegisterForm email="Existing@Example.com" name="Aarav Mehta" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Forgot password\?/i }));
+
+    const otpInput = await screen.findByLabelText(/6-Digit OTP/i);
+    const newPasswordInput = await screen.findByLabelText(/New Password/i);
+
+    fireEvent.change(otpInput, { target: { value: "482910" } });
+    fireEvent.change(newPasswordInput, { target: { value: "NewRider@123" } });
+
+    fireEvent.click(screen.getByRole("button", { name: /Reset Password & Log In/i }));
+
+    await waitFor(() => {
+      expect(mockResetOtpMutate).toHaveBeenCalledWith(
+        {
+          email: "existing@example.com",
+          otp: "482910",
+          password: "NewRider@123",
+        },
+        expect.any(Object)
+      );
+    });
+
+    await waitFor(() => {
+      expect(mockLoginMutate).toHaveBeenCalledWith(
+        {
+          email: "Existing@Example.com",
+          password: "NewRider@123",
+        },
+        expect.any(Object)
+      );
+    });
   });
 });

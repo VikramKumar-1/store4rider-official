@@ -174,6 +174,29 @@ export class OrderRepository {
       .exec() as unknown as IOrder[];
   }
 
+  /**
+   * Finds recent in-flight online/partial-COD orders in pending_payment within a bounded age window
+   * so the 2-minute reconciliation cron confirms stuck/interrupted gateway redirects promptly.
+   */
+  static async findRecentPendingGatewayOrders(
+    sinceDate: Date,
+    untilDate: Date,
+    limit = 25
+  ): Promise<IOrder[]> {
+    return OrderModel.find({
+      status: "pending_payment",
+      createdAt: { $gte: sinceDate, $lte: untilDate },
+      $or: [
+        { gatewayOrderId: { $exists: true, $nin: ["", null] } },
+        { paymentMethod: { $nin: ["cod", "", null] } },
+      ],
+    })
+      .sort({ createdAt: 1 })
+      .limit(limit)
+      .lean()
+      .exec() as unknown as IOrder[];
+  }
+
   static async findRecentFailedGatewayOrders(sinceDate: Date, limit = 100): Promise<IOrder[]> {
     return OrderModel.find({
       status: "failed",

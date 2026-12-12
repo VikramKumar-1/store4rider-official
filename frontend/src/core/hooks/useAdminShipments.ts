@@ -64,6 +64,9 @@ export function useCreateShipment() {
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["admin", "shipments"] });
       queryClient.invalidateQueries({ queryKey: ["shipments", "order", data.orderId] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "logistics-stats"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-order", data.orderId] });
+      queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
     },
   });
 }
@@ -115,6 +118,9 @@ export function useCreateDirectShipment() {
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["admin", "shipments"] });
       queryClient.invalidateQueries({ queryKey: ["shipments", "order", data.orderId] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "logistics-stats"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-order", data.orderId] });
+      queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
     },
   });
 }
@@ -148,8 +154,16 @@ export function useSyncTracking() {
       const response = await apiClient.post(`/shipments/admin/${shipmentId}/sync`);
       return response.data.data as IShipment;
     },
-    onSuccess: (_, shipmentId) => {
+    onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["admin", "shipments"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "logistics-stats"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
+      if (data?.orderId) {
+        queryClient.invalidateQueries({ queryKey: ["shipments", "order", data.orderId] });
+        queryClient.invalidateQueries({ queryKey: ["admin-order", data.orderId] });
+      } else {
+        queryClient.invalidateQueries({ queryKey: ["shipments", "order"] });
+      }
     },
   });
 }

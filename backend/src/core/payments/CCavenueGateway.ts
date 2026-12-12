@@ -444,6 +444,17 @@ export class CCavenueGateway implements PaymentGateway {
         signal: AbortSignal.timeout(15000)
       });
 
+      if (response.ok === false || (typeof response.status === "number" && response.status >= 400)) {
+        logger.warn("CCAvenue status API returned HTTP error", {
+          gatewayOrderId,
+          status: response.status,
+        });
+        return {
+          order_status: "network_error",
+          status_message: `CCAvenue status API HTTP ${response.status}`,
+        };
+      }
+
       const responseText = await response.text();
       const paramsRes = new URLSearchParams(responseText);
       const apiStatus = paramsRes.get("status");
@@ -482,10 +493,22 @@ export class CCavenueGateway implements PaymentGateway {
         }
         return parsed;
       }
-      throw new AppError("Invalid response from CCAvenue status API", 500);
+      return {
+        order_status: "network_error",
+        status_message: "Empty or invalid response from CCAvenue status API",
+      };
     } catch (error: any) {
-      logger.error("CCAvenue Status Error", { error: error.message });
-      throw new AppError("Failed to fetch CCAvenue payment status", 500);
+      if (error instanceof AppError) {
+        throw error;
+      }
+      logger.warn("CCAvenue status check transient network/timeout error", {
+        gatewayOrderId,
+        error: error?.message,
+      });
+      return {
+        order_status: "network_error",
+        status_message: error?.message || "CCAvenue status check timed out",
+      };
     }
   }
 }

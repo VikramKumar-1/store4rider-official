@@ -425,6 +425,20 @@ export class ShiprocketProvider implements ShippingProvider {
     }
   }
 
+  async getShipmentDetails(shipmentId: string): Promise<any> {
+    const token = await this.getAuthToken();
+    try {
+      const response = await shippingGet(`${this.baseUrl}/shipments/${shipmentId}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      return response.data?.data || response.data;
+    } catch (error: any) {
+      const errorMsg = error.response?.data?.message || error.message || "Failed to fetch shipment details from Shiprocket";
+      logger.error(`Shiprocket Get Shipment Details Error: ${errorMsg}`);
+      throw new AppError(`Shiprocket Error: ${errorMsg}`, 500);
+    }
+  }
+
   async getTrackingInfo(awb: string): Promise<TrackingInfoResult> {
     const token = await this.getAuthToken();
     try {
@@ -432,23 +446,54 @@ export class ShiprocketProvider implements ShippingProvider {
         headers: { Authorization: `Bearer ${token}` },
       });
       
-      const trackData = response.data.tracking_data;
+      const trackData = response.data?.tracking_data;
       if (!trackData || trackData.track_status === 0) {
         return { success: false, currentStatus: "UNKNOWN", events: [] };
       }
 
+      const activities = Array.isArray(trackData.shipment_track_activities)
+        ? trackData.shipment_track_activities
+        : [];
+      const firstTrack = Array.isArray(trackData.shipment_track) ? trackData.shipment_track[0] : trackData.shipment_track;
+
+      const currentStatus =
+        activities[0]?.sr_status_label ||
+        activities[0]?.activity ||
+        firstTrack?.current_status ||
+        trackData.shipment_status ||
+        "UNKNOWN";
+
+      const mappedEvents = activities.map((activity: any) => ({
+        status: activity.sr_status_label || activity.activity,
+        providerStatus: activity.sr_status_label || activity.activity,
+        location: activity.location || "",
+        timestamp: activity.date,
+        activity: activity.activity,
+        description: activity.activity,
+      }));
+
+      const topTrackStatus = String(firstTrack?.current_status || trackData.shipment_status || "").trim();
+      if (
+        topTrackStatus &&
+        topTrackStatus.toUpperCase() !== "UNKNOWN" &&
+        (!mappedEvents[0] ||
+          String(mappedEvents[0].providerStatus || "").trim().toLowerCase() !== topTrackStatus.toLowerCase())
+      ) {
+        mappedEvents.unshift({
+          status: topTrackStatus,
+          providerStatus: topTrackStatus,
+          location: firstTrack?.destination || firstTrack?.origin || "",
+          timestamp: firstTrack?.current_timestamp || firstTrack?.delivered_date || new Date().toISOString(),
+          activity: topTrackStatus,
+          description: topTrackStatus,
+        });
+      }
+
       return {
         success: true,
-        currentStatus: trackData.shipment_track_activities[0]?.sr_status_label || trackData.shipment_status,
-        events: trackData.shipment_track_activities.map((activity: any) => ({
-          status: activity.sr_status_label,
-          providerStatus: activity.sr_status_label,
-          location: activity.location,
-          timestamp: activity.date,
-          activity: activity.activity,
-          description: activity.activity,
-        })),
-        estimatedDelivery: trackData.etd
+        currentStatus: String(currentStatus),
+        events: mappedEvents,
+        estimatedDelivery: trackData.etd || firstTrack?.edd,
       };
     } catch (error: any) {
       logger.error(`Shiprocket Tracking Error: ${error.response?.data?.message || error.message}`);

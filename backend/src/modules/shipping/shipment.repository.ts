@@ -59,11 +59,11 @@ export class ShipmentRepository {
           formattedEvents = [
             {
               status: shipment.status || "AWB_ASSIGNED",
-              providerStatus: shipment.providerStatus || "AWB Assigned",
-              location: "Warehouse Dispatch Facility",
+              providerStatus: shipment.providerStatus || "Courier Assigned",
+              location: "Dispatch Warehouse",
               timestamp: shipment.createdAt || new Date(),
-              activity: `AWB ${shipment.awb} assigned for delivery via ${shipment.courierName || shipment.provider?.toUpperCase() || "Courier Partner"}`,
-              description: "Package packed and manifested. Ready for courier carrier pickup & transit scan.",
+              activity: `Courier assigned (${shipment.courierName || shipment.provider?.toUpperCase() || "Courier Partner"})`,
+              description: "Order packed and courier assigned. Awaiting pickup scan from courier.",
               provider: shipment.provider,
             },
           ];

@@ -140,15 +140,18 @@ export function useAdminLiveStream() {
                   queryClient.invalidateQueries({ queryKey: ["shipments", "order", String(data.payload.orderId)] });
                 }
                 const shipSt = String(data.payload?.status || "").toUpperCase();
+                const shipmentToastId = `shipment-live-${data.payload?.shipmentId || data.payload?.awb || data.payload?.orderId || "update"}`;
                 if (shipSt.startsWith("RTO_") || shipSt === "NDR") {
                   toast.warning(
                     shipSt === "NDR" ? "Delivery Failed (NDR)" : `Return Alert: ${shipSt.replace(/_/g, " ")}`,
                     {
+                      id: shipmentToastId,
                       description: `AWB: ${data.payload?.awb || "N/A"} (${data.payload?.courierName || "Courier"})`,
                     }
                   );
                 } else if (shipSt === "DELIVERED") {
                   toast.success("Shipment Delivered", {
+                    id: shipmentToastId,
                     description: `AWB: ${data.payload?.awb || "N/A"} (${data.payload?.courierName || "Courier"})`,
                   });
                 } else if (data.payload?.awb) {
@@ -157,6 +160,7 @@ export function useAdminLiveStream() {
                       ? "Shipment Dispatched"
                       : `Shipment Update: ${shipSt ? shipSt.replace(/_/g, " ") : "Updated"}`,
                     {
+                      id: shipmentToastId,
                       description: `AWB: ${data.payload.awb} (${data.payload.courierName || "Courier"})`,
                     }
                   );

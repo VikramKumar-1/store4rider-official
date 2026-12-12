@@ -404,7 +404,10 @@ export class OrderController {
           isFailureRoute: Boolean(isFailureRoute),
           isCancelledHint: isCancelled,
           isExplicitDeclineHint: Boolean(
-            webhookResult && !webhookResult.isCancelled && webhookResult.eventName === "payment.failed"
+            webhookResult &&
+              !webhookResult.isCancelled &&
+              webhookResult.payload?.unmappedStatus !== "initiated" &&
+              webhookResult.eventName === "payment.failed"
           ),
           hadWebhookError: false,
           isExchangeFeeHint: Boolean(webhookResult?.isExchangeFee),

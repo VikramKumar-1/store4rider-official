@@ -10,6 +10,11 @@ import {
   loadPendingPaymentOrder,
   clearPendingPaymentOrder,
   PENDING_ORDER_STORAGE_KEY,
+  launchGatewayPayment,
+  getOrCreateCheckoutIdempotencyKey,
+  clearCheckoutIdempotencyKey,
+  publishPaymentWindowResult,
+  subscribePaymentWindowResult,
 } from "@/core/utils/paymentSubmit";
 
 const mockPush = vi.fn();
@@ -129,6 +134,7 @@ vi.mock("@/core/hooks/useCheckout", async (importOriginal) => {
 describe("Checkout Auto-Verification & Callback Flow Edge Cases", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(checkoutHooks.syncOrderPaymentStatus).mockReset();
     clearPendingPaymentOrder();
     Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
     currentSearchParams = new URLSearchParams();
@@ -781,5 +787,149 @@ describe("Checkout Auto-Verification & Callback Flow Edge Cases", () => {
 
     expect(await screen.findByText(/PAYMENT SUCCESS!/i)).toBeInTheDocument();
     expect(screen.getByText(/#OD-LATE-1/i)).toBeInTheDocument();
+  });
+
+  it("pauses retry-budget exhaustion during offline/network glitches and confirms immediately when online resumes", async () => {
+    vi.useFakeTimers();
+    try {
+      currentSearchParams = new URLSearchParams("verifying=true&orderId=OD-NET-1");
+
+      vi.mocked(checkoutHooks.syncOrderPaymentStatus)
+        .mockRejectedValueOnce(new Error("Network Error"))
+        .mockResolvedValueOnce({
+          status: "confirmed",
+          orderNumber: "OD-NET-1",
+          paymentMethod: "payu",
+          isConfirmed: true,
+          isPending: false,
+          gatewayStatus: "confirmed",
+          message: "Confirmed after reconnect",
+        });
+
+      await act(async () => {
+        render(<CheckoutPageModule />);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(screen.getByText(/Weak or disconnected internet detected/i)).toBeInTheDocument();
+      expect(checkoutHooks.syncOrderPaymentStatus).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
+        vi.advanceTimersByTime(1300);
+        window.dispatchEvent(new Event("online"));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(checkoutHooks.syncOrderPaymentStatus).toHaveBeenCalledTimes(2);
+      expect(screen.getByText(/PAYMENT SUCCESS!/i)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("launchGatewayPayment supports managed popup window across gateways and falls back to redirect when blocked", () => {
+    const fakePopup: any = {
+      closed: false,
+      location: { href: "" },
+      document: { open: vi.fn(), write: vi.fn(), close: vi.fn() },
+    };
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(fakePopup);
+    const submitSpy = vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => {});
+
+    const payuRes = launchGatewayPayment(
+      "payu",
+      { key: "k", txnid: "T1", actionUrl: "https://test.payu.in/_payment" },
+      { preferManagedWindow: true }
+    );
+    expect(payuRes.launched).toBe(true);
+    expect(payuRes.mode).toBe("window");
+
+    const ccavRes = launchGatewayPayment(
+      "ccavenue",
+      { encRequest: "abc", access_code: "xyz", actionUrl: "https://test.ccavenue.com/pay" },
+      { preferManagedWindow: true }
+    );
+    expect(ccavRes.launched).toBe(true);
+    expect(ccavRes.mode).toBe("window");
+
+    const snapRes = launchGatewayPayment(
+      "snapmint",
+      { redirectUrl: "https://pay.snapmint.com/checkout/123" },
+      { preferManagedWindow: true }
+    );
+    expect(snapRes.launched).toBe(true);
+    expect(snapRes.mode).toBe("window");
+    expect(fakePopup.location.href).toBe("https://pay.snapmint.com/checkout/123");
+
+    // Blocked popup falls back cleanly to same-tab redirect
+    openSpy.mockReturnValue(null);
+    const fallbackRes = launchGatewayPayment(
+      "payu",
+      { key: "k", txnid: "T2", actionUrl: "https://test.payu.in/_payment" },
+      { preferManagedWindow: true }
+    );
+    expect(fallbackRes.launched).toBe(true);
+    expect(fallbackRes.mode).toBe("redirect");
+
+    openSpy.mockRestore();
+    submitSpy.mockRestore();
+  });
+
+  it("reuses deterministic checkout idempotency key for identical fingerprint and broadcasts popup completion", () => {
+    clearCheckoutIdempotencyKey();
+    const k1 = getOrCreateCheckoutIdempotencyKey("payu||122001|p1:v1:1");
+    const k2 = getOrCreateCheckoutIdempotencyKey("payu||122001|p1:v1:1");
+    const k3 = getOrCreateCheckoutIdempotencyKey("ccavenue||122001|p1:v1:1");
+    expect(k1).toBe(k2);
+    expect(k3).not.toBe(k1);
+    clearCheckoutIdempotencyKey();
+
+    const received: any[] = [];
+    const unsubscribe = subscribePaymentWindowResult((msg) => received.push(msg));
+
+    // Cross-origin message must be ignored
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: "https://evil.example.com",
+        data: { type: "S4R_PAYMENT_RESULT", status: "success", orderId: "OD-EVIL", timestamp: 100 },
+      })
+    );
+    expect(received).toHaveLength(0);
+
+    // Same-origin postMessage from popup must be accepted
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: window.location.origin,
+        data: { type: "S4R_PAYMENT_RESULT", status: "success", orderId: "OD-SYNC-1", timestamp: Date.now() },
+      })
+    );
+    unsubscribe();
+
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({
+      type: "S4R_PAYMENT_RESULT",
+      status: "success",
+      orderId: "OD-SYNC-1",
+    });
+
+    const openerPostMessage = vi.fn();
+    const originalOpener = window.opener;
+    Object.defineProperty(window, "opener", {
+      configurable: true,
+      value: { closed: false, postMessage: openerPostMessage },
+    });
+    publishPaymentWindowResult({ status: "success", orderId: "OD-SYNC-2" });
+    expect(openerPostMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "S4R_PAYMENT_RESULT",
+        status: "success",
+        orderId: "OD-SYNC-2",
+      }),
+      window.location.origin
+    );
+    Object.defineProperty(window, "opener", { configurable: true, value: originalOpener });
   });
 });

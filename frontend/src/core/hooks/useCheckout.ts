@@ -4,7 +4,15 @@ import { useAuthStore } from "@/stores/useAuthStore";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { PaymentMethodType } from "@store4riders/shared-types";
-import { submitGatewayPaymentForm, savePendingPaymentOrder, loadPendingPaymentOrder } from "../utils/paymentSubmit";
+import {
+  launchGatewayPayment,
+  savePendingPaymentOrder,
+  loadPendingPaymentOrder,
+  getOrCreateCheckoutIdempotencyKey,
+  clearCheckoutIdempotencyKey,
+  setActiveGatewaySession,
+  isLikelyMobileOrWebView,
+} from "../utils/paymentSubmit";
 
 export interface SyncPaymentStatusResponse {
   status: string;
@@ -82,15 +90,23 @@ export function useCheckout() {
         variantId: item.variantId || undefined,
         quantity: item.quantity
       }));
-      
-      // Generate a unique idempotency key for this checkout attempt
-      const idempotencyKey = `${Date.now()}-${Math.random().toString(36).substring(7)}`;
 
-      const response = await apiClient.post("/orders", { 
-        shippingAddressId, 
+      // Deterministic per-attempt idempotency key so slow-network retries never create duplicate pending orders
+      const itemSig = payloadItems
+        .map((i) => `${i.productId}:${i.variantId || ""}:${i.quantity}`)
+        .sort()
+        .join("|");
+      const addrSig =
+        shippingAddressId ||
+        `${shippingAddress?.pincode || ""}:${shippingAddress?.street || ""}:${guestEmail || ""}`;
+      const attemptFingerprint = `${paymentMethod}|${couponCode || ""}|${addrSig}|${itemSig}`;
+      let idempotencyKey = getOrCreateCheckoutIdempotencyKey(attemptFingerprint);
+
+      let response = await apiClient.post("/orders", {
+        shippingAddressId,
         shippingAddress,
         guestEmail,
-        paymentMethod, 
+        paymentMethod,
         couponCode: couponCode || undefined,
         phone: phone || undefined,
         fullName: fullName || undefined,
@@ -99,6 +115,31 @@ export function useCheckout() {
         items: payloadItems,
         idempotencyKey,
       }, { timeout: 25000 });
+
+      // If idempotency hit a previously closed/failed order, clear key and start a fresh attempt once
+      const initialData = response.data?.data || {};
+      if (
+        !initialData.gatewayResponse &&
+        (initialData.orderStatus === "failed" || initialData.orderStatus === "cancelled")
+      ) {
+        clearCheckoutIdempotencyKey();
+        idempotencyKey = getOrCreateCheckoutIdempotencyKey(`${attemptFingerprint}|retry-${Date.now()}`);
+        response = await apiClient.post("/orders", {
+          shippingAddressId,
+          shippingAddress,
+          guestEmail,
+          paymentMethod,
+          couponCode: couponCode || undefined,
+          phone: phone || undefined,
+          fullName: fullName || undefined,
+          customerGstin: customerGstin || undefined,
+          businessName: businessName || undefined,
+          items: payloadItems,
+          idempotencyKey,
+        }, { timeout: 25000 });
+      }
+
+      clearCheckoutIdempotencyKey();
       return { ...response.data, paymentMethod };
     },
     onSuccess: (data) => {
@@ -120,14 +161,40 @@ export function useCheckout() {
 
       // Handle PayU, CCAvenue, Snapmint, and COD partial payment with PayU
       if ((method === "payu" || method === "ccavenue" || method === "snapmint" || (method === "cod" && gatewayOrderId)) && gatewayResponse) {
+        const orderNumber = resData.orderNumber || resData.orderId;
         savePendingPaymentOrder({
-          orderNumber: resData.orderNumber || resData.orderId,
+          orderNumber,
           gatewayOrderId: gatewayOrderId ? String(gatewayOrderId) : undefined,
           guestOrderToken: resData.guestOrderToken ? String(resData.guestOrderToken) : undefined,
           paymentMethod: method,
         });
-        submitGatewayPaymentForm(method, gatewayResponse);
+        const launchResult = launchGatewayPayment(method, gatewayResponse, {
+          preferManagedWindow: !isLikelyMobileOrWebView(),
+        });
+        setActiveGatewaySession({
+          orderNumber,
+          gatewayOrderId: gatewayOrderId ? String(gatewayOrderId) : undefined,
+          paymentMethod: method,
+          mode: launchResult.mode,
+          windowRef: launchResult.windowRef,
+          launchedAt: Date.now(),
+        });
         return;
+      }
+
+      // Idempotent retry recovered an already-created online order whose initial HTTP response timed out
+      if (
+        !gatewayResponse &&
+        resData.orderNumber &&
+        resData.orderStatus === "pending_payment" &&
+        (method === "payu" || method === "ccavenue" || method === "snapmint" || (method === "cod" && gatewayOrderId))
+      ) {
+        savePendingPaymentOrder({
+          orderNumber: resData.orderNumber,
+          gatewayOrderId: gatewayOrderId ? String(gatewayOrderId) : undefined,
+          guestOrderToken: resData.guestOrderToken ? String(resData.guestOrderToken) : undefined,
+          paymentMethod: method,
+        });
       }
     },
     onError: (error: any) => {

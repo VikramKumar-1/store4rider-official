@@ -34,68 +34,111 @@ export class DelhiveryProvider implements ShippingProvider {
   }
 
   async createShipment(input: CreateShipmentInput): Promise<CreateShipmentResult> {
-    const headers = this.getHeaders();
+    this.getHeaders();
+    const token = ENV.DELHIVERY_API_KEY as string;
     const warehouse = input.warehouseId
       ? await WarehouseRepository.findById(input.warehouseId)
       : await WarehouseRepository.findDefault();
     if (!warehouse || !warehouse.pincode || !warehouse.city || !warehouse.state || !warehouse.addressLine1) {
       throw new AppError("Warehouse missing required address fields (pincode, city, state, or addressLine1)", 400);
     }
-    const originPincode = warehouse.pincode;
+
+    const cleanPhone = (input.shippingAddress.phone || "").replace(/\D/g, "").slice(-10);
+    if (!cleanPhone || cleanPhone.length !== 10) {
+      throw new AppError("Customer phone number must contain a valid 10-digit mobile number for Delhivery dispatch.", 400);
+    }
+    const cleanPincode = (input.shippingAddress.pincode || "").replace(/\D/g, "").slice(0, 6);
+    if (!cleanPincode || cleanPincode.length !== 6) {
+      throw new AppError("Customer shipping pincode must be a 6-digit postal code.", 400);
+    }
+
+    const originPincode = String(warehouse.pincode).replace(/\D/g, "").slice(0, 6);
     const originCity = warehouse.city;
     const originState = warehouse.state;
-    
-    const payload = {
-      format: "json",
-      data: {
-        shipments: [
-          {
-            name: input.shippingAddress.fullName,
-            add: input.shippingAddress.addressLine1,
-            pin: input.shippingAddress.pincode,
-            city: input.shippingAddress.city,
-            state: input.shippingAddress.state,
-            country: input.shippingAddress.country,
-            phone: input.shippingAddress.phone,
-            order: input.orderNumber,
-            payment_mode: input.paymentMethod === "cod" ? "COD" : "Prepaid",
-            return_pin: originPincode,
-            return_city: originCity,
-            return_phone: warehouse.phone,
-            return_add: warehouse.addressLine1 + (warehouse.addressLine2 ? `, ${warehouse.addressLine2}` : ""),
-            return_state: originState,
-            return_country: "India",
-            products_desc: input.items.map((i) => `${i.name}${i.sku ? ` [${i.sku}]` : ""} x${i.quantity || 1}`).join(", "),
-            quantity: input.items.reduce((sum, i) => sum + (i.quantity || 1), 0) || 1,
-            total_amount: input.totalAmount,
-            cod_amount: input.paymentMethod === "cod" ? input.totalAmount : 0,
-            weight: input.weight * 1000, // API expects grams
-            length: input.length,
-            breadth: input.breadth,
-            height: input.height
+    const warehouseRegisteredName = (warehouse.delhiveryWarehouseName || warehouse.name || "").trim();
+    const warehousePhone = (warehouse.phone || "").replace(/\D/g, "").slice(-10);
+
+    const cmuPayload = {
+      shipments: [
+        {
+          name: input.shippingAddress.fullName,
+          add: [input.shippingAddress.addressLine1, input.shippingAddress.addressLine2].filter(Boolean).join(", "),
+          pin: cleanPincode,
+          city: input.shippingAddress.city,
+          state: input.shippingAddress.state,
+          country: input.shippingAddress.country || "India",
+          phone: cleanPhone,
+          order: input.orderNumber,
+          payment_mode: input.paymentMethod === "cod" ? "COD" : "Prepaid",
+          return_pin: originPincode,
+          return_city: originCity,
+          return_phone: warehousePhone,
+          return_add: [warehouse.addressLine1, warehouse.addressLine2].filter(Boolean).join(", "),
+          return_state: originState,
+          return_country: "India",
+          products_desc: input.items.map((i) => `${i.name}${i.sku ? ` [${i.sku}]` : ""} x${i.quantity || 1}`).join(", "),
+          quantity: input.items.reduce((sum, i) => sum + (i.quantity || 1), 0) || 1,
+          total_amount: input.totalAmount,
+          cod_amount: input.paymentMethod === "cod" ? input.totalAmount : 0,
+          weight: Math.max(100, Math.round((Number(input.weight) || 0.5) * 1000)), // API expects grams
+          length: Math.max(1, Math.round(Number(input.length) || 15)),
+          breadth: Math.max(1, Math.round(Number(input.breadth) || 15)),
+          height: Math.max(1, Math.round(Number(input.height) || 10)),
+        }
+      ],
+      ...(warehouseRegisteredName
+        ? {
+            pickup_location: {
+              name: warehouseRegisteredName,
+              add: [warehouse.addressLine1, warehouse.addressLine2].filter(Boolean).join(", "),
+              city: originCity,
+              pin: originPincode,
+              country: "India",
+              phone: warehousePhone,
+            },
           }
-        ]
-      }
+        : {}),
     };
 
     try {
-      const response = await shippingPost(`${this.baseUrl}/api/cmu/create.json`, payload, { headers });
-      
-      const pkg = response.data.packages?.[0];
-      if (!pkg || pkg.status !== "Success") {
-        throw new AppError(pkg?.remarks?.[0] || "Failed to create Delhivery shipment", 400);
+      const formBody = `format=json&data=${encodeURIComponent(JSON.stringify(cmuPayload))}`;
+      const response = await shippingPost(`${this.baseUrl}/api/cmu/create.json`, formBody, {
+        headers: {
+          Authorization: `Token ${token}`,
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+      });
+
+      const pkg = response.data?.packages?.[0];
+      if (!pkg || (pkg.status && pkg.status !== "Success") || response.data?.success === false) {
+        const msg =
+          pkg?.remarks?.[0] ||
+          response.data?.rmk ||
+          response.data?.error ||
+          "Failed to create Delhivery shipment";
+        throw new AppError(String(msg), 400);
       }
 
+      const waybill = pkg.waybill ? String(pkg.waybill).trim() : undefined;
       return {
         success: true,
-        shipmentId: pkg.waybill, // Delhivery uses Waybill as primary ID
-        awb: pkg.waybill,
+        shipmentId: waybill || input.orderNumber,
+        providerOrderId: input.orderNumber,
+        awb: waybill,
         courierName: "Delhivery Surface",
-        message: "Shipment created successfully in Delhivery"
+        message: waybill
+          ? `Shipment created in Delhivery (AWB: ${waybill})`
+          : "Order pushed to Delhivery (AWB Pending)",
       };
     } catch (error: any) {
+      if (error instanceof AppError) throw error;
+      const errDetail =
+        error.response?.data?.rmk ||
+        error.response?.data?.packages?.[0]?.remarks?.[0] ||
+        error.response?.data?.message ||
+        error.message;
       logger.error(`Delhivery Create Shipment Error: ${JSON.stringify(error.response?.data || error.message)}`);
-      throw new AppError("Failed to create Delhivery shipment", 400);
+      throw new AppError(errDetail || "Failed to create Delhivery shipment", 400);
     }
   }
 
@@ -240,6 +283,25 @@ export class DelhiveryProvider implements ShippingProvider {
     }
   }
 
+  async getShipmentByReference(orderRef: string): Promise<{ awb?: string; status?: string } | null> {
+    const headers = this.getHeaders();
+    try {
+      const response = await shippingGet(`${this.baseUrl}/api/v1/packages/json/`, {
+        params: { ref_ids: orderRef },
+        headers,
+      });
+      const shipmentData = response.data?.ShipmentData?.[0]?.Shipment;
+      if (!shipmentData) return null;
+      return {
+        awb: shipmentData.AWB ? String(shipmentData.AWB).trim() : undefined,
+        status: shipmentData.Status?.Status,
+      };
+    } catch (error: any) {
+      logger.warn(`Delhivery Reference Lookup Error (${orderRef}): ${error.response?.data?.message || error.message}`);
+      return null;
+    }
+  }
+
   async getTrackingInfo(awb: string): Promise<TrackingInfoResult> {
     const headers = this.getHeaders();
     try {
@@ -248,25 +310,54 @@ export class DelhiveryProvider implements ShippingProvider {
         headers,
       });
       
-      const shipmentData = response.data.ShipmentData?.[0]?.Shipment;
+      const shipmentData = response.data?.ShipmentData?.[0]?.Shipment;
       if (!shipmentData) {
         return { success: false, currentStatus: "UNKNOWN", events: [] };
       }
 
-      const scans = shipmentData.Scans || [];
+      const scans = Array.isArray(shipmentData.Scans) ? shipmentData.Scans : [];
+      const mappedEvents = scans
+        .map((scan: any) => {
+          const detail = scan?.ScanDetail || scan || {};
+          const rawScanStatus = detail.Scan || detail.ScanType || shipmentData.Status?.Status;
+          return {
+            status: rawScanStatus,
+            providerStatus: rawScanStatus,
+            location: detail.ScannedLocation || "",
+            timestamp: detail.ScanDateTime,
+            activity: detail.Instructions || rawScanStatus,
+            description: detail.Instructions || rawScanStatus,
+          };
+        })
+        .sort((a: any, b: any) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+
+      const currentStatus =
+        shipmentData.Status?.Status || mappedEvents[0]?.providerStatus || "UNKNOWN";
+
+      const topStatus = String(shipmentData.Status?.Status || "").trim();
+      const topInstructions = String(shipmentData.Status?.Instructions || "").trim();
+      const topLocation = String(shipmentData.Status?.StatusLocation || "").trim();
+      const topDate = shipmentData.Status?.StatusDateTime;
+      if (
+        topStatus &&
+        (!mappedEvents[0] ||
+          String(mappedEvents[0].providerStatus || "").trim().toLowerCase() !== topStatus.toLowerCase())
+      ) {
+        mappedEvents.unshift({
+          status: topStatus,
+          providerStatus: topStatus,
+          location: topLocation,
+          timestamp: topDate || new Date().toISOString(),
+          activity: topInstructions || topStatus,
+          description: topInstructions || topStatus,
+        });
+      }
 
       return {
         success: true,
-        currentStatus: shipmentData.Status?.Status || "UNKNOWN",
-        events: scans.map((scan: any) => ({
-          status: scan.ScanDetail?.ScanType || scan.ScanDetail?.Scan,
-          providerStatus: scan.ScanDetail?.ScanType || scan.ScanDetail?.Scan,
-          location: scan.ScanDetail?.ScannedLocation,
-          timestamp: scan.ScanDetail?.ScanDateTime,
-          activity: scan.ScanDetail?.Instructions,
-          description: scan.ScanDetail?.Instructions,
-        })),
-        estimatedDelivery: shipmentData.ExpectedDeliveryDate
+        currentStatus,
+        events: mappedEvents,
+        estimatedDelivery: shipmentData.ExpectedDeliveryDate || shipmentData.PromisedDeliveryDate,
       };
     } catch (error: any) {
       logger.error(`Delhivery Tracking Error: ${error.response?.data?.message || error.message}`);

@@ -325,4 +325,20 @@ describe("CCavenueGateway", () => {
       fetchSpy.mockRestore();
     }
   });
+
+  it("should return network_error status on transient fetch timeout or HTTP 5xx in getPaymentStatus", async () => {
+    const timeoutSpy = vi.spyOn(global, "fetch").mockRejectedValueOnce(new Error("ETIMEDOUT"));
+    const res1 = await gateway.getPaymentStatus("OD-TIMEOUT-1");
+    expect(res1.order_status).toBe("network_error");
+    timeoutSpy.mockRestore();
+
+    const httpErrSpy = vi.spyOn(global, "fetch").mockResolvedValueOnce({
+      ok: false,
+      status: 503,
+      text: async () => "Service Unavailable",
+    } as any);
+    const res2 = await gateway.getPaymentStatus("OD-HTTP-503");
+    expect(res2.order_status).toBe("network_error");
+    httpErrSpy.mockRestore();
+  });
 });

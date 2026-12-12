@@ -376,11 +376,13 @@ export class ShipmentService {
         provider,
         shipmentType: "forward",
         status: result.awb ? "AWB_ASSIGNED" : "SHIPMENT_CREATED",
+        providerOrderId: result.providerOrderId || order.orderNumber,
         providerShipmentId: result.shipmentId,
         awb: result.awb,
         warehouseId,
         courierName: result.courierName || provider,
         labelUrl: result.labelUrl,
+        trackingUrl: result.awb ? this.resolveProviderTrackingUrl(provider, result.awb) : undefined,
         providerStatus: `Dispatched via ${provider} from ${warehouse.name}`,
         packages: [packageEntry],
         totalWeight: finalWeight,
@@ -392,10 +394,14 @@ export class ShipmentService {
       shipment.provider = provider;
       shipment.warehouseId = warehouseId;
       shipment.status = result.awb ? "AWB_ASSIGNED" : "SHIPMENT_CREATED";
+      shipment.providerOrderId = result.providerOrderId || order.orderNumber;
       shipment.providerShipmentId = result.shipmentId;
       shipment.awb = result.awb;
       shipment.courierName = result.courierName || provider;
       shipment.labelUrl = result.labelUrl;
+      if (result.awb && !shipment.trackingUrl) {
+        shipment.trackingUrl = this.resolveProviderTrackingUrl(provider, result.awb);
+      }
       shipment.providerStatus = `Dispatched via ${provider} from ${warehouse.name}`;
       shipment.packages = [packageEntry];
       shipment.totalWeight = finalWeight;
@@ -1111,10 +1117,19 @@ export class ShipmentService {
       return "IN_TRANSIT";
     }
     if (compact.includes("picked")) return "PICKED_UP";
-    if (compact.includes("readytoship") || compact.includes("manifest") || compact.includes("pickupscheduled")) {
+    if (compact.includes("readytoship") || compact.includes("manifest") || compact.includes("pickupscheduled") || compact.includes("labelgenerated")) {
       return "READY_TO_SHIP";
     }
-    if (compact.includes("awbassigned")) return "AWB_ASSIGNED";
+    if (
+      compact.includes("awbassigned") ||
+      compact.includes("awbgenerated") ||
+      compact.includes("awbcreated") ||
+      compact.includes("courierassigned") ||
+      compact.includes("shipmentbooked") ||
+      compact.includes("softdatareceived")
+    ) {
+      return "AWB_ASSIGNED";
+    }
     return null;
   }
 
@@ -1294,65 +1309,109 @@ export class ShipmentService {
     }
 
     if (!shipment.awb) {
+      let foundAwb: string | undefined;
+      let foundCourier: string | undefined;
+
       if (shipment.provider === "shiprocket" && (shipment.providerOrderId || shipment.providerShipmentId || shipment.shipmentId)) {
-        const orderIdToQuery = shipment.providerOrderId || shipment.providerShipmentId || shipment.shipmentId;
         const { ShiprocketProvider } = await import("../../core/shipping/ShiprocketProvider");
         const srProvider = new ShiprocketProvider();
         try {
+          const orderIdToQuery = shipment.providerOrderId || shipment.providerShipmentId || shipment.shipmentId;
           const orderDetails = await srProvider.getOrderDetails(orderIdToQuery!);
-          const firstShipment = orderDetails?.shipments?.[0];
-          const foundAwb = firstShipment?.awb || orderDetails?.awb_code;
-          const foundCourier = firstShipment?.courier || orderDetails?.courier_name;
+          const rawShipments = orderDetails?.shipments;
+          const firstShipment = Array.isArray(rawShipments) ? rawShipments[0] : rawShipments;
+          foundAwb = firstShipment?.awb || firstShipment?.awb_code || orderDetails?.awb_code || orderDetails?.awb;
+          foundCourier = firstShipment?.courier || firstShipment?.courier_name || orderDetails?.courier_name;
 
-          if (foundAwb) {
-            shipment.awb = foundAwb;
-            shipment.courierName = foundCourier || "Shiprocket";
-            shipment.status = "AWB_ASSIGNED";
-            shipment.providerStatus = "AWB Assigned in Shiprocket Dashboard";
-            shipment.trackingUrl = `https://shiprocket.co/tracking/${foundAwb}`;
-            await shipment.save();
-
-            const order = await OrderModel.findById(shipment.orderId);
-            if (order) {
-              const isReverse = shipment.shipmentType === "reverse";
-              const isExchangeFwd = Boolean(shipment.idempotencyKey?.startsWith("exchange_fwd_"));
-              if (isReverse) {
-                order.set("exchangeDetails.reverseAwb", foundAwb);
-                order.set("exchangeDetails.reverseCourier", shipment.courierName);
-                order.set("exchangeDetails.reverseTrackingUrl", shipment.trackingUrl);
-              } else if (isExchangeFwd) {
-                order.set("exchangeDetails.replacementAwb", foundAwb);
-                order.set("exchangeDetails.replacementCourier", shipment.courierName);
-                order.set("exchangeDetails.replacementTrackingUrl", shipment.trackingUrl);
-              } else {
-                order.status = "packed";
-              }
-              if (!order.notes) order.notes = [];
-              order.notes.push({
-                text: `AWB ${foundAwb} synced from Shiprocket (${shipment.courierName})`,
-                author: "admin",
-                timestamp: new Date(),
-              });
-              await order.save();
-              if (!isReverse && !isExchangeFwd) {
-                this.notifyWhatsAppDispatchAndInvoice(order, {
-                  courierName: shipment.courierName || "Shiprocket",
-                  awb: foundAwb,
-                  trackingUrl: shipment.trackingUrl,
-                });
-              }
-              this.notifySnapmintTrackingIfEligible(shipment, order);
+          if (!foundAwb && (shipment.providerShipmentId || shipment.shipmentId)) {
+            const srShipmentId = shipment.providerShipmentId || shipment.shipmentId;
+            if (srShipmentId && srShipmentId !== orderIdToQuery) {
+              const srShipmentDetails = await srProvider.getShipmentDetails(srShipmentId).catch(() => null);
+              foundAwb = srShipmentDetails?.awb || srShipmentDetails?.awb_code;
+              foundCourier = srShipmentDetails?.courier_name || srShipmentDetails?.courier || foundCourier;
             }
-          } else {
-            return {
-              ...shipment.toObject(),
-              message: "Order is in Shiprocket Dashboard, but AWB has not been assigned yet. Please assign courier inside Shiprocket.",
-            };
           }
         } catch (srErr: any) {
           logger.warn(`Failed to check Shiprocket order status: ${srErr.message}`);
           throw new AppError("No AWB assigned yet. Please assign a courier in Shiprocket first.", 400);
         }
+      } else if (shipment.provider === "delhivery") {
+        const { DelhiveryProvider } = await import("../../core/shipping/DelhiveryProvider");
+        const dlvProvider = new DelhiveryProvider();
+        let refToQuery = shipment.providerOrderId;
+        if (!refToQuery && shipment.orderId) {
+          const linkedOrd: any = await OrderModel.findById(shipment.orderId).select("orderNumber").lean().exec().catch(() => null);
+          refToQuery = linkedOrd?.orderNumber;
+        }
+        if (refToQuery) {
+          const refResult = await dlvProvider.getShipmentByReference(refToQuery);
+          foundAwb = refResult?.awb;
+          foundCourier = foundAwb ? "Delhivery Surface" : undefined;
+        }
+      } else if (shipment.provider === "xpressbees" && (shipment.providerShipmentId || shipment.shipmentId)) {
+        const { XpressbeesProvider } = await import("../../core/shipping/XpressbeesProvider");
+        const xbProvider = new XpressbeesProvider();
+        const xbId = shipment.providerShipmentId || shipment.shipmentId;
+        if (xbId) {
+          const xbDetails = await xbProvider.getShipmentDetails(xbId);
+          foundAwb = xbDetails?.awb;
+          foundCourier = xbDetails?.courierName;
+        }
+      }
+
+      if (foundAwb) {
+        const providerDisplay =
+          shipment.provider === "shiprocket"
+            ? "Shiprocket"
+            : shipment.provider === "delhivery"
+            ? "Delhivery Surface"
+            : shipment.provider === "xpressbees"
+            ? "Xpressbees Express"
+            : shipment.provider;
+        shipment.awb = foundAwb;
+        shipment.courierName = foundCourier || shipment.courierName || providerDisplay;
+        shipment.status = "AWB_ASSIGNED";
+        shipment.providerStatus = `AWB Assigned in ${providerDisplay} Dashboard`;
+        shipment.trackingUrl = this.resolveProviderTrackingUrl(shipment.provider, foundAwb);
+        await shipment.save();
+
+        const order = await OrderModel.findById(shipment.orderId);
+        if (order) {
+          const isReverse = shipment.shipmentType === "reverse";
+          const isExchangeFwd = Boolean(shipment.idempotencyKey?.startsWith("exchange_fwd_"));
+          if (isReverse) {
+            order.set("exchangeDetails.reverseAwb", foundAwb);
+            order.set("exchangeDetails.reverseCourier", shipment.courierName);
+            order.set("exchangeDetails.reverseTrackingUrl", shipment.trackingUrl);
+          } else if (isExchangeFwd) {
+            order.set("exchangeDetails.replacementAwb", foundAwb);
+            order.set("exchangeDetails.replacementCourier", shipment.courierName);
+            order.set("exchangeDetails.replacementTrackingUrl", shipment.trackingUrl);
+          } else if (["pending", "confirmed", "processing"].includes(String(order.status || "").toLowerCase())) {
+            order.status = "packed";
+          }
+          if (!order.notes) order.notes = [];
+          order.notes.push({
+            text: `AWB ${foundAwb} synced from ${providerDisplay} (${shipment.courierName})`,
+            author: "admin",
+            timestamp: new Date(),
+          });
+          await order.save();
+          if (!isReverse && !isExchangeFwd) {
+            this.notifyWhatsAppDispatchAndInvoice(order, {
+              courierName: shipment.courierName || providerDisplay,
+              awb: foundAwb,
+              trackingUrl: shipment.trackingUrl,
+            });
+          }
+          this.notifySnapmintTrackingIfEligible(shipment, order);
+          this.publishShipmentUpdatedEvent(shipment, order.orderNumber);
+        }
+      } else if (shipment.provider === "shiprocket" && (shipment.providerOrderId || shipment.providerShipmentId || shipment.shipmentId)) {
+        return {
+          ...shipment.toObject(),
+          message: "Order is in Shiprocket Dashboard, but AWB has not been assigned yet. Please assign courier inside Shiprocket.",
+        };
       } else {
         throw new AppError("No AWB assigned to this shipment yet", 400);
       }
@@ -1435,11 +1494,28 @@ export class ShipmentService {
         this.notifySnapmintTrackingIfEligible(shipment, linkedOrder);
       }
 
-      if (trackingInfo.events && trackingInfo.events.length > 0) {
+      const eventsToPersist =
+        trackingInfo.events && trackingInfo.events.length > 0
+          ? trackingInfo.events
+          : trackingInfo.currentStatus && trackingInfo.currentStatus !== "UNKNOWN"
+          ? [
+              {
+                status: trackingInfo.currentStatus,
+                providerStatus: trackingInfo.currentStatus,
+                location: "",
+                timestamp: new Date(),
+                activity: trackingInfo.currentStatus,
+                description: trackingInfo.currentStatus,
+              },
+            ]
+          : [];
+
+      if (eventsToPersist.length > 0) {
         try {
           const { ShippingTrackingEventModel } = await import("./models/shipping-tracking-event.model");
-          for (const ev of trackingInfo.events) {
-            const evTimestamp = ev.timestamp ? new Date(ev.timestamp) : new Date();
+          for (const ev of eventsToPersist) {
+            const parsedTs = ev.timestamp ? new Date(ev.timestamp) : new Date();
+            const evTimestamp = Number.isNaN(parsedTs.getTime()) ? new Date() : parsedTs;
             const evState =
               this.normalizeCourierStatus(String(ev.providerStatus || ev.status || trackingInfo.currentStatus)) ||
               shipment.status;
@@ -1699,6 +1775,8 @@ export class ShipmentService {
 
     // Universal normalization across courier payloads (including empty dashboard test pings)
     let orderRef: string | undefined;
+    let srOrderId: string | undefined;
+    let shipmentIdRef: string | undefined;
     let awb: string | undefined;
     let courierName: string | undefined;
     let currentStatusRaw: string = "";
@@ -1716,6 +1794,16 @@ export class ShipmentService {
 
     if (providerKey === "shiprocket") {
       orderRef = safePayload.channel_order_id || safePayload.order_id;
+      srOrderId = safePayload.sr_order_id
+        ? String(safePayload.sr_order_id)
+        : safePayload.order_id
+        ? String(safePayload.order_id)
+        : undefined;
+      shipmentIdRef = safePayload.shipment_id
+        ? String(safePayload.shipment_id)
+        : safePayload.sr_shipment_id
+        ? String(safePayload.sr_shipment_id)
+        : undefined;
       awb = safePayload.awb || safePayload.awb_code;
       courierName = safePayload.courier_name;
       rawProviderStatusText = safePayload.current_status || safePayload.shipment_status || safePayload.status;
@@ -1755,6 +1843,7 @@ export class ShipmentService {
     } else if (providerKey === "xpressbees") {
       const xb = safePayload.data && typeof safePayload.data === "object" ? { ...safePayload, ...safePayload.data } : safePayload;
       orderRef = xb.order_number || xb.order_id;
+      shipmentIdRef = xb.shipment_id ? String(xb.shipment_id) : undefined;
       awb = xb.awb || xb.awb_number || xb.tracking_id;
       courierName = "Xpressbees";
       rawProviderStatusText = xb.status || xb.current_status;
@@ -1838,9 +1927,14 @@ export class ShipmentService {
     let shipment: any = null;
     const shipmentQuery: any[] = [];
     if (awb) shipmentQuery.push({ awb });
+    if (shipmentIdRef) {
+      shipmentQuery.push({ providerShipmentId: shipmentIdRef });
+      shipmentQuery.push({ shipmentId: shipmentIdRef });
+    }
     if (orderRef) shipmentQuery.push({ providerOrderId: orderRef });
-    if (order && shipmentQuery.length === 0) shipmentQuery.push({ orderId: String(order._id) });
-    if (orderRef && shipmentQuery.length === 0) shipmentQuery.push({ orderId: orderRef });
+    if (srOrderId && srOrderId !== orderRef) shipmentQuery.push({ providerOrderId: srOrderId });
+    if (order) shipmentQuery.push({ orderId: String(order._id) });
+    if (orderRef && !order) shipmentQuery.push({ orderId: orderRef });
 
     if (shipmentQuery.length > 0) {
       shipment = await ShipmentModel.findOne({ $or: shipmentQuery }, undefined, {
@@ -1911,8 +2005,12 @@ export class ShipmentService {
     }
 
     if (shipment) {
+      const wasAwbMissing = !shipment.awb;
       if (awb && !shipment.awb) shipment.awb = awb;
       if (courierName) shipment.courierName = courierName;
+      if (shipment.awb && !shipment.trackingUrl) {
+        shipment.trackingUrl = this.resolveProviderTrackingUrl(providerKey, shipment.awb);
+      }
       shipment.providerStatus = rawProviderStatusText || payload.current_status || payload.status || shipment.providerStatus;
 
       const parsedWebhookEtd = this.parseValidEtdDate(rawEtd);
@@ -1937,17 +2035,65 @@ export class ShipmentService {
       const prevWebhookCourier = shipment.courierName || "";
 
       const mappedStatus = this.normalizeCourierStatus(currentStatusRaw);
-      await this.applyNormalizedShipmentTransition({
-        shipment,
-        mappedStatus,
-        isReverse: isReverseShipment,
-        isExchangeFwd: isExchangeForwardShipment,
-        order,
-        providerKey,
-      });
+      if (mappedStatus) {
+        await this.applyNormalizedShipmentTransition({
+          shipment,
+          mappedStatus,
+          isReverse: isReverseShipment,
+          isExchangeFwd: isExchangeForwardShipment,
+          order,
+          providerKey,
+        });
+      } else if (
+        wasAwbMissing &&
+        shipment.awb &&
+        ["PENDING", "SHIPMENT_CREATED"].includes(String(shipment.status || "").toUpperCase())
+      ) {
+        shipment.status = "AWB_ASSIGNED";
+      }
 
       await shipment.save();
       logger.info(`[ShipmentService] Updated shipment status from ${provider} webhook to ${shipment.status}`);
+
+      if (wasAwbMissing && shipment.awb && order) {
+        const assignedAwb = shipment.awb;
+        const assignedCourier = shipment.courierName || providerKey.toUpperCase();
+        if (isReverseShipment) {
+          await OrderModel.findByIdAndUpdate(order._id, {
+            $set: {
+              "exchangeDetails.reverseAwb": assignedAwb,
+              "exchangeDetails.reverseCourier": assignedCourier,
+              ...(shipment.trackingUrl ? { "exchangeDetails.reverseTrackingUrl": shipment.trackingUrl } : {}),
+            },
+          });
+        } else if (isExchangeForwardShipment) {
+          await OrderModel.findByIdAndUpdate(order._id, {
+            $set: {
+              "exchangeDetails.replacementAwb": assignedAwb,
+              "exchangeDetails.replacementCourier": assignedCourier,
+              ...(shipment.trackingUrl ? { "exchangeDetails.replacementTrackingUrl": shipment.trackingUrl } : {}),
+            },
+          });
+        } else {
+          if (["pending", "confirmed", "processing"].includes(String(order.status || "").toLowerCase())) {
+            await OrderModel.findByIdAndUpdate(order._id, {
+              $set: { status: "packed" },
+              $push: {
+                notes: {
+                  text: `AWB ${assignedAwb} assigned via ${providerKey.toUpperCase()} (${assignedCourier})`,
+                  author: "system",
+                  timestamp: new Date(),
+                },
+              },
+            });
+          }
+          this.notifyWhatsAppDispatchAndInvoice(order, {
+            courierName: assignedCourier,
+            awb: assignedAwb,
+            trackingUrl: shipment.trackingUrl,
+          });
+        }
+      }
 
       const nextWebhookEtdMs = shipment.estimatedDeliveryDate ? new Date(shipment.estimatedDeliveryDate).getTime() : 0;
       if (
@@ -1959,7 +2105,7 @@ export class ShipmentService {
         this.notifySnapmintTrackingIfEligible(shipment, order);
       }
 
-      if (mongoose.connection?.readyState === 1 && mappedStatus) {
+      if (mongoose.connection?.readyState === 1 && (mappedStatus || (wasAwbMissing && shipment.awb))) {
         try {
           const { ShippingTrackingEventModel } = await import("./models/shipping-tracking-event.model");
           const evTs = scanTimestamp || new Date();
