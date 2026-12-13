@@ -14,6 +14,14 @@ vi.mock("@/core/hooks/useAdminDashboard", () => ({
   }),
 }));
 
+vi.mock("@/core/hooks/useAdminShipments", () => ({
+  useSyncTracking: () => ({
+    mutate: vi.fn(),
+    mutateAsync: vi.fn(),
+    isPending: false,
+  }),
+}));
+
 vi.mock("next/link", () => ({
   default: ({ children, href, ...rest }: any) => <a href={href} {...rest}>{children}</a>,
 }));
