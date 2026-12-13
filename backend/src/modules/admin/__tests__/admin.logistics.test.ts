@@ -60,6 +60,7 @@ describe("AdminService - Logistics Dashboard Unpaid Order Guards", () => {
     vi.mocked(OrderModel.countDocuments).mockResolvedValue(0);
     vi.mocked(ShipmentModel.find).mockReturnValue({
       select: vi.fn().mockReturnThis(),
+      sort: vi.fn().mockReturnThis(),
       populate: vi.fn().mockReturnThis(),
       lean: vi.fn().mockReturnThis(),
       exec: vi.fn().mockResolvedValue([]),
@@ -90,6 +91,7 @@ describe("AdminService - Logistics Dashboard Unpaid Order Guards", () => {
     vi.mocked(OrderModel.countDocuments).mockResolvedValue(5);
     vi.mocked(ShipmentModel.find).mockReturnValue({
       select: vi.fn().mockReturnThis(),
+      sort: vi.fn().mockReturnThis(),
       populate: vi.fn().mockReturnThis(),
       lean: vi.fn().mockReturnThis(),
       exec: vi.fn().mockResolvedValue([]),
@@ -146,6 +148,7 @@ describe("AdminService - Logistics Dashboard Unpaid Order Guards", () => {
     vi.mocked(OrderModel.countDocuments).mockResolvedValue(1);
     vi.mocked(ShipmentModel.find).mockReturnValue({
       select: vi.fn().mockReturnThis(),
+      sort: vi.fn().mockReturnThis(),
       populate: vi.fn().mockReturnThis(),
       lean: vi.fn().mockReturnThis(),
       exec: vi.fn().mockResolvedValue([]),
@@ -201,6 +204,7 @@ describe("AdminService - Logistics Dashboard Unpaid Order Guards", () => {
     vi.mocked(OrderModel.countDocuments).mockResolvedValue(1);
     vi.mocked(ShipmentModel.find).mockReturnValue({
       select: vi.fn().mockReturnThis(),
+      sort: vi.fn().mockReturnThis(),
       populate: vi.fn().mockReturnThis(),
       lean: vi.fn().mockReturnThis(),
       exec: vi.fn().mockResolvedValue([]),
@@ -278,6 +282,7 @@ describe("AdminService - Logistics Dashboard Unpaid Order Guards", () => {
     vi.mocked(OrderModel.countDocuments).mockResolvedValue(2);
     vi.mocked(ShipmentModel.find).mockReturnValue({
       select: vi.fn().mockReturnThis(),
+      sort: vi.fn().mockReturnThis(),
       populate: vi.fn().mockReturnThis(),
       lean: vi.fn().mockReturnThis(),
       exec: vi.fn().mockResolvedValue([]),

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
+import mongoose from "mongoose";
 import { AuditLogService } from "../audit-log.service";
 import { AuditLogRepository } from "../audit-log.repository";
 import { AuditLogValidator } from "../audit-log.validator";
@@ -27,6 +28,7 @@ vi.mock("../../user/user.repository", () => ({
 describe("AuditLogService & Validator", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    Object.defineProperty(mongoose.connection, "readyState", { value: 1, configurable: true });
   });
 
   it("masks sensitive keys in changes and metadata before persisting", async () => {
