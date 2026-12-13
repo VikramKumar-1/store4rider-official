@@ -27,9 +27,45 @@ function parseAttachments(attachments?: QueuedAttachment[]): EmailAttachment[] |
   }));
 }
 
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+async function sendDirectFallback(
+  to: string,
+  subject: string,
+  html: string,
+  attachments?: QueuedAttachment[],
+  reason?: string
+): Promise<void> {
+  if (reason) {
+    logger.warn(`[EmailQueue] ${reason} Falling back to direct AWS SES delivery for ${to}...`);
+  }
+  try {
+    await sendEmail(to, subject, html, parseAttachments(attachments));
+    logger.info(`[EmailQueue] Direct fallback delivery succeeded for ${to}`);
+  } catch (fallbackErr: any) {
+    logger.error(`[EmailQueue] Direct SES fallback failed for ${to}:`, fallbackErr);
+  }
+}
+
 /**
  * Enterprise Resilient Email Dispatcher:
- * 1. Checks if BullMQ workers are actively listening.
+ * 1. Checks if Redis is ready and BullMQ workers are actively listening (with short timeouts so Redis outages never hang).
  * 2. If worker is UP: Enqueues job to Redis with exponential retry (3 attempts).
  * 3. If worker is DOWN or Redis is unavailable: Automatically falls back to DIRECT AWS SES send.
  * Guarantee: Zero dropped emails, zero stranded jobs, seamless operation even during maintenance.
@@ -54,45 +90,66 @@ export async function addEmailJob(
   }
 
   try {
+    // Fast-path check: if Redis client is not ready, do not hang waiting for ioredis offline queue
+    const client = await withTimeout(emailQueue.client, 1000, "emailQueue.client");
+    if (!client || client.status !== "ready") {
+      await sendDirectFallback(
+        to,
+        subject,
+        html,
+        attachments,
+        `Redis not ready (status: ${client?.status || "unknown"}).`
+      );
+      return;
+    }
+
     // Check if any worker is actively listening on emailQueue
     let hasActiveWorkers = false;
     try {
-      const workers = await emailQueue.getWorkers();
+      const workers = await withTimeout(emailQueue.getWorkers(), 1500, "emailQueue.getWorkers");
       hasActiveWorkers = Array.isArray(workers) && workers.length > 0;
     } catch {
       hasActiveWorkers = false;
     }
 
     if (!hasActiveWorkers) {
-      logger.warn(`[EmailQueue] No BullMQ worker process active. Falling back to direct AWS SES delivery for ${to}...`);
-      await sendEmail(to, subject, html, parseAttachments(attachments));
-      logger.info(`[EmailQueue] Direct fallback delivery succeeded for ${to}`);
+      await sendDirectFallback(
+        to,
+        subject,
+        html,
+        attachments,
+        "No BullMQ worker process active."
+      );
       return;
     }
 
     // Worker is active: enqueue for asynchronous background processing
-    await emailQueue.add(
-      "sendEmail",
-      { to, subject, html, attachments },
-      {
-        attempts: 3,
-        backoff: {
-          type: "exponential",
-          delay: 1500,
-        },
-        removeOnComplete: 200,
-        removeOnFail: 500,
-      }
+    await withTimeout(
+      emailQueue.add(
+        "sendEmail",
+        { to, subject, html, attachments },
+        {
+          attempts: 3,
+          backoff: {
+            type: "exponential",
+            delay: 1500,
+          },
+          removeOnComplete: 200,
+          removeOnFail: 500,
+        }
+      ),
+      2000,
+      "emailQueue.add"
     );
     logger.info(`[EmailQueue] Email job enqueued for ${to}`);
   } catch (queueErr: any) {
-    // FAIL-SAFE: If Redis is completely unreachable or throws an error, immediately send directly!
-    logger.warn(`[EmailQueue] Redis/Queue failed (${queueErr?.message || "Unavailable"}). Falling back to direct AWS SES delivery for ${to}...`);
-    try {
-      await sendEmail(to, subject, html, parseAttachments(attachments));
-      logger.info(`[EmailQueue] Direct fallback delivery succeeded for ${to}`);
-    } catch (fallbackErr: any) {
-      logger.error(`[EmailQueue] Direct SES fallback also failed for ${to}:`, fallbackErr);
-    }
+    // FAIL-SAFE: If Redis is completely unreachable or throws/times out, immediately send directly!
+    await sendDirectFallback(
+      to,
+      subject,
+      html,
+      attachments,
+      `Redis/Queue failed (${queueErr?.message || "Unavailable"}).`
+    );
   }
 }

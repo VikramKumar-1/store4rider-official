@@ -117,20 +117,20 @@ export const LEGACY_DISCONTINUED_SLUG_REDIRECTS: Record<string, string> = {
   "/rynox-gloves": "/riding-gear/riding-gloves",
   "/brands/rynox-gears": "/brands/rynox-gear",
   "/brands/red-rooster-performance-exhaust": "/brands/red-rooster",
-  // V3 audit: BluArmor -2 slug variants
-  "/bluarmor-c10-bluetooth-communicator": "/bluarmor-c10-bluetooth-communicator-2",
-  "/bluarmor-c20-bluetooth-communicator": "/bluarmor-c20-bluetooth-communicator-2",
-  "/bluarmor-c40-bluetooth-communicator": "/bluarmor-c40-bluetooth-communicator-2",
-  "/bluarmor-c60-bluetooth-communicator": "/bluarmor-c60-bluetooth-communicator-2",
-  "/bluarmor-c60plus-bluetooth-communicator": "/bluarmor-c60plus-bluetooth-communicator-2",
-  "/bluarmor-c60pro-bluetooth-communicator": "/bluarmor-c60pro-bluetooth-communicator-2",
-  // V3 audit: Rynox Stacker & Raida -2 slug variants
-  "/rynox-stacker-modulayer-stormproof-luggage-5l": "/rynox-stacker-modulayer-stormproof-luggage-5l-2",
-  "/rynox-stacker-modulayer-stormproof-luggage-10l": "/rynox-stacker-modulayer-stormproof-luggage-10l-2",
-  "/rynox-stacker-modulayer-stormproof-luggage-20l": "/rynox-stacker-modulayer-stormproof-luggage-20l-2",
-  "/rynox-stacker-modulayer-stormproof-luggage-30l": "/rynox-stacker-modulayer-stormproof-luggage-30l-2",
-  "/raida-crash-bar-bag-6l": "/raida-crash-bar-bag-6l-2",
-  "/raida-crash-bar-bag-10l": "/raida-crash-bar-bag-10l-2",
+  // V4 audit: -2 duplicate slug variants -> clean canonical slugs
+  "/bluarmor-c10-bluetooth-communicator-2": "/bluarmor-c10-bluetooth-communicator",
+  "/bluarmor-c20-bluetooth-communicator-2": "/bluarmor-c20-bluetooth-communicator",
+  "/bluarmor-c40-bluetooth-communicator-2": "/bluarmor-c40-bluetooth-communicator",
+  "/bluarmor-c60-bluetooth-communicator-2": "/bluarmor-c60-bluetooth-communicator",
+  "/bluarmor-c60plus-bluetooth-communicator-2": "/bluarmor-c60plus-bluetooth-communicator",
+  "/bluarmor-c60pro-bluetooth-communicator-2": "/bluarmor-c60pro-bluetooth-communicator",
+  // V4 audit: Rynox Stacker & Raida -2 slug variants -> clean canonical slugs
+  "/rynox-stacker-modulayer-stormproof-luggage-5l-2": "/rynox-stacker-modulayer-stormproof-luggage-5l",
+  "/rynox-stacker-modulayer-stormproof-luggage-10l-2": "/rynox-stacker-modulayer-stormproof-luggage-10l",
+  "/rynox-stacker-modulayer-stormproof-luggage-20l-2": "/rynox-stacker-modulayer-stormproof-luggage-20l",
+  "/rynox-stacker-modulayer-stormproof-luggage-30l-2": "/rynox-stacker-modulayer-stormproof-luggage-30l",
+  "/raida-crash-bar-bag-6l-2": "/raida-crash-bar-bag-6l",
+  "/raida-crash-bar-bag-10l-2": "/raida-crash-bar-bag-10l",
   // V3 audit: discontinued/renamed product & guide links
   "/action-camera-accessory-chest-head-strap-mount": "/motorcycle-accessories-online",
   "/basic-accessories-kit-for-action-camera": "/motorcycle-accessories-online",
@@ -139,7 +139,7 @@ export const LEGACY_DISCONTINUED_SLUG_REDIRECTS: Record<string, string> = {
   "/axor-agera-helmets": "/motorcycle-helmets/axor-agera-full-face-helmets",
   "/axor-apex-carbon-fiber-helmet-gloss": "/motorcycle-helmets/full-face-helmets/axor-apex-dual-visor-full-face-helmets",
   "/axxis-draken-s-cougar-motorcycle-helmet": "/motorcycle-helmets/full-face-helmets",
-  "/bbg-motocross-gloves": "/bbg-motocross-gloves-2",
+  "/bbg-motocross-gloves-2": "/bbg-motocross-gloves",
   "/dirtsack-llama-motorcycle-panniers": "/motorcycle-bags-bike-luggage/saddle-bags-bikes",
   "/invictus-detachable-saddle-bags": "/motorcycle-bags-bike-luggage/saddle-bags-bikes",
   "/rynox-advento-riding-pants": "/riding-gear/riding-pants",
@@ -188,18 +188,28 @@ export const LEGACY_DISCONTINUED_SLUG_REDIRECTS: Record<string, string> = {
     "/riding-gear/motorcycle-riding-boots/touring-boots",
 };
 
-export async function redirectIfMatchedOrNotFound(pathname: string): Promise<void> {
+export async function redirectIfMatchedOrNotFound(
+  pathname: string,
+  activeRequestPath?: string
+): Promise<void> {
+  const normalizedActive = normalizeUrlRedirectPath(activeRequestPath || pathname);
   const match = await resolveServerUrlRedirect(pathname);
   if (match.matched && match.toPath) {
-    if (match.statusCode === 302) {
-      redirect(match.toPath);
+    if (normalizeUrlRedirectPath(match.toPath) !== normalizedActive) {
+      if (match.statusCode === 302) {
+        redirect(match.toPath);
+      }
+      permanentRedirect(match.toPath);
     }
-    permanentRedirect(match.toPath);
   }
 
   const normalized = normalizeUrlRedirectPath(pathname);
   const legacyDestination = LEGACY_DISCONTINUED_SLUG_REDIRECTS[normalized];
-  if (legacyDestination && legacyDestination !== normalized) {
+  if (
+    legacyDestination &&
+    legacyDestination !== normalized &&
+    normalizeUrlRedirectPath(legacyDestination) !== normalizedActive
+  ) {
     permanentRedirect(legacyDestination);
   }
 }

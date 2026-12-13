@@ -1122,6 +1122,279 @@ describe("ShipmentService - Deep Edge Case & Robustness Suite", () => {
       expect(mockShipment.trackingUrl).toBe("https://www.delhivery.com/track/package/DLV77889900");
       expect(mockShipment.status).toBe("IN_TRANSIT");
     });
+
+    it("logs an RTO audit note on Exchange Replacement RTO_DELIVERED without marking exchange completed", async () => {
+      (ShippingProviderFactory.create as any).mockReturnValue({
+        verifyWebhookSignature: vi.fn().mockReturnValue(true),
+      });
+
+      const mockOrder = {
+        _id: "ord_ex_rto_1",
+        orderNumber: "OD-EX-RTO-1",
+        status: "return_picked",
+        notes: [],
+        exchangeDetails: { stage: "replacement_dispatched", replacementShipmentId: "ship_ex_rto_1" },
+      };
+      const mockShipment: any = {
+        _id: "ship_ex_rto_1",
+        orderId: "ord_ex_rto_1",
+        provider: "shiprocket",
+        shipmentType: "forward",
+        idempotencyKey: "exchange_fwd_shiprocket_ord_ex_rto_1_123",
+        awb: "AWB_EX_RTO_1",
+        status: "RTO_IN_TRANSIT",
+        save: vi.fn().mockResolvedValue(true),
+      };
+      (OrderModel.findOne as any).mockResolvedValue(mockOrder);
+      (ShipmentModel.findOne as any).mockResolvedValue(mockShipment);
+
+      await ShipmentService.handleWebhook(
+        "shiprocket",
+        { awb: "AWB_EX_RTO_1", order_id: "OD-EX-RTO-1-EX-1111", current_status: "RTO Delivered" },
+        {}
+      );
+
+      expect(mockShipment.status).toBe("RTO_DELIVERED");
+      expect(OrderModel.findByIdAndUpdate).toHaveBeenCalledWith(
+        "ord_ex_rto_1",
+        expect.objectContaining({
+          $push: {
+            notes: expect.objectContaining({
+              text: expect.stringContaining("Exchange replacement RTO delivered back to warehouse"),
+            }),
+          },
+        })
+      );
+    });
+
+    it("updates reverse pickup shipment status and adds note when courier cancels or fails reverse pickup", async () => {
+      (ShippingProviderFactory.create as any).mockReturnValue({
+        verifyWebhookSignature: vi.fn().mockReturnValue(true),
+      });
+
+      const mockOrder = {
+        _id: "ord_rev_cancel_1",
+        orderNumber: "OD-REV-CXL-1",
+        status: "return_approved",
+        notes: [],
+        exchangeDetails: { stage: "approved" },
+      };
+      const mockShipment: any = {
+        _id: "ship_rev_cxl_1",
+        orderId: "ord_rev_cancel_1",
+        provider: "delhivery",
+        shipmentType: "reverse",
+        awb: "AWB_REV_CXL_1",
+        status: "AWB_ASSIGNED",
+        save: vi.fn().mockResolvedValue(true),
+      };
+      (OrderModel.findOne as any).mockResolvedValue(mockOrder);
+      (ShipmentModel.findOne as any).mockResolvedValue(mockShipment);
+
+      await ShipmentService.handleWebhook(
+        "delhivery",
+        { AWB: "AWB_REV_CXL_1", ReferenceNo: "OD-REV-CXL-1-REV-2222", Status: { Status: "Cancelled" } },
+        {}
+      );
+
+      expect(mockShipment.status).toBe("CANCELLED");
+      expect(OrderModel.findByIdAndUpdate).toHaveBeenCalledWith(
+        "ord_rev_cancel_1",
+        expect.objectContaining({
+          $push: {
+            notes: expect.objectContaining({
+              text: expect.stringContaining("Exchange reverse pickup CANCELLED"),
+            }),
+          },
+        })
+      );
+    });
+  });
+
+  describe("Edge Case 14: Dispatch Email + Tax Invoice PDF + WhatsApp Triggers", () => {
+    it("sends Shipment Dispatched email with PDF invoice attached and triggers WhatsApp on manual shipment dispatch", async () => {
+      const emailQueueMod = await import("../../../core/queue/email.queue");
+      const whatsappMod = await import("../../../core/notifications/whatsapp");
+      const invMod = await import("../../../core/utils/invoiceGenerator");
+
+      const addEmailSpy = vi.spyOn(emailQueueMod, "addEmailJob").mockResolvedValue(undefined as any);
+      const waShipSpy = vi.spyOn(whatsappMod, "sendOrderShippedWhatsApp").mockResolvedValue({ sent: true });
+      const waInvSpy = vi.spyOn(whatsappMod, "sendInvoicePdfWhatsApp").mockResolvedValue({ sent: true });
+      const pdfBufSpy = vi
+        .spyOn(invMod.InvoiceGenerator, "generateInvoiceBuffer")
+        .mockResolvedValue(Buffer.from("%PDF-1.4 mock-invoice"));
+      const pdfUrlSpy = vi
+        .spyOn(invMod.InvoiceGenerator, "generateAndSaveInvoice")
+        .mockResolvedValue("https://cdn.store4riders.com/invoices/OD-DISPATCH-1.pdf");
+
+      const prevWaInvTpl = process.env.WHATSAPP_TEMPLATE_INVOICE_PDF;
+      process.env.WHATSAPP_TEMPLATE_INVOICE_PDF = "invoice_pdf";
+
+      try {
+        const mockOrder = {
+          _id: "ord_dispatch_1",
+          orderNumber: "OD-DISPATCH-1",
+          status: "confirmed",
+          paymentMethod: "snapmint",
+          guestEmail: "vishwas@store4riders.com",
+          items: [{ productId: "p1", name: "Axor Helmet", quantity: 1, unitPrice: 9251 }],
+          pricing: { shipping: 0, total: 9251 },
+          shippingAddress: { fullName: "Vishwas", phone: "9822555515" },
+          notes: [],
+          save: vi.fn().mockResolvedValue(true),
+        };
+        (OrderModel.findById as any).mockResolvedValue(mockOrder);
+
+        const mockShipmentInstance = {
+          _id: "ship_manual_1",
+          orderId: "ord_dispatch_1",
+          provider: "manual",
+          awb: "AWB_MANUAL_99",
+          courierName: "BlueDart",
+          save: vi.fn().mockResolvedValue(true),
+        };
+        (ShipmentModel as any).mockImplementation(() => mockShipmentInstance);
+
+        const res = await ShipmentService.createManualShipment({
+          orderId: "ord_dispatch_1",
+          courierName: "BlueDart",
+          awb: "AWB_MANUAL_99",
+          trackingUrl: "https://track.example.com/AWB_MANUAL_99",
+        });
+
+        expect(res.success).toBe(true);
+        // Allow fire-and-forget async notification tasks to flush
+        await new Promise((r) => setTimeout(r, 30));
+
+        expect(pdfBufSpy).toHaveBeenCalledTimes(1);
+        expect(addEmailSpy).toHaveBeenCalledTimes(1);
+        const [to, subject, html, attachments] = addEmailSpy.mock.calls[0];
+        expect(to).toBe("vishwas@store4riders.com");
+        expect(subject).toContain("OD-DISPATCH-1");
+        expect(subject).toContain("Official Tax Invoice Attached");
+        expect(html).toContain("Official GST Tax Invoice Attached");
+        expect(html).toContain("AWB_MANUAL_99");
+        expect(
+          Array.isArray(attachments) &&
+            attachments.some((a: any) => a.filename === "Store4Riders_Tax_Invoice_OD-DISPATCH-1.pdf")
+        ).toBe(true);
+
+        expect(waShipSpy).toHaveBeenCalledTimes(1);
+        expect(pdfUrlSpy).toHaveBeenCalledTimes(1);
+        expect(waInvSpy).toHaveBeenCalledWith(
+          mockOrder,
+          "https://cdn.store4riders.com/invoices/OD-DISPATCH-1.pdf"
+        );
+      } finally {
+        process.env.WHATSAPP_TEMPLATE_INVOICE_PDF = prevWaInvTpl;
+        addEmailSpy.mockRestore();
+        waShipSpy.mockRestore();
+        waInvSpy.mockRestore();
+        pdfBufSpy.mockRestore();
+        pdfUrlSpy.mockRestore();
+      }
+    });
+
+    it("sends Email and WhatsApp on exchange reverse pickup, exchange replacement delivery, and normal order delivery", async () => {
+      const emailQueueMod = await import("../../../core/queue/email.queue");
+      const whatsappMod = await import("../../../core/notifications/whatsapp");
+
+      const addEmailSpy = vi.spyOn(emailQueueMod, "addEmailJob").mockResolvedValue(undefined as any);
+      const waExSpy = vi.spyOn(whatsappMod, "sendExchangeUpdateWhatsApp").mockResolvedValue({ sent: true });
+      const waDelSpy = vi.spyOn(whatsappMod, "sendOrderDeliveredWhatsApp").mockResolvedValue({ sent: true });
+
+      try {
+        (ShippingProviderFactory.create as any).mockReturnValue({
+          verifyWebhookSignature: vi.fn().mockReturnValue(true),
+        });
+
+        // 1. Exchange reverse pickup collected
+        (OrderModel.findOne as any).mockResolvedValue({
+          _id: "ord_ex_pu_1",
+          orderNumber: "OD-EX-PU-1",
+          status: "return_approved",
+          guestEmail: "rider@store4riders.com",
+          exchangeDetails: { stage: "approved" },
+          shippingAddress: { fullName: "Rider", phone: "9876543210" },
+        });
+        (ShipmentModel.findOne as any).mockResolvedValue({
+          _id: "ship_ex_pu_1",
+          orderId: "ord_ex_pu_1",
+          provider: "delhivery",
+          shipmentType: "reverse",
+          awb: "REV_AWB_1",
+          courierName: "Delhivery Reverse",
+          status: "AWB_ASSIGNED",
+          save: vi.fn().mockResolvedValue(true),
+        });
+        await ShipmentService.handleWebhook(
+          "delhivery",
+          { AWB: "REV_AWB_1", ReferenceNo: "OD-EX-PU-1-REV-1", Status: { Status: "Picked Up" } },
+          {}
+        );
+
+        // 2. Exchange replacement delivered
+        (OrderModel.findOne as any).mockResolvedValue({
+          _id: "ord_ex_dlv_1",
+          orderNumber: "OD-EX-DLV-1",
+          status: "shipped",
+          guestEmail: "rider@store4riders.com",
+          exchangeDetails: { stage: "replacement_dispatched" },
+          shippingAddress: { fullName: "Rider", phone: "9876543210" },
+        });
+        (ShipmentModel.findOne as any).mockResolvedValue({
+          _id: "ship_ex_dlv_1",
+          orderId: "ord_ex_dlv_1",
+          provider: "shiprocket",
+          shipmentType: "forward",
+          idempotencyKey: "exchange_fwd_shiprocket_ord_ex_dlv_1_1",
+          awb: "EX_FWD_AWB_1",
+          courierName: "BlueDart",
+          status: "OUT_FOR_DELIVERY",
+          save: vi.fn().mockResolvedValue(true),
+        });
+        await ShipmentService.handleWebhook(
+          "shiprocket",
+          { awb: "EX_FWD_AWB_1", order_id: "OD-EX-DLV-1-EX-1", current_status: "Delivered" },
+          {}
+        );
+
+        // 3. Normal forward order delivered
+        (OrderModel.findOne as any).mockResolvedValue({
+          _id: "ord_norm_dlv_1",
+          orderNumber: "OD-NORM-DLV-1",
+          status: "shipped",
+          guestEmail: "rider@store4riders.com",
+          shippingAddress: { fullName: "Rider", phone: "9876543210" },
+        });
+        (ShipmentModel.findOne as any).mockResolvedValue({
+          _id: "ship_norm_dlv_1",
+          orderId: "ord_norm_dlv_1",
+          provider: "shiprocket",
+          shipmentType: "forward",
+          idempotencyKey: "ship_ord_norm_dlv_1",
+          awb: "NORM_AWB_1",
+          courierName: "Delhivery",
+          status: "OUT_FOR_DELIVERY",
+          save: vi.fn().mockResolvedValue(true),
+        });
+        await ShipmentService.handleWebhook(
+          "shiprocket",
+          { awb: "NORM_AWB_1", order_id: "OD-NORM-DLV-1", current_status: "Delivered" },
+          {}
+        );
+
+        await new Promise((r) => setTimeout(r, 30));
+
+        expect(waExSpy).toHaveBeenCalledTimes(2);
+        expect(waDelSpy).toHaveBeenCalledTimes(1);
+        expect(addEmailSpy).toHaveBeenCalledTimes(3);
+      } finally {
+        addEmailSpy.mockRestore();
+        waExSpy.mockRestore();
+        waDelSpy.mockRestore();
+      }
+    });
   });
 });
 

@@ -62,6 +62,36 @@ import { extractAdminFromAuth } from "../../core/middlewares/auth";
  *     responses:
  *       200:
  *         description: Order updated
+ * /api/v1/orders/admin/{id}/items:
+ *   put:
+ *     summary: Edit order items, variants/sizes, or quantities during packing (Admin / Logistics)
+ *     tags: [Orders]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [items]
+ *             properties:
+ *               items:
+ *                 type: array
+ *                 items:
+ *                   type: object
+ *                   required: [productId, quantity]
+ *                   properties:
+ *                     productId: { type: string }
+ *                     variantId: { type: string }
+ *                     quantity: { type: integer, minimum: 1, maximum: 99 }
+ *               reason: { type: string }
+ *     responses:
+ *       200:
+ *         description: Order items updated with stock and pricing recalculated
  * /api/v1/orders/admin/{id}/notes:
  *   post:
  *     summary: Add internal note to order (Admin)
@@ -421,6 +451,10 @@ export async function orderRouter(req: NextRequest, routePath: string[]): Promis
 
   if (method === "PUT" && pathLen === 3 && routePath[0] === "admin" && routePath[2] === "status") {
     return await OrderController.adminUpdateStatus(req, routePath[1]);
+  }
+
+  if (method === "PUT" && pathLen === 3 && routePath[0] === "admin" && routePath[2] === "items") {
+    return await OrderController.adminEditItems(req, routePath[1]);
   }
 
   if (method === "DELETE" && pathLen === 2 && routePath[0] === "admin") {

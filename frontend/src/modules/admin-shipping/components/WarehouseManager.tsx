@@ -314,16 +314,25 @@ const WarehouseEditorModal = ({ warehouse, onClose }: { warehouse: Partial<IWare
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-      <div className="bg-white rounded-lg shadow-2xl w-full max-w-lg overflow-hidden animate-in zoom-in-95 duration-200">
-        <div className="px-6 py-4 border-b border-neutral-200 bg-neutral-50 flex justify-between items-center">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto">
+      <div className="bg-white rounded-lg shadow-2xl w-full max-w-lg max-h-[90dvh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
+        <div className="px-6 py-4 border-b border-neutral-200 bg-neutral-50 flex justify-between items-center shrink-0">
           <h2 className="font-black uppercase text-neutral-900 tracking-tight">
             {isEditing ? "Edit Warehouse" : "Add New Warehouse"}
           </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close modal"
+            className="text-neutral-400 hover:text-neutral-700 text-lg font-bold leading-none px-1.5 py-0.5 rounded hover:bg-neutral-200/60 transition-colors cursor-pointer"
+          >
+            ×
+          </button>
         </div>
-        
-        <form onSubmit={handleSubmit} className="p-6 flex flex-col gap-4">
-          <div className="grid grid-cols-2 gap-4">
+
+        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
+          <div className="p-6 overflow-y-auto flex-1 min-h-0">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="text-[10px] font-bold text-neutral-500 uppercase">Warehouse Name</label>
               <input required name="name" placeholder="e.g. Kolkata Hub" value={formData.name || ""} onChange={handleChange} className="w-full mt-1 px-3 py-2 border border-neutral-300 rounded text-sm focus:border-brand focus:outline-none" />
@@ -344,17 +353,17 @@ const WarehouseEditorModal = ({ warehouse, onClose }: { warehouse: Partial<IWare
               <input required name="phone" placeholder="e.g. 9876543210" value={formData.phone || ""} onChange={handleChange} className="w-full mt-1 px-3 py-2 border border-neutral-300 rounded text-sm focus:border-brand focus:outline-none" />
             </div>
 
-            <div className="col-span-2">
+            <div className="sm:col-span-2">
               <label className="text-[10px] font-bold text-neutral-500 uppercase">Email</label>
               <input required type="email" name="email" placeholder="e.g. kolkata@store4riders.com" value={formData.email || ""} onChange={handleChange} className="w-full mt-1 px-3 py-2 border border-neutral-300 rounded text-sm focus:border-brand focus:outline-none" />
             </div>
             
-            <div className="col-span-2">
+            <div className="sm:col-span-2">
               <label className="text-[10px] font-bold text-neutral-500 uppercase">Address Line 1</label>
               <input required name="addressLine1" value={formData.addressLine1 || ""} onChange={handleChange} className="w-full mt-1 px-3 py-2 border border-neutral-300 rounded text-sm focus:border-brand focus:outline-none" />
             </div>
             
-            <div className="col-span-2">
+            <div className="sm:col-span-2">
               <label className="text-[10px] font-bold text-neutral-500 uppercase">Address Line 2 (Optional)</label>
               <input name="addressLine2" value={formData.addressLine2 || ""} onChange={handleChange} className="w-full mt-1 px-3 py-2 border border-neutral-300 rounded text-sm focus:border-brand focus:outline-none" />
             </div>
@@ -380,12 +389,12 @@ const WarehouseEditorModal = ({ warehouse, onClose }: { warehouse: Partial<IWare
             </div>
 
             {/* Courier Integrations Section */}
-            <div className="col-span-2 pt-3 border-t border-neutral-100">
+            <div className="sm:col-span-2 pt-3 border-t border-neutral-100">
               <h4 className="text-xs font-black uppercase text-neutral-800 tracking-wider mb-2">Courier Gateway Mappings</h4>
               <p className="text-[11px] text-neutral-500 mb-3">Map this warehouse to the exact pickup location names configured in your courier accounts.</p>
             </div>
 
-            <div className="col-span-2">
+            <div className="sm:col-span-2">
               <label className="text-[10px] font-bold text-neutral-600 uppercase flex items-center justify-between">
                 <span>Shiprocket Pickup Location Nickname</span>
                 <span className="text-[9px] text-neutral-400 font-normal">Matches Shiprocket Dashboard Name</span>
@@ -422,7 +431,7 @@ const WarehouseEditorModal = ({ warehouse, onClose }: { warehouse: Partial<IWare
             </div>
 
             {/* Active Status Checkbox */}
-            <div className="col-span-2 pt-2 border-t border-neutral-100 flex items-center gap-2">
+            <div className="sm:col-span-2 pt-2 border-t border-neutral-100 flex items-center gap-2">
               <input 
                 type="checkbox" 
                 id="modalIsActive" 
@@ -436,12 +445,13 @@ const WarehouseEditorModal = ({ warehouse, onClose }: { warehouse: Partial<IWare
               </label>
             </div>
           </div>
-          
-          <div className="mt-4 flex gap-3 justify-end border-t border-neutral-100 pt-4">
-            <button type="button" onClick={onClose} className="px-4 py-2 text-sm font-bold text-neutral-500 uppercase hover:bg-neutral-100 rounded transition-colors">
+          </div>
+
+          <div className="px-6 py-4 flex gap-3 justify-end border-t border-neutral-200 bg-neutral-50 shrink-0">
+            <button type="button" onClick={onClose} className="px-4 py-2 text-sm font-bold text-neutral-500 uppercase hover:bg-neutral-100 rounded transition-colors cursor-pointer">
               Cancel
             </button>
-            <button type="submit" disabled={isPending} className="px-6 py-2 bg-brand text-white text-sm font-bold uppercase rounded hover:bg-brand/90 transition-colors disabled:opacity-50">
+            <button type="submit" disabled={isPending} className="px-6 py-2 bg-brand text-white text-sm font-bold uppercase rounded hover:bg-brand/90 transition-colors disabled:opacity-50 cursor-pointer">
               {isPending ? "Saving..." : "Save Warehouse"}
             </button>
           </div>

@@ -59,8 +59,9 @@ export async function connectToDatabase() {
     return cached.conn;
   }
 
-  // If connection dropped/disconnected, clear stale handle so Mongoose reconnects cleanly instead of throwing 500
-  if (cached.conn && mongoose.connection.readyState !== 2) {
+  // If a previously established connection is no longer open (disconnected, reconnecting, or closing),
+  // clear the stale handle and resolved promise so Mongoose reconnects cleanly.
+  if (cached.conn && mongoose.connection.readyState !== 1) {
     cached.conn = null;
     cached.promise = null;
   }
@@ -113,7 +114,11 @@ export async function connectToDatabase() {
 
   try {
     cached.conn = await cached.promise;
+    if ((mongoose.connection.readyState as number) !== 1) {
+      throw new Error(`MongoDB connection is not ready (readyState=${mongoose.connection.readyState})`);
+    }
   } catch (e: any) {
+    cached.conn = null;
     cached.promise = null;
     logger.error(e, "Error connecting to MongoDB");
     throw e;

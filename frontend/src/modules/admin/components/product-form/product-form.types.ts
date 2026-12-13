@@ -5,6 +5,7 @@ export interface ISpecDefinition {
   label: string;
   placeholder: string;
   presets: string[];
+  multiSelect?: boolean;
 }
 
 export interface ProductFormProps {

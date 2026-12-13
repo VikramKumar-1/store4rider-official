@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import ExcelJS from "exceljs";
-import { parseSnapmintOrdersFile } from "../snapmintCsvParser";
+import { parseSnapmintOrdersFile, parseSnapmintAuthorizedDate } from "../snapmintCsvParser";
 
 describe("snapmintCsvParser", () => {
   const sampleCsv = [
@@ -15,6 +15,7 @@ describe("snapmintCsvParser", () => {
     expect(rows[0]).toEqual({
       loanAppId: "108575862",
       authorizedDate: "11/28/2026",
+      parsedAuthorizedDate: new Date("2026-11-28T12:00:00+05:30"),
       productName: "Axor Agera Rush Full Face Helmet",
       sku: "AARFFH-M-White/Red",
       orderValue: 9251,
@@ -75,5 +76,18 @@ describe("snapmintCsvParser", () => {
     expect(rows[0]!.loanAppId).toBe("112701963");
     expect(rows[0]!.sku).toBe("AARFFH-M-White/Red");
     expect(rows[0]!.orderValue).toBe(9251);
+  });
+
+  it("parses Authorized Date in M/D/YYYY, DD/MM/YYYY, and ISO formats", () => {
+    expect(parseSnapmintAuthorizedDate("11/28/2026")?.toISOString()).toBe(
+      new Date("2026-11-28T12:00:00+05:30").toISOString()
+    );
+    expect(parseSnapmintAuthorizedDate("28/11/2026")?.toISOString()).toBe(
+      new Date("2026-11-28T12:00:00+05:30").toISOString()
+    );
+    expect(parseSnapmintAuthorizedDate("2026-11-28T00:00:00.000Z")?.toISOString()).toBe(
+      "2026-11-28T00:00:00.000Z"
+    );
+    expect(parseSnapmintAuthorizedDate("")).toBeUndefined();
   });
 });

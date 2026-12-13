@@ -145,6 +145,7 @@ export async function sendWhatsAppTemplate(
   try {
     const response = await fetch(endpoint, {
       method: "POST",
+      signal: AbortSignal.timeout(10000),
       headers: {
         "Content-Type": "application/json",
       },

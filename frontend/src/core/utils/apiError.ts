@@ -8,7 +8,7 @@ export interface ApiErrorInfo {
 }
 
 const TECHNICAL_ERROR_PATTERN =
-  /(?:AxiosError|Request failed with status code|timeout of \d+ms|Network Error|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|ERR_[A-Z_]+|TypeError:|ReferenceError:|SyntaxError:|CastError|MongoServerError|MongooseError|stack|at\s+\S+\s*\()/i;
+  /(?:AxiosError|Request failed with status code|timeout of \d+ms|Network Error|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|ECONNRESET|EAI_AGAIN|ENETUNREACH|ERR_[A-Z_]+|TypeError:|ReferenceError:|SyntaxError:|CastError|MongoServerError|MongooseError|MongooseServerSelectionError|MongoNetworkError|MongoNotConnectedError|MongoTopologyClosedError|ReplicaSetNoPrimary|bufferCommands|mongoose\.connect|before initial connection is complete|stack|at\s+\S+\s*\()/i;
 
 function sanitizeUserErrorMessage(raw: unknown, fallbackMessage: string): string {
   if (typeof raw !== "string") return fallbackMessage;
@@ -44,7 +44,10 @@ export function extractApiErrorInfo(
 
   const serverMessage =
     error?.response?.data?.error || error?.response?.data?.message;
-  const cleanMessage = sanitizeUserErrorMessage(serverMessage, effectiveFallback);
+  const cleanMessage =
+    statusCode !== null && statusCode >= 500
+      ? effectiveFallback
+      : sanitizeUserErrorMessage(serverMessage, effectiveFallback);
 
   const rawBodyRetry = error?.response?.data?.retryAfterSeconds;
   const rawHeaderRetry = error?.response?.headers?.["retry-after"];

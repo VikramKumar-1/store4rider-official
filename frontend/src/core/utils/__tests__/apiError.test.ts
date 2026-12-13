@@ -17,6 +17,26 @@ describe("extractApiErrorInfo", () => {
       response: { status: 400, data: { error: "TypeError: Cannot read properties of undefined" } },
     };
     expect(extractApiErrorInfo(techLeak, "Invalid request").message).toBe("Invalid request");
+
+    const mongooseLeak = {
+      response: {
+        status: 500,
+        data: {
+          error:
+            "Cannot call `users.findOne()` before initial connection is complete if `bufferCommands = false`. Make sure you `await mongoose.connect()` if you have `bufferCommands = false`.",
+        },
+      },
+    };
+    expect(extractApiErrorInfo(mongooseLeak).message).toBe(
+      "Something went wrong on our end. Please try again shortly."
+    );
+
+    const redisLeak = {
+      response: { status: 400, data: { error: "connect ECONNREFUSED 127.0.0.1:6379" } },
+    };
+    expect(extractApiErrorInfo(redisLeak, "Unable to process request").message).toBe(
+      "Unable to process request"
+    );
   });
 
   it("extracts retryAfterSeconds and formats clear wait time on 429 rate limits", () => {

@@ -5,6 +5,7 @@ import { ValidationError } from "../errors/AppError";
 export interface ParsedSnapmintOrderRow {
   loanAppId: string;
   authorizedDate?: string;
+  parsedAuthorizedDate?: Date;
   productName?: string;
   sku: string;
   orderValue: number;
@@ -15,6 +16,49 @@ export interface ParsedSnapmintOrderRow {
   pincode: string;
   state: string;
   email: string;
+}
+
+/**
+ * Parses Snapmint's "Authorized Date" (ISO from Excel Date, M/D/YYYY, DD/MM/YYYY, or YYYY-MM-DD).
+ */
+export function parseSnapmintAuthorizedDate(raw?: string): Date | undefined {
+  const s = String(raw || "").trim();
+  if (!s) return undefined;
+
+  // 1. ISO date/datetime (e.g. from ExcelJS Date.toISOString() or YYYY-MM-DD)
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+    const d = new Date(s);
+    return Number.isNaN(d.getTime()) ? undefined : d;
+  }
+
+  // 2. Slash or dash separated: M/D/YYYY (Snapmint default) or DD/MM/YYYY, with optional HH:mm(:ss)
+  const match = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+  if (match) {
+    const p1 = Number(match[1]);
+    const p2 = Number(match[2]);
+    const year = Number(match[3]);
+    const hour = match[4] ? Number(match[4]) : 12;
+    const minute = match[5] ? Number(match[5]) : 0;
+    const second = match[6] ? Number(match[6]) : 0;
+
+    // Snapmint Authorized Date uses M/D/YYYY; fall back to D/M/YYYY if p1 > 12
+    let month = p1;
+    let day = p2;
+    if (p1 > 12 && p2 <= 12) {
+      day = p1;
+      month = p2;
+    }
+
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      // Construct in IST (+05:30) so calendar date matches Indian timezone
+      const iso = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}T${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}:${String(second).padStart(2, "0")}+05:30`;
+      const d = new Date(iso);
+      return Number.isNaN(d.getTime()) ? undefined : d;
+    }
+  }
+
+  const fallback = new Date(s);
+  return Number.isNaN(fallback.getTime()) ? undefined : fallback;
 }
 
 const HEADER_ALIASES: Record<string, keyof ParsedSnapmintOrderRow> = {
@@ -109,6 +153,7 @@ function mapRawRow(raw: Record<string, any>, rowIndex: number): ParsedSnapmintOr
   return {
     loanAppId,
     authorizedDate: mapped.authorizedDate,
+    parsedAuthorizedDate: parseSnapmintAuthorizedDate(mapped.authorizedDate),
     productName: mapped.productName,
     sku,
     orderValue,

@@ -120,4 +120,50 @@ describe("urlRedirects Edge TTL cache", () => {
     ).rejects.toThrow("NEXT_REDIRECT:/custom-admin-tail-bag");
     expect(permanentRedirectMock).toHaveBeenCalledWith("/custom-admin-tail-bag");
   });
+
+  it("redirects legacy -2 slug variants to their clean canonical product slug", async () => {
+    const permanentRedirectMock = vi.fn(() => {
+      throw new Error("NEXT_REDIRECT:/bluarmor-c10-bluetooth-communicator");
+    });
+    vi.doMock("next/navigation", () => ({
+      permanentRedirect: permanentRedirectMock,
+      redirect: vi.fn(),
+    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ data: { matched: false } }),
+      })
+    );
+
+    const { redirectIfMatchedOrNotFound } = await import("../urlRedirects");
+
+    await expect(
+      redirectIfMatchedOrNotFound("/bluarmor-c10-bluetooth-communicator-2")
+    ).rejects.toThrow("NEXT_REDIRECT:/bluarmor-c10-bluetooth-communicator");
+    expect(permanentRedirectMock).toHaveBeenCalledWith("/bluarmor-c10-bluetooth-communicator");
+  });
+
+  it("does not self-redirect when activeRequestPath already matches the legacy destination", async () => {
+    const permanentRedirectMock = vi.fn();
+    vi.doMock("next/navigation", () => ({
+      permanentRedirect: permanentRedirectMock,
+      redirect: vi.fn(),
+    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ data: { matched: false } }),
+      })
+    );
+
+    const { redirectIfMatchedOrNotFound } = await import("../urlRedirects");
+
+    await expect(
+      redirectIfMatchedOrNotFound("/helmet-cleaners", "/motorcycle-helmets/helmet-cleaners")
+    ).resolves.toBeUndefined();
+    expect(permanentRedirectMock).not.toHaveBeenCalled();
+  });
 });

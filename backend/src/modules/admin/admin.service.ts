@@ -100,6 +100,7 @@ export class AdminService {
     const [candidateShipments, candidatePaymentIssueMap] = await Promise.all([
       ShipmentModel.find({ orderId: { $in: candidateIds } })
         .select("orderId status")
+        .sort({ createdAt: 1 })
         .lean()
         .exec(),
       this.getUnsettledPaymentIssueMap(candidateIds),
@@ -293,6 +294,7 @@ export class AdminService {
       last24OrderIds.length > 0
         ? ShipmentModel.find({ orderId: { $in: last24OrderIds } })
             .select("orderId provider courierName status")
+            .sort({ createdAt: 1 })
             .lean()
             .exec()
         : Promise.resolve([]),
@@ -519,6 +521,7 @@ export class AdminService {
       pageOrderIds.length > 0
         ? ShipmentModel.find({ orderId: { $in: pageOrderIds } })
             .select("orderId awb provider courierName status trackingUrl labelUrl pickupScheduledDate createdAt updatedAt")
+            .sort({ createdAt: 1 })
             .lean()
             .exec()
         : Promise.resolve([]),

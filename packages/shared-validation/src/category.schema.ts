@@ -7,6 +7,7 @@ export const specFieldDefinitionSchema = z.object({
   label: z.string().min(1),
   placeholder: z.string().optional().or(z.literal("")),
   presets: z.array(z.string()).optional().default([]),
+  multiSelect: z.boolean().optional(),
 });
 
 export const categoryBaseSchema = z.object({

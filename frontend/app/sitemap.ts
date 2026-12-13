@@ -1,6 +1,10 @@
 import type { MetadataRoute } from "next";
 import { GUIDE_CATEGORIES, GUIDE_POSTS } from "@/modules/guides";
 import { areCategorySlugsEquivalent, isLegacyNonMenuCategory } from "@/core/utils/navCategories";
+import { LEGACY_DISCONTINUED_SLUG_REDIRECTS } from "@/core/utils/urlRedirects";
+
+const isTestSlug = (slug: string) =>
+  /^(?:test(?:[-_]|$)|root[-_]test)|[-_]test(?:[-_]|$)/i.test(slug);
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://www.store4riders.com";
@@ -114,8 +118,6 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
       const seenPaths = new Set<string>();
       const seenSlugs: string[] = [];
-      const isTestSlug = (slug: string) =>
-        /^(?:test(?:[-_]|$)|root[-_]test)|[-_]test(?:[-_]|$)/i.test(slug);
 
       const traverse = (items: any[], parentPath = "") => {
         for (const item of items) {
@@ -126,6 +128,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
           }
 
           const currentPath = parentPath ? `${parentPath}/${slug}` : `/${slug}`;
+          if (LEGACY_DISCONTINUED_SLUG_REDIRECTS[currentPath]) {
+            continue;
+          }
           const isDupSlug = seenSlugs.some(
             (existing) => existing === slug || areCategorySlugsEquivalent(existing, slug)
           );
@@ -189,9 +194,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       const products = prodJson?.data?.items || prodJson?.data || [];
 
       for (const p of products) {
-        if (p.slug) {
+        const slug = String(p?.slug || "").trim();
+        const status = typeof p?.status === "string" ? p.status.trim().toLowerCase() : "";
+        if (slug && !isTestSlug(slug) && status !== "draft" && status !== "archived") {
           productRoutes.push({
-            url: `${baseUrl}/${p.slug}`,
+            url: `${baseUrl}/${slug}`,
             lastModified: p.updatedAt ? new Date(p.updatedAt) : now,
             changeFrequency: "daily",
             priority: 0.7,

@@ -33,6 +33,7 @@ import {
   resolveOrderExchangeState,
   type ActiveExchangeActionModal,
 } from "./ExchangeWorkflowModals";
+import { EditOrderItemsModal } from "./EditOrderItemsModal";
 import { toast } from "sonner";
 import { 
   ArrowLeftIcon, 
@@ -54,7 +55,8 @@ import {
   XMarkIcon,
   ClipboardDocumentIcon,
   TruckIcon,
-  PrinterIcon
+  PrinterIcon,
+  PencilSquareIcon
 } from "@heroicons/react/24/outline";
 import { useRouter } from "next/navigation";
 import { useAuthStore } from "@/stores/useAuthStore";
@@ -150,6 +152,7 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
   const [noteText, setNoteText] = useState("");
   const [returnNote, setReturnNote] = useState("");
   const [isRefundModalOpen, setIsRefundModalOpen] = useState(false);
+  const [isEditItemsModalOpen, setIsEditItemsModalOpen] = useState(false);
   const [refundAmountInput, setRefundAmountInput] = useState("");
   const [refundReason, setRefundReason] = useState("");
   const [refundRestoreStock, setRefundRestoreStock] = useState(true);
@@ -239,6 +242,18 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
       (paymentSummary.amount || 0) > 0
   );
   const canAdminIssueRefund = Boolean(isAdminOrSuperAdmin && (paymentSummary?.refundableAmount || 0) > 0);
+  const hasBlockingShipment = Boolean(
+    latestShipment &&
+      !["CANCELLED", "FAILED", "RETURNED"].includes(String(latestShipment.status || "").toUpperCase()) &&
+      (Boolean(latestShipment.awb) ||
+        !["DRAFT", "CREATED", ""].includes(String(latestShipment.status || "").toUpperCase()))
+  );
+  const isPackingEditableStatus = ["confirmed", "processing", "packed"].includes(order.status);
+  const canEditOrderItems = Boolean(
+    (isAdminOrSuperAdmin || isLogistic || userRole === "order_manager") &&
+      isPackingEditableStatus &&
+      !hasBlockingShipment
+  );
 
   // COD & Payment calculations
   const isCod = String(order.paymentMethod || "").toLowerCase() === "cod";
@@ -433,7 +448,10 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
         msg += `• Online Advance Paid: ${advanceStr}\n`;
         msg += `• *Cash Due on Delivery: ${dueStr}*\n`;
       } else {
-        msg += `• Payment: Paid in Full Online (Prepaid)\n`;
+        const isSnapmint = String(order.paymentMethod || "").toLowerCase() === "snapmint";
+        msg += isSnapmint
+          ? `• Payment: Paid Online (Snapmint EMI)\n`
+          : `• Payment: Paid Online (Prepaid)\n`;
       }
       const activeReturnDays =
         typeof publicSettings?.returnWindowDays === "number" ? publicSettings.returnWindowDays : undefined;
@@ -579,11 +597,11 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
               const distinctCount = order.items?.length || 0;
               return (
                 <>
-                  <div className="flex items-center justify-between mb-4 border-b border-neutral-100 pb-2">
+                  <div className="flex items-center justify-between mb-4 border-b border-neutral-100 pb-2 gap-2 flex-wrap">
                     <h2 className="text-sm font-black uppercase text-neutral-900">
                       Order Items
                     </h2>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-2">
                       <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold text-xs font-sans tabular-nums">
                         {totalUnits} {totalUnits === 1 ? "Unit" : "Total Units"}
                       </span>
@@ -592,6 +610,27 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                           • {distinctCount} Products
                         </span>
                       )}
+                      {canEditOrderItems && (
+                        <button
+                          type="button"
+                          onClick={() => setIsEditItemsModalOpen(true)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold uppercase tracking-wider transition-colors cursor-pointer"
+                        >
+                          <PencilSquareIcon className="w-3.5 h-3.5" />
+                          Edit Items
+                        </button>
+                      )}
+                      {(isAdminOrSuperAdmin || isLogistic || userRole === "order_manager") &&
+                        isPackingEditableStatus &&
+                        hasBlockingShipment && (
+                          <span
+                            title="Cancel the active shipment/AWB first to edit order items"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-neutral-100 text-neutral-500 border border-neutral-200 text-[10px] font-bold uppercase"
+                          >
+                            <LockClosedIcon className="w-3 h-3" />
+                            Shipment Active
+                          </span>
+                        )}
                     </div>
                   </div>
                   <div className="divide-y divide-neutral-100">
@@ -719,7 +758,7 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                     ? ((paymentSummary?.refundableAmount || 0) > 0 ? "Refund Pending" : "Cancelled")
                     : isCod
                     ? (advancePaid > 0 ? "Partial COD" : "COD")
-                    : "Paid in Full"}
+                    : "Paid Online"}
                 </span>
               </div>
             </div>
@@ -1948,6 +1987,11 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
             onClose={closeConfirm}
             onConfirm={handleConfirm}
           />
+          <EditOrderItemsModal
+            order={order}
+            isOpen={isEditItemsModalOpen}
+            onClose={() => setIsEditItemsModalOpen(false)}
+          />
         </div>
       </div>,
       document.body
@@ -1984,6 +2028,11 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
         isLoading={isConfirmLoading}
         onClose={closeConfirm}
         onConfirm={handleConfirm}
+      />
+      <EditOrderItemsModal
+        order={order}
+        isOpen={isEditItemsModalOpen}
+        onClose={() => setIsEditItemsModalOpen(false)}
       />
     </div>
   );

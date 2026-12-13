@@ -14,7 +14,7 @@ import { IOrder, IPayment, IPaymentSummary, IExchangeDetails, IExchangeItem } fr
 import { AppError, ConflictError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from "../../core/errors/AppError";
 import { signGuestOrderToken, verifyGuestOrderToken } from "../../core/utils/guestOrderToken";
 import { addEmailJob } from "../../core/queue/email.queue";
-import { renderOrderConfirmedEmail, renderPaymentFailedEmail, renderTransactionalNoticeEmail, EmailSubjects } from "../../core/email/emailTemplates";
+import { getInlineBrandLogoBase64, renderOrderConfirmedEmail, renderPaymentFailedEmail, renderTransactionalNoticeEmail, EmailSubjects } from "../../core/email/emailTemplates";
 import {
   sendExchangeUpdateWhatsApp,
   sendOrderConfirmedWhatsApp,
@@ -28,7 +28,6 @@ import { getCache, setCache, deleteCache } from "../../core/cache/redis";
 import { withTransactionSafe } from "../../core/database/transaction";
 
 export class OrderService {
-  private static cachedEmailLogoBase64: string | null | undefined = undefined;
   private static readonly activeRefundPaymentLocks = new Set<string>();
 
   private static async withPaymentRefundLock<T>(
@@ -78,25 +77,6 @@ export class OrderService {
         this.activeRefundPaymentLocks.delete(resolvedKey);
       }
     }
-  }
-
-  private static getInlineBrandLogoBase64(): string | null {
-    if (this.cachedEmailLogoBase64 !== undefined) return this.cachedEmailLogoBase64;
-    const candidates = [
-      path.resolve(process.cwd(), "public", "Store4riders-Logo.jpg"),
-      path.resolve(process.cwd(), "frontend", "public", "Store4riders-Logo.jpg"),
-      path.resolve(process.cwd(), "..", "frontend", "public", "Store4riders-Logo.jpg"),
-    ];
-    for (const candidate of candidates) {
-      try {
-        if (fs.existsSync(candidate)) {
-          this.cachedEmailLogoBase64 = fs.readFileSync(candidate).toString("base64");
-          return this.cachedEmailLogoBase64;
-        }
-      } catch {}
-    }
-    this.cachedEmailLogoBase64 = null;
-    return null;
   }
 
   /**
@@ -212,7 +192,6 @@ export class OrderService {
     const emailTarget = emailTargetOverride || this.resolveOrderEmailRecipient(order, user);
     if (!emailTarget) return;
 
-    const orderNumber = String(order?.orderNumber || order?._id || order?.id || "");
     const attachments: Array<{
       filename: string;
       content: string;
@@ -220,25 +199,8 @@ export class OrderService {
       encoding?: string;
       cid?: string;
     }> = [];
-    let invoiceAttached = false;
 
-    try {
-      const { InvoiceGenerator } = await import("../../core/utils/invoiceGenerator");
-      const pdfBuffer = await InvoiceGenerator.generateInvoiceBuffer(order);
-      if (pdfBuffer && pdfBuffer.length > 0) {
-        attachments.push({
-          filename: `Store4Riders_Tax_Invoice_${orderNumber}.pdf`,
-          content: pdfBuffer.toString("base64"),
-          encoding: "base64",
-          contentType: "application/pdf",
-        });
-        invoiceAttached = true;
-      }
-    } catch (pdfErr: any) {
-      logger.warn(`[OrderService] Could not generate PDF invoice for order confirmation #${orderNumber}:`, pdfErr?.message || pdfErr);
-    }
-
-    const inlineLogoBase64 = this.getInlineBrandLogoBase64();
+    const inlineLogoBase64 = getInlineBrandLogoBase64();
     let logoSrcOverride: string | undefined = undefined;
     if (inlineLogoBase64) {
       attachments.push({
@@ -252,7 +214,7 @@ export class OrderService {
     }
 
     const { subject, html } = this.buildOrderConfirmationEmail(order, user, {
-      invoiceAttached,
+      invoiceAttached: false,
       logoSrcOverride,
     });
 
@@ -2128,9 +2090,11 @@ export class OrderService {
       if (evaluated.isSuccess) {
         let syncStockFailed = false;
         let syncPostCommitEmails: Array<[string, string, string]> = [];
+        let syncPostCommitConfirmation: { order: any; user: any } | null = null;
         await withTransactionSafe(async (session) => {
           syncStockFailed = false;
           syncPostCommitEmails = [];
+          syncPostCommitConfirmation = null;
           const paymentIdStr = String((payment as any)._id || payment.id);
           const transitionedPayment = await PaymentRepository.atomicStatusTransition(
             paymentIdStr,
@@ -2187,8 +2151,7 @@ export class OrderService {
               await CartService.clearCart(order.userId, session);
             }
             const resolvedUser = order.userId ? await UserRepository.findById(order.userId) : null;
-            await this.dispatchOrderConfirmationEmail(order, resolvedUser).catch(() => {});
-            void sendOrderConfirmedWhatsApp(order, resolvedUser).catch(() => {});
+            syncPostCommitConfirmation = { order, user: resolvedUser };
           } else {
             await OrderRepository.updateStatus(orderIdStr, "confirmed", { paymentId: gatewayPaymentId }, session);
           }
@@ -2196,6 +2159,11 @@ export class OrderService {
 
         for (const [to, subject, body] of syncPostCommitEmails) {
           addEmailJob(to, subject, body);
+        }
+        if (syncPostCommitConfirmation && !syncStockFailed) {
+          const confirmation = syncPostCommitConfirmation as { order: any; user: any };
+          await this.dispatchOrderConfirmationEmail(confirmation.order, confirmation.user).catch(() => {});
+          void sendOrderConfirmedWhatsApp(confirmation.order, confirmation.user).catch(() => {});
         }
 
         if (syncStockFailed) {
@@ -4611,6 +4579,381 @@ export class OrderService {
     return updatedOrder;
   }
 
+  /**
+   * Edits order items (add/remove products, change variant/size, or adjust quantities)
+   * during pre-dispatch / packing stages (`confirmed`, `processing`, `packed`).
+   * Reconciles inventory stock deltas, recalculates pricing/taxes/COD balance,
+   * clears stale cached invoice URL, and logs an audit note.
+   */
+  static async adminEditOrderItems(
+    orderId: string,
+    actorUserId: string,
+    input: {
+      items: Array<{ productId: string; variantId?: string | null; quantity: number }>;
+      reason?: string;
+    }
+  ): Promise<any> {
+    const order = await OrderRepository.findById(orderId);
+    if (!order) {
+      throw new NotFoundError("Order");
+    }
+
+    const EDITABLE_STATUSES = new Set(["confirmed", "processing", "packed"]);
+    if (!EDITABLE_STATUSES.has(order.status)) {
+      throw new ValidationError(
+        `Order items cannot be edited when status is "${order.status}". Only confirmed, processing, or packed orders can be edited.`
+      );
+    }
+
+    const dbOrderId = String((order as any)._id || order.id || orderId);
+
+    // Block edits if an active forward shipment with AWB or dispatch status exists
+    const { ShipmentRepository } = await import("../shipping/shipment.repository");
+    if (this.isRepositoryAvailable(ShipmentRepository.findByOrderId)) {
+      const shipments = await ShipmentRepository.findByOrderId(dbOrderId);
+      const blockingShipment = (shipments || []).find((s: any) => {
+        if (!s || s.shipmentType === "reverse") return false;
+        const st = String(s.status || "").toUpperCase();
+        if (["CANCELLED", "FAILED", "RETURNED"].includes(st)) return false;
+        return Boolean(s.awb) || !["DRAFT", "CREATED", ""].includes(st);
+      });
+      if (blockingShipment) {
+        throw new ValidationError(
+          `Cannot edit order items while an active shipment (${blockingShipment.awb || blockingShipment.status}) exists. Cancel the shipment first.`
+        );
+      }
+    }
+
+    // Merge duplicate (productId, variantId) lines cleanly
+    const mergedInputs = new Map<string, { productId: string; variantId?: string; quantity: number }>();
+    for (const rawItem of input.items || []) {
+      const pid = String(rawItem.productId).trim();
+      const vid = rawItem.variantId ? String(rawItem.variantId).trim() : undefined;
+      const key = `${pid}::${vid || ""}`;
+      const existing = mergedInputs.get(key);
+      if (existing) {
+        const summedQty = existing.quantity + Number(rawItem.quantity);
+        if (summedQty > 99) {
+          throw new ValidationError("Quantity for a single line item cannot exceed 99 units");
+        }
+        existing.quantity = summedQty;
+      } else {
+        mergedInputs.set(key, {
+          productId: pid,
+          ...(vid ? { variantId: vid } : {}),
+          quantity: Number(rawItem.quantity),
+        });
+      }
+    }
+
+    if (mergedInputs.size === 0) {
+      throw new ValidationError("Order must contain at least 1 item");
+    }
+
+    const settings = await SettingRepository.getSettings();
+    const defaultTaxRate = typeof settings?.taxRate === "number" ? settings.taxRate : 18;
+    const isInclusive = settings?.gstPricingMode !== "exclusive";
+
+    // Index existing order items so unchanged (productId, variantId) items keep their original purchase unitPrice
+    const existingItemMap = new Map<string, any>();
+    for (const oldItem of order.items || []) {
+      const key = `${String(oldItem.productId)}::${oldItem.variantId ? String(oldItem.variantId) : ""}`;
+      if (!existingItemMap.has(key)) {
+        existingItemMap.set(key, oldItem);
+      }
+    }
+
+    const newOrderItems: any[] = [];
+    let subtotal = 0;
+    let totalTax = 0;
+
+    for (const [key, itemInput] of mergedInputs.entries()) {
+      const product = (await ProductRepository.findById(itemInput.productId)) as any;
+      if (!product) {
+        throw new NotFoundError(`Product (${itemInput.productId})`);
+      }
+
+      const resolvedProductId = String(product._id || itemInput.productId);
+      let matchedVariant: any = null;
+      if (itemInput.variantId) {
+        matchedVariant = product.variants?.find(
+          (v: any) => v.id === itemInput.variantId || v.sku === itemInput.variantId
+        );
+        if (!matchedVariant) {
+          throw new ValidationError(
+            `Selected variant "${itemInput.variantId}" does not exist for ${product.name}`
+          );
+        }
+      } else if (Array.isArray(product.variants) && product.variants.length > 0 && product.productType === "configurable") {
+        throw new ValidationError(`Please select a size/variant for ${product.name}`);
+      }
+
+      const prevOrderItem = existingItemMap.get(key) || existingItemMap.get(`${resolvedProductId}::${itemInput.variantId || ""}`);
+
+      let unitPrice: number;
+      if (prevOrderItem && typeof prevOrderItem.unitPrice === "number" && prevOrderItem.unitPrice >= 0) {
+        unitPrice = prevOrderItem.unitPrice;
+      } else if (matchedVariant) {
+        unitPrice =
+          matchedVariant.specialPrice && matchedVariant.specialPrice > 0
+            ? Number(matchedVariant.specialPrice)
+            : Number(matchedVariant.price);
+      } else {
+        unitPrice = Number(product.basePrice);
+        if (product.specialPrice) {
+          const now = new Date();
+          const fromDate = product.specialPriceFromDate ? new Date(product.specialPriceFromDate) : null;
+          const toDate = product.specialPriceToDate ? new Date(product.specialPriceToDate) : null;
+          const isStarted = fromDate ? now >= fromDate : true;
+          const isNotExpired = toDate ? now <= toDate : true;
+          if (isStarted && isNotExpired) {
+            unitPrice = Number(product.specialPrice);
+          }
+        }
+      }
+
+      const itemTotal = unitPrice * itemInput.quantity;
+      subtotal += itemTotal;
+
+      const itemTaxRate = getTaxRateFromClass(product.taxClassName, defaultTaxRate);
+      const itemTax = isInclusive
+        ? calculateInclusiveTax(itemTotal, itemTaxRate).taxAmount
+        : calculateTax(itemTotal, itemTaxRate);
+      totalTax += itemTax;
+
+      const itemHsnCode = matchedVariant?.hsnCode || product.hsnCode || "";
+      let itemImage =
+        matchedVariant?.imageUrl ||
+        matchedVariant?.image ||
+        matchedVariant?.images?.[0]?.url ||
+        "";
+      if (!itemImage && matchedVariant?.attributes?.color && Array.isArray(product.images) && product.images.length > 0) {
+        const vCol = String(matchedVariant.attributes.color).trim().toLowerCase();
+        const matchedImg = product.images.find((img: any) => {
+          const alt = (img?.altText || "").toLowerCase();
+          const url = (img?.url || "").toLowerCase();
+          return alt.includes(vCol) || url.includes(vCol);
+        });
+        if (matchedImg?.url) itemImage = matchedImg.url;
+      }
+      if (!itemImage) {
+        itemImage = product.images?.[0]?.url || product.thumbnail || product.image || "";
+      }
+
+      const itemWeight =
+        matchedVariant?.weight && Number(matchedVariant.weight) > 0
+          ? Number(matchedVariant.weight)
+          : product.weight && Number(product.weight) > 0
+          ? Number(product.weight)
+          : undefined;
+      const itemWeightUnit =
+        matchedVariant?.weight && Number(matchedVariant.weight) > 0
+          ? matchedVariant.weightUnit || product.weightUnit || "kg"
+          : product.weightUnit || "kg";
+      const itemLength =
+        matchedVariant?.length && Number(matchedVariant.length) > 0
+          ? Number(matchedVariant.length)
+          : product.length && Number(product.length) > 0
+          ? Number(product.length)
+          : undefined;
+      const itemBreadth =
+        matchedVariant?.breadth && Number(matchedVariant.breadth) > 0
+          ? Number(matchedVariant.breadth)
+          : product.breadth && Number(product.breadth) > 0
+          ? Number(product.breadth)
+          : undefined;
+      const itemHeight =
+        matchedVariant?.height && Number(matchedVariant.height) > 0
+          ? Number(matchedVariant.height)
+          : product.height && Number(product.height) > 0
+          ? Number(product.height)
+          : undefined;
+      const itemDimensionUnit = matchedVariant?.dimensionUnit || product.dimensionUnit || "cm";
+
+      newOrderItems.push({
+        productId: resolvedProductId,
+        ...(itemInput.variantId ? { variantId: itemInput.variantId } : {}),
+        name: product.name,
+        sku: matchedVariant?.sku || product.sku,
+        quantity: itemInput.quantity,
+        unitPrice,
+        taxRate: itemTaxRate,
+        taxAmount: Math.round(itemTax * 100) / 100,
+        hsnCode: itemHsnCode,
+        image: itemImage,
+        slug: product.slug || "",
+        ...(itemWeight !== undefined ? { weight: itemWeight, weightUnit: itemWeightUnit } : {}),
+        ...(itemLength !== undefined ? { length: itemLength } : {}),
+        ...(itemBreadth !== undefined ? { breadth: itemBreadth } : {}),
+        ...(itemHeight !== undefined ? { height: itemHeight } : {}),
+        ...(itemLength !== undefined || itemBreadth !== undefined || itemHeight !== undefined
+          ? { dimensionUnit: itemDimensionUnit }
+          : {}),
+      });
+    }
+
+    subtotal = Math.round(subtotal * 100) / 100;
+    const prevCouponDiscount = Number(order.pricing?.couponDiscount || 0);
+    const couponDiscount = prevCouponDiscount > 0 ? Math.min(prevCouponDiscount, subtotal) : 0;
+    const discountedSubtotal = Math.max(0, subtotal - couponDiscount);
+    if (couponDiscount > 0 && subtotal > 0) {
+      totalTax = totalTax * (1 - couponDiscount / subtotal);
+    }
+    totalTax = Math.round(totalTax * 100) / 100;
+
+    const shipping = Number(order.pricing?.shipping || 0);
+    const codHandlingFee = Number(order.pricing?.codHandlingFee || 0);
+    const total =
+      Math.round(
+        (isInclusive
+          ? discountedSubtotal + shipping + codHandlingFee
+          : discountedSubtotal + totalTax + shipping + codHandlingFee) * 100
+      ) / 100;
+
+    const newPricing: any = {
+      ...(order.pricing || {}),
+      subtotal,
+      discount: Number(order.pricing?.discount || 0),
+      couponDiscount,
+      tax: totalTax,
+      taxRate: typeof order.pricing?.taxRate === "number" ? order.pricing.taxRate : defaultTaxRate,
+      shipping,
+      codHandlingFee,
+      total,
+    };
+
+    if (String(order.paymentMethod || "").toLowerCase() === "cod") {
+      const partialPaid = Number(order.pricing?.codPartialPaymentAmount || 0);
+      newPricing.codAmountToCollect = Math.max(0, Math.round((total - partialPaid) * 100) / 100);
+    }
+
+    // Compute inventory deltas by (productId, variantId) and salesCount deltas by productId
+    const oldQtyBySkuKey = new Map<string, { productId: string; variantId?: string; qty: number; label: string }>();
+    for (const it of order.items || []) {
+      const pid = String(it.productId);
+      const vid = it.variantId ? String(it.variantId) : undefined;
+      const k = `${pid}::${vid || ""}`;
+      const cur = oldQtyBySkuKey.get(k);
+      if (cur) cur.qty += Number(it.quantity || 0);
+      else oldQtyBySkuKey.set(k, { productId: pid, variantId: vid, qty: Number(it.quantity || 0), label: `${it.name}${vid ? ` (${vid})` : ""}` });
+    }
+
+    const newQtyBySkuKey = new Map<string, { productId: string; variantId?: string; qty: number; label: string }>();
+    for (const it of newOrderItems) {
+      const pid = String(it.productId);
+      const vid = it.variantId ? String(it.variantId) : undefined;
+      const k = `${pid}::${vid || ""}`;
+      const cur = newQtyBySkuKey.get(k);
+      if (cur) cur.qty += Number(it.quantity || 0);
+      else newQtyBySkuKey.set(k, { productId: pid, variantId: vid, qty: Number(it.quantity || 0), label: `${it.name}${vid ? ` (${vid})` : ""}` });
+    }
+
+    const allSkuKeys = new Set([...oldQtyBySkuKey.keys(), ...newQtyBySkuKey.keys()]);
+    const incrementsNeeded: Array<{ productId: string; variantId?: string; qty: number; label: string }> = [];
+    const decrementsNeeded: Array<{ productId: string; variantId?: string; qty: number; label: string }> = [];
+    const changeSummaryParts: string[] = [];
+
+    for (const k of allSkuKeys) {
+      const oldEntry = oldQtyBySkuKey.get(k);
+      const newEntry = newQtyBySkuKey.get(k);
+      const oldQty = oldEntry?.qty || 0;
+      const newQty = newEntry?.qty || 0;
+      const delta = newQty - oldQty;
+      const label = newEntry?.label || oldEntry?.label || k;
+
+      if (delta > 0) {
+        decrementsNeeded.push({
+          productId: (newEntry || oldEntry)!.productId,
+          variantId: (newEntry || oldEntry)!.variantId,
+          qty: delta,
+          label,
+        });
+        changeSummaryParts.push(oldQty === 0 ? `Added ${label} x${newQty}` : `${label}: qty ${oldQty} → ${newQty}`);
+      } else if (delta < 0) {
+        incrementsNeeded.push({
+          productId: (oldEntry || newEntry)!.productId,
+          variantId: (oldEntry || newEntry)!.variantId,
+          qty: Math.abs(delta),
+          label,
+        });
+        changeSummaryParts.push(newQty === 0 ? `Removed ${label} x${oldQty}` : `${label}: qty ${oldQty} → ${newQty}`);
+      }
+    }
+
+    const productSalesDelta = new Map<string, number>();
+    for (const it of order.items || []) {
+      const pid = String(it.productId);
+      productSalesDelta.set(pid, (productSalesDelta.get(pid) || 0) - Number(it.quantity || 0));
+    }
+    for (const it of newOrderItems) {
+      const pid = String(it.productId);
+      productSalesDelta.set(pid, (productSalesDelta.get(pid) || 0) + Number(it.quantity || 0));
+    }
+
+    const prevTotal = Number(order.pricing?.total || 0);
+    const noteSummary =
+      changeSummaryParts.length > 0
+        ? changeSummaryParts.join("; ")
+        : "Order items verified/updated";
+    const noteText = `Order items edited during packing (${noteSummary}). Total: ₹${prevTotal} → ₹${total}${
+      input.reason ? `. Reason: ${input.reason}` : ""
+    }`;
+
+    const noteObj = {
+      text: noteText,
+      author: actorUserId || "staff",
+      timestamp: new Date(),
+    };
+
+    const updatedOrder = await withTransactionSafe(async (session) => {
+      // Decrement new/increased stock first so insufficient stock fails before modifying order
+      const decrementedSoFar: Array<{ productId: string; variantId?: string; qty: number }> = [];
+      for (const dec of decrementsNeeded) {
+        const ok = await ProductRepository.decrementStock(dec.productId, dec.variantId, dec.qty, session);
+        if (!ok) {
+          // Manual rollback for standalone MongoDB when sessions are no-ops
+          for (const prev of decrementedSoFar) {
+            await ProductRepository.incrementStock(prev.productId, prev.variantId, prev.qty, session);
+          }
+          throw new ValidationError(`Insufficient stock to add ${dec.qty} unit(s) of ${dec.label}`);
+        }
+        decrementedSoFar.push(dec);
+      }
+
+      for (const inc of incrementsNeeded) {
+        await ProductRepository.incrementStock(inc.productId, inc.variantId, inc.qty, session);
+      }
+
+      for (const [pid, delta] of productSalesDelta.entries()) {
+        if (delta > 0) {
+          await ProductRepository.incrementSalesCount(pid, delta, session);
+        } else if (delta < 0) {
+          await ProductRepository.decrementSalesCount(pid, Math.abs(delta), session);
+        }
+      }
+
+      const saved = await OrderRepository.updateItemsAndPricing(
+        dbOrderId,
+        {
+          items: newOrderItems,
+          pricing: newPricing,
+          note: noteObj,
+          clearInvoiceUrl: true,
+        },
+        session
+      );
+
+      if (!saved) {
+        throw new NotFoundError("Order");
+      }
+
+      return saved;
+    });
+
+    await this.invalidateAdminCountsCache();
+    return await this.attachPaymentSummary(updatedOrder);
+  }
+
   private static isReconcilingRecentPayments = false;
 
   /**
@@ -5293,6 +5636,18 @@ export class OrderService {
         .exec();
 
       if (existing) {
+        if (primaryRow.parsedAuthorizedDate) {
+          await OrderModel.updateOne(
+            { _id: existing._id, idempotencyKey },
+            { $set: { createdAt: primaryRow.parsedAuthorizedDate } },
+            { timestamps: false }
+          ).exec();
+          await PaymentModel.updateOne(
+            { orderId: String(existing._id), idempotencyKey: `snapmint_import_pay_${loanAppId}` },
+            { $set: { createdAt: primaryRow.parsedAuthorizedDate } },
+            { timestamps: false }
+          ).exec();
+        }
         continue;
       }
 
@@ -5407,6 +5762,7 @@ export class OrderService {
       const totalTax = Number(orderItems.reduce((s, i) => s + i.taxAmount, 0).toFixed(2));
       const subtotal = Number((total - totalTax).toFixed(2));
       const primaryTaxRate = orderItems[0]?.taxRate || 18;
+      const orderDate = primaryRow.parsedAuthorizedDate;
 
       let createdOrder: any = null;
       await withTransactionSafe(async (session) => {
@@ -5464,6 +5820,7 @@ export class OrderService {
                   timestamp: new Date(),
                 },
               ],
+              ...(orderDate ? { createdAt: orderDate } : {}),
             },
           ],
           session ? { session } : undefined
@@ -5483,6 +5840,7 @@ export class OrderService {
               gateway: "snapmint",
               paymentPurpose: "order",
               idempotencyKey: `snapmint_import_pay_${loanAppId}`,
+              ...(orderDate ? { createdAt: orderDate } : {}),
             },
           ],
           session ? { session } : undefined

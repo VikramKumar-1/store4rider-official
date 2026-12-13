@@ -5,6 +5,7 @@ export interface ISpecFieldDefinition {
   label: string;
   placeholder?: string;
   presets?: string[];
+  multiSelect?: boolean;
 }
 
 export interface ICategory {

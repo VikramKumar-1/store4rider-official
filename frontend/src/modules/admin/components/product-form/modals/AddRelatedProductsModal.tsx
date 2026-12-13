@@ -113,6 +113,14 @@ export function AddRelatedProductsModal({
     });
   };
 
+  const handleFilterInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      e.stopPropagation();
+      handleApplyFilters();
+    }
+  };
+
   const handleResetFilters = () => {
     setFilterIdFrom("");
     setFilterIdTo("");
@@ -233,6 +241,7 @@ export function AddRelatedProductsModal({
                       placeholder="from"
                       value={filterIdFrom}
                       onChange={(e) => setFilterIdFrom(e.target.value)}
+                      onKeyDown={handleFilterInputKeyDown}
                       className="w-1/2 px-2.5 py-1.5 bg-white border border-slate-300 rounded text-xs focus:ring-1 focus:ring-brand focus:border-brand"
                     />
                     <input
@@ -240,6 +249,7 @@ export function AddRelatedProductsModal({
                       placeholder="to"
                       value={filterIdTo}
                       onChange={(e) => setFilterIdTo(e.target.value)}
+                      onKeyDown={handleFilterInputKeyDown}
                       className="w-1/2 px-2.5 py-1.5 bg-white border border-slate-300 rounded text-xs focus:ring-1 focus:ring-brand focus:border-brand"
                     />
                   </div>
@@ -254,6 +264,7 @@ export function AddRelatedProductsModal({
                       placeholder="from"
                       value={filterPriceFrom}
                       onChange={(e) => setFilterPriceFrom(e.target.value)}
+                      onKeyDown={handleFilterInputKeyDown}
                       className="w-1/2 px-2.5 py-1.5 bg-white border border-slate-300 rounded text-xs focus:ring-1 focus:ring-brand focus:border-brand"
                     />
                     <input
@@ -261,6 +272,7 @@ export function AddRelatedProductsModal({
                       placeholder="to"
                       value={filterPriceTo}
                       onChange={(e) => setFilterPriceTo(e.target.value)}
+                      onKeyDown={handleFilterInputKeyDown}
                       className="w-1/2 px-2.5 py-1.5 bg-white border border-slate-300 rounded text-xs focus:ring-1 focus:ring-brand focus:border-brand"
                     />
                   </div>
@@ -274,6 +286,7 @@ export function AddRelatedProductsModal({
                     placeholder="Product name..."
                     value={filterName}
                     onChange={(e) => setFilterName(e.target.value)}
+                    onKeyDown={handleFilterInputKeyDown}
                     className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded text-xs focus:ring-1 focus:ring-brand focus:border-brand"
                   />
                 </div>
@@ -332,6 +345,7 @@ export function AddRelatedProductsModal({
                     placeholder="e.g. MTSBSND"
                     value={filterSku}
                     onChange={(e) => setFilterSku(e.target.value)}
+                    onKeyDown={handleFilterInputKeyDown}
                     className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded text-xs font-mono focus:ring-1 focus:ring-brand focus:border-brand"
                   />
                 </div>

@@ -1683,6 +1683,29 @@ export const AdminCategories = () => {
                         <span className="font-mono text-[10px] text-slate-400 bg-slate-50 px-2 py-0.5 rounded border border-slate-200/60 hidden sm:inline-block">
                           key: {field.key}
                         </span>
+                        <label
+                          className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded border cursor-pointer select-none transition-colors ${
+                            field.multiSelect
+                              ? "bg-brand/10 text-brand border-brand/30"
+                              : "bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100"
+                          }`}
+                          title="Allow selecting multiple preset options on Product Form"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={Boolean(field.multiSelect)}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setSpecDefinitions((prev) =>
+                                prev.map((item, i) =>
+                                  i === fIdx ? { ...item, multiSelect: checked } : item
+                                )
+                              );
+                            }}
+                            className="w-3 h-3 accent-brand cursor-pointer"
+                          />
+                          <span>Multi-Select</span>
+                        </label>
                       </div>
                       <button
                         type="button"

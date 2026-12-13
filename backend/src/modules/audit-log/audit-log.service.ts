@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import mongoose from "mongoose";
 import {
   AuditLogCategory,
   AuditLogSeverity,
@@ -132,6 +133,11 @@ export class AuditLogService {
    */
   static async record(input: RecordAuditLogInput): Promise<void> {
     try {
+      if ((mongoose.connection.readyState as number) !== 1) {
+        logger.warn(`[AuditLogService] Skipping audit entry (${input.action}): database not connected`);
+        return;
+      }
+
       let resolvedActor: IAuditLogActor = { ...(input.actor || {}) };
       const lookupId = input.actorUserId || resolvedActor.userId;
 

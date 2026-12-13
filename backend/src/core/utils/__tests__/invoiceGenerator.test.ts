@@ -187,4 +187,73 @@ describe("InvoiceGenerator - Dynamic Settings & Exchange Policy", () => {
     const addressMatches = allText.match(/Next to Abhinav Kala Vidyalaya/g) || [];
     expect(addressMatches.length).toBe(1);
   });
+
+  it("renders Snapmint EMI payment wording without 'PAID IN FULL' on the PDF invoice", async () => {
+    vi.mocked(SettingRepository.getSettings).mockResolvedValue({
+      legalBusinessName: "Store4Riders",
+      gstin: "27AAKCM0308G1ZP",
+      taxRate: 18,
+      returnWindowDays: 7,
+    } as any);
+
+    const mockOrder: any = {
+      id: "ord_snap_inv_1",
+      orderNumber: "OD-S4R-2612100095",
+      createdAt: new Date("2026-12-10T10:00:00Z"),
+      paymentMethod: "snapmint",
+      status: "confirmed",
+      shippingAddress: {
+        fullName: "Vishwas",
+        phone: "9822555515",
+        addressLine1: "Net main gents hostel",
+        city: "Udupi",
+        state: "Karnataka",
+        pincode: "574110",
+        country: "India",
+      },
+      items: [
+        {
+          name: "Axor Agera Raiz Full Face Helmet",
+          sku: "AARH-1-XL-Black/Grey",
+          hsnCode: "6506",
+          quantity: 1,
+          unitPrice: 9251,
+          taxRate: 18,
+          taxAmount: 1411.17,
+        },
+      ],
+      pricing: {
+        subtotal: 7839.83,
+        tax: 1411.17,
+        taxRate: 18,
+        discount: 0,
+        couponDiscount: 0,
+        shipping: 0,
+        total: 9251,
+      },
+    };
+
+    const buffer = await InvoiceGenerator.generateInvoiceBuffer(mockOrder);
+    const pdfRaw = buffer.toString("latin1");
+    const decompressedChunks: string[] = [];
+    const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
+    let match: RegExpExecArray | null;
+    while ((match = streamRegex.exec(pdfRaw)) !== null) {
+      const rawStream = Buffer.from(match[1], "latin1");
+      try {
+        decompressedChunks.push(zlib.inflateSync(rawStream).toString("latin1"));
+      } catch {
+        decompressedChunks.push(match[1]);
+      }
+    }
+    const extractedPdfContent = decompressedChunks.join("\n");
+    const hexStrings = Array.from(extractedPdfContent.matchAll(/<([0-9a-fA-F]+)>/g)).map((m) =>
+      Buffer.from(m[1], "hex").toString("latin1")
+    );
+    const allText = `${extractedPdfContent}\n${hexStrings.join("")}`;
+
+    expect(allText).toContain("SNAPMINT EMI (ONLINE)");
+    expect(allText).toContain("PAID VIA SNAPMINT EMI");
+    expect(allText).not.toContain("PAID IN FULL");
+  });
 });

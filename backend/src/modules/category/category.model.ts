@@ -40,6 +40,7 @@ const categorySchema = new Schema<ICategory>(
         label: { type: String, required: true },
         placeholder: { type: String, default: "" },
         presets: [{ type: String }],
+        multiSelect: { type: Boolean, default: false },
       },
     ],
     filterConfig: [{

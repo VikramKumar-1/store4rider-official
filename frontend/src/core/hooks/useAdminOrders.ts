@@ -481,3 +481,39 @@ export function useAdminSendInvoiceWhatsApp() {
     },
   });
 }
+
+export function useAdminEditOrderItems() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      orderId,
+      items,
+      reason,
+    }: {
+      orderId: string;
+      items: Array<{ productId: string; variantId?: string | null; quantity: number }>;
+      reason?: string;
+    }) => {
+      const response = await apiClient.put(`/orders/admin/${orderId}/items`, {
+        items,
+        ...(reason?.trim() ? { reason: reason.trim() } : {}),
+      });
+      return response.data.data as IOrder;
+    },
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: ["admin-order", variables.orderId] });
+      queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-orders-counts"] });
+      queryClient.invalidateQueries({ queryKey: ["shipments", "order", variables.orderId] });
+      queryClient.invalidateQueries({ queryKey: ["products"] });
+      toast.success("Order items updated successfully");
+    },
+    onError: (error: any) => {
+      toast.error(
+        error?.response?.data?.error ||
+          error?.response?.data?.message ||
+          "Failed to update order items"
+      );
+    },
+  });
+}

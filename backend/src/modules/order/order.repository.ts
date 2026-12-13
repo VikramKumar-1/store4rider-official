@@ -334,6 +334,31 @@ export class OrderRepository {
     return OrderModel.findByIdAndUpdate(id, update, { new: true, session }).lean().exec() as unknown as IOrder | null;
   }
 
+  static async updateItemsAndPricing(
+    id: string,
+    payload: {
+      items: import("@store4riders/shared-types").IOrderItem[];
+      pricing: import("@store4riders/shared-types").IOrderPricing;
+      note?: import("@store4riders/shared-types").IOrderNote;
+      clearInvoiceUrl?: boolean;
+    },
+    session?: ClientSession
+  ): Promise<IOrder | null> {
+    const update: Record<string, any> = {
+      $set: {
+        items: payload.items,
+        pricing: payload.pricing,
+      },
+    };
+    if (payload.clearInvoiceUrl) {
+      update.$unset = { invoiceUrl: 1 };
+    }
+    if (payload.note) {
+      update.$push = { notes: payload.note };
+    }
+    return OrderModel.findByIdAndUpdate(id, update, { new: true, session }).lean().exec() as unknown as IOrder | null;
+  }
+
   static async populateItemShippingSpecs(order: any): Promise<void> {
     if (!order || !Array.isArray(order.items) || order.items.length === 0) return;
 

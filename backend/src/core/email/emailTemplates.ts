@@ -1,4 +1,27 @@
+import fs from "fs";
+import path from "path";
 import { ENV } from "../config/env";
+
+let cachedInlineLogoBase64: string | null | undefined;
+
+export function getInlineBrandLogoBase64(): string | null {
+  if (cachedInlineLogoBase64 !== undefined) return cachedInlineLogoBase64;
+  const candidates = [
+    path.resolve(process.cwd(), "public", "Store4riders-Logo.jpg"),
+    path.resolve(process.cwd(), "frontend", "public", "Store4riders-Logo.jpg"),
+    path.resolve(process.cwd(), "..", "frontend", "public", "Store4riders-Logo.jpg"),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        cachedInlineLogoBase64 = fs.readFileSync(candidate).toString("base64");
+        return cachedInlineLogoBase64;
+      }
+    } catch {}
+  }
+  cachedInlineLogoBase64 = null;
+  return null;
+}
 
 /**
  * Store4Riders Centralized Transactional Email Templates
@@ -30,8 +53,8 @@ export const EmailSubjects = {
     `Order Confirmed (Cash on Delivery): #${orderNumber} — Tax Invoice Attached | Store4Riders`,
   orderConfirmedCodSummary: (orderNumber: string) =>
     `Order Confirmed (Cash on Delivery): #${orderNumber} | Store4Riders`,
-  shipmentDispatched: (orderNumber: string, awb?: string) =>
-    `Your Gear Has Shipped! Order #${orderNumber}${awb ? ` (AWB: ${awb})` : ""} | Store4Riders`,
+  shipmentDispatched: (orderNumber: string, awb?: string, invoiceAttached?: boolean) =>
+    `Your Gear Has Shipped! Order #${orderNumber}${awb ? ` (AWB: ${awb})` : ""}${invoiceAttached ? " — Official Tax Invoice Attached" : ""} | Store4Riders`,
   orderDelivered: (orderNumber: string) =>
     `Delivered: Order #${orderNumber} — Welcome to the Road! | Store4Riders`,
   paymentFailed: (orderNumber: string) =>
@@ -57,7 +80,8 @@ export interface OrderEmailData {
     variantName?: string;
     sku?: string;
     quantity: number;
-    price: number;
+    price?: number;
+    unitPrice?: number;
   }>;
   pricing?: {
     subtotal?: number;
@@ -192,7 +216,7 @@ export function renderOrderConfirmedEmail(data: OrderEmailData): string {
         ${item.quantity}
       </td>
       <td style="padding: 10px 0; border-bottom: 1px solid #f1f5f9; font-size: 13px; font-weight: 600; color: #1e293b; text-align: right;">
-        ₹${((Number(item.price) || 0) * (Number(item.quantity) || 1)).toFixed(2)}
+        ₹${((Number(item.price ?? item.unitPrice) || 0) * (Number(item.quantity) || 1)).toFixed(2)}
       </td>
     </tr>
   `).join("");
@@ -297,7 +321,7 @@ export function renderOrderConfirmedEmail(data: OrderEmailData): string {
         ` : `
           <tr>
             <td style="padding: 4px 0; color: #15803d; font-weight: 600;">Payment Status:</td>
-            <td style="padding: 4px 0; font-weight: 700; color: #15803d; text-align: right;">Paid in Full Online</td>
+            <td style="padding: 4px 0; font-weight: 700; color: #15803d; text-align: right;">Paid Online</td>
           </tr>
         `}
       </table>
@@ -333,28 +357,47 @@ export function renderShipmentDispatchedEmail(data: {
   trackingAwb: string;
   trackingUrl?: string;
   itemsCount?: number;
+  invoiceAttached?: boolean;
+  logoSrcOverride?: string;
 }): string {
   const content = `
     <h2 style="margin: 0 0 10px 0; font-size: 20px; font-weight: 700; color: #0f172a;">
       Your Gear Is On The Way! 🏍️📦
     </h2>
     <p style="margin: 0 0 20px 0; font-size: 14px; color: #475569; line-height: 1.5;">
-      Hello <strong>${data.customerName || "Rider"}</strong>,<br>
-      Your Store4Riders parcel for Order <strong>#${data.orderNumber}</strong> has been handed over to our courier partner.
+      Hello <strong>${escapeEmailHtml(data.customerName || "Rider")}</strong>,<br>
+      Your Store4Riders parcel for Order <strong>#${escapeEmailHtml(data.orderNumber)}</strong> has been handed over to our courier partner.
     </p>
+
+    ${data.invoiceAttached ? `
+    <!-- Attached PDF Highlight Banner -->
+    <div style="background-color: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 14px 18px; margin-bottom: 24px;">
+      <table width="100%" cellpadding="0" cellspacing="0">
+        <tr>
+          <td width="32" valign="middle">
+            <span style="font-size: 24px;">📎</span>
+          </td>
+          <td valign="middle" style="font-size: 13px; color: #991b1b; line-height: 1.4;">
+            <strong>Official GST Tax Invoice Attached:</strong><br>
+            Your Tax Invoice (PDF) has been attached directly to this email for your accounting and records. You can view or save it directly from your email app.
+          </td>
+        </tr>
+      </table>
+    </div>
+    ` : ""}
 
     <!-- Tracking Card -->
     <div style="background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 20px; margin-bottom: 24px; text-align: center;">
       <p style="margin: 0 0 4px 0; font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: #64748b;">Courier Partner</p>
-      <h3 style="margin: 0 0 12px 0; font-size: 18px; color: #0f172a;">${data.courierName}</h3>
+      <h3 style="margin: 0 0 12px 0; font-size: 18px; color: #0f172a;">${escapeEmailHtml(data.courierName)}</h3>
       
       <p style="margin: 0 0 4px 0; font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: #64748b;">Tracking AWB Number</p>
       <p style="margin: 0 0 20px 0; font-size: 20px; font-weight: 800; color: #AB1509; letter-spacing: 1px; font-family: monospace;">
-        ${data.trackingAwb}
+        ${escapeEmailHtml(data.trackingAwb)}
       </p>
 
       ${data.trackingUrl ? `
-        <a href="${data.trackingUrl}" target="_blank" style="background-color: #AB1509; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 13px; display: inline-block;">
+        <a href="${escapeEmailHtml(data.trackingUrl)}" target="_blank" style="background-color: #AB1509; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 13px; display: inline-block;">
           Track Parcel Live &rarr;
         </a>
       ` : ""}
@@ -365,7 +408,7 @@ export function renderShipmentDispatchedEmail(data: {
     </p>
   `;
 
-  return emailWrapper(content);
+  return emailWrapper(content, { logoSrcOverride: data.logoSrcOverride });
 }
 
 /**

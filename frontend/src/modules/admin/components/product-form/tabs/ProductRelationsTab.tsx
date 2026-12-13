@@ -401,6 +401,9 @@ export function ProductRelationsTab() {
                   type="text"
                   value={relatedSkusInput}
                   onChange={(e) => setRelatedSkusInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.preventDefault();
+                  }}
                   placeholder="e.g. AX-VISOR-01, BL-BALAC-02"
                   className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono focus:ring-1 focus:ring-brand focus:border-brand"
                 />
@@ -414,6 +417,9 @@ export function ProductRelationsTab() {
                   type="text"
                   value={upsellSkusInput}
                   onChange={(e) => setUpsellSkusInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.preventDefault();
+                  }}
                   placeholder="e.g. AX-CARBON-PRO, MT-THUNDER-4"
                   className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono focus:ring-1 focus:ring-brand focus:border-brand"
                 />
@@ -427,6 +433,9 @@ export function ProductRelationsTab() {
                   type="text"
                   value={crosssellSkusInput}
                   onChange={(e) => setCrosssellSkusInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.preventDefault();
+                  }}
                   placeholder="e.g. RAIN-COVER-01, CHAIN-CLEAN-500"
                   className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono focus:ring-1 focus:ring-brand focus:border-brand"
                 />

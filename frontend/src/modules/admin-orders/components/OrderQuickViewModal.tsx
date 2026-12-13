@@ -275,7 +275,7 @@ export const OrderQuickViewModal: React.FC<OrderQuickViewModalProps> = ({ order,
                       ? "Cancelled"
                       : isCod
                       ? "Cash Due"
-                      : "Paid in Full"}
+                      : "Paid Online"}
                   </span>
                 </div>
 

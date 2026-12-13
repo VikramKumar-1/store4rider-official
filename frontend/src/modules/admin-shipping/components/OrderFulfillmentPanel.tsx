@@ -552,7 +552,7 @@ export const OrderFulfillmentPanel: React.FC<OrderFulfillmentPanelProps> = ({ or
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-900 border border-emerald-200 w-fit">
-                          PREPAID (Paid in Full)
+                          PREPAID (Paid Online)
                         </span>
                       )}
                     </div>

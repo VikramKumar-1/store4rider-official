@@ -2,7 +2,12 @@
 
 import React, { useMemo, useState } from "react";
 import { Sliders, Plus, Trash2, Shield, Package, Wrench, Check, X, Sparkles } from "lucide-react";
-import { buildSpecificationsFromTemplate } from "@store4riders/shared-utils";
+import {
+  buildSpecificationsFromTemplate,
+  normalizeMultiSelectPresets,
+  parseMultiSelectSpecTokens,
+  toggleMultiSelectSpecToken,
+} from "@store4riders/shared-utils";
 import { toast } from "sonner";
 import { SearchableSelect, Option } from "@/components/ui/SearchableSelect";
 import Button from "@/components/ui/Button";
@@ -432,13 +437,34 @@ export function ProductSpecsTab() {
             {currentSpecDefinition.fields.map((field: any) => {
               const currentValue = getAttr(field.key);
               const smartSuggestion = smartSuggestedMap[String(field.key || "").toLowerCase()];
+              const fieldKeyLower = String(field.key || "").toLowerCase();
+              const isMultiSelect =
+                field.multiSelect === true ||
+                ((activeTemplate === "Helmets" || activeTemplate === "Jackets") &&
+                  ["certification", "safety_certification"].includes(fieldKeyLower)) ||
+                (activeTemplate === "Gloves" && fieldKeyLower === "knuckle_protection") ||
+                fieldKeyLower === "motorcycle_model";
+              const selectedTokens = isMultiSelect
+                ? parseMultiSelectSpecTokens(currentValue)
+                : [];
+              const displayedPresets: string[] = isMultiSelect
+                ? normalizeMultiSelectPresets(field.presets || [])
+                : field.presets || [];
               return (
                 <div
                   key={field.key}
                   className="p-3.5 bg-white rounded-xl border border-slate-200 hover:border-slate-300 transition-colors space-y-2 shadow-xs"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <label className="block text-xs font-bold text-slate-700">{field.label}</label>
+                    <label className="block text-xs font-bold text-slate-700">
+                      {field.label}
+                      {isMultiSelect && (
+                        <span className="ml-1.5 text-[10px] font-semibold text-brand bg-brand/10 px-1.5 py-0.5 rounded">
+                          Multi-Select
+                          {selectedTokens.length > 0 ? ` (${selectedTokens.length})` : ""}
+                        </span>
+                      )}
+                    </label>
                     <div className="flex items-center gap-2">
                       {!currentValue && smartSuggestion && (
                         <button
@@ -476,13 +502,21 @@ export function ProductSpecsTab() {
 
                   {/* Quick preset chips */}
                   <div className="flex flex-wrap gap-1.5 pt-1">
-                    {field.presets.map((preset: string) => {
-                      const isSelected = currentValue === preset;
+                    {displayedPresets.map((preset: string) => {
+                      const isSelected = isMultiSelect
+                        ? selectedTokens.some((t) => t.toLowerCase() === preset.toLowerCase())
+                        : currentValue === preset;
                       return (
                         <button
                           key={preset}
                           type="button"
-                          onClick={() => setAttr(field.key, preset)}
+                          onClick={() =>
+                            setAttr(
+                              field.key,
+                              isMultiSelect ? toggleMultiSelectSpecToken(currentValue, preset) : preset
+                            )
+                          }
+                          aria-pressed={isSelected}
                           className={`text-[10px] px-2 py-0.5 rounded-md border transition-all cursor-pointer ${
                             isSelected
                               ? "bg-brand text-white border-brand font-semibold shadow-xs"

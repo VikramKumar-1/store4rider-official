@@ -13,7 +13,10 @@ import { PincodeService } from "../pincode/pincode.service";
 import { ShippingProviderFactory } from "../../core/shipping/ShippingProviderFactory";
 import { CreateShipmentInput } from "../../core/shipping/ShippingProvider";
 import { logger } from "../../core/utils/logger";
-import { sendOrderShippedWhatsApp, sendOrderDeliveredWhatsApp, sendInvoicePdfWhatsApp } from "../../core/notifications/whatsapp";
+import { sendOrderShippedWhatsApp, sendOrderDeliveredWhatsApp, sendInvoicePdfWhatsApp, sendExchangeUpdateWhatsApp } from "../../core/notifications/whatsapp";
+import { addEmailJob, QueuedAttachment } from "../../core/queue/email.queue";
+import { EmailSubjects, getInlineBrandLogoBase64, renderShipmentDispatchedEmail, renderTransactionalNoticeEmail } from "../../core/email/emailTemplates";
+import { UserRepository } from "../user/user.repository";
 import { getCache, setCache } from "../../core/cache/redis";
 import { ENV } from "../../core/config/env";
 import { SettingRepository } from "../settings/setting.repository";
@@ -1165,7 +1168,25 @@ export class ShipmentService {
             },
           });
         }
+        if (order && existingUpperStatus !== "DELIVERED") {
+          void this.notifyExchangeMilestone(order, {
+            subject: `Exchange Parcel Received at Warehouse — Order #${order.orderNumber} | Store4Riders`,
+            title: "Exchange Parcel Received at Warehouse",
+            stageLabel: "Received at Warehouse (QC Pending)",
+            details: `Courier ${shipment.courierName || providerKey.toUpperCase()} delivered your return parcel (AWB: ${shipment.awb || "N/A"}) to our warehouse for Quality Check.`,
+            paragraphs: [
+              `Your return parcel for Order #${order.orderNumber} has reached our warehouse.`,
+              `Our team will complete the Quality Check (QC) shortly and keep you updated on your replacement dispatch.`,
+            ],
+            highlightBox: `Courier: ${shipment.courierName || providerKey.toUpperCase()} | Reverse AWB: ${shipment.awb || "N/A"}`,
+            tone: "neutral",
+          }).catch(() => {});
+        }
       } else if (existingUpperStatus !== "DELIVERED" && (mappedStatus === "PICKED_UP" || mappedStatus === "IN_TRANSIT")) {
+        const shouldNotifyPickup =
+          existingUpperStatus !== "IN_TRANSIT" &&
+          existingUpperStatus !== "PICKED_UP" &&
+          order?.exchangeDetails?.stage === "approved";
         shipment.status = "IN_TRANSIT";
         shipment.pickupStatus = "PICKED";
         if (targetOrderId && (order ? order.exchangeDetails : true)) {
@@ -1178,6 +1199,34 @@ export class ShipmentService {
                 : {}),
             },
           });
+        }
+        if (order && shouldNotifyPickup) {
+          void this.notifyExchangeMilestone(order, {
+            subject: `Exchange Pickup Collected — Order #${order.orderNumber} | Store4Riders`,
+            title: "Exchange Reverse Pickup Collected",
+            stageLabel: "Reverse Pickup Collected",
+            details: `Picked up by ${shipment.courierName || providerKey.toUpperCase()} (AWB: ${shipment.awb || "N/A"})`,
+            paragraphs: [
+              `Your gear for Order #${order.orderNumber} has been picked up by ${shipment.courierName || providerKey.toUpperCase()}.`,
+              `Once it arrives at our warehouse, we will inspect it (QC) and dispatch your replacement.`,
+            ],
+            highlightBox: `Courier: ${shipment.courierName || providerKey.toUpperCase()} | Reverse AWB: ${shipment.awb || "N/A"}`,
+            tone: "neutral",
+          }).catch(() => {});
+        }
+      } else if (
+        existingUpperStatus !== "DELIVERED" &&
+        ["NDR", "CANCELLED", "LOST", "DAMAGED"].includes(mappedStatus)
+      ) {
+        shipment.status = mappedStatus;
+        if (targetOrderId) {
+          const revIssueNote = `Exchange reverse pickup ${mappedStatus.replace(/_/g, " ")} (${providerKey.toUpperCase()} AWB: ${shipment.awb || "N/A"}).`;
+          const hasNote = Array.isArray(order?.notes) && order.notes.some((n: any) => n?.text === revIssueNote);
+          if (!hasNote) {
+            await OrderModel.findByIdAndUpdate(targetOrderId, {
+              $push: { notes: { text: revIssueNote, author: "system", timestamp: new Date() } },
+            });
+          }
         }
       }
       return;
@@ -1195,6 +1244,36 @@ export class ShipmentService {
             "exchangeDetails.replacementCompletedAt": new Date(),
           },
         });
+        if (order && existingUpperStatus !== "DELIVERED") {
+          void this.notifyExchangeMilestone(order, {
+            subject: `Exchange Completed: Replacement Delivered — Order #${order.orderNumber} | Store4Riders`,
+            title: "Replacement Gear Delivered! 🏍️",
+            stageLabel: "Exchange Completed (Delivered)",
+            details: `Your replacement gear for Order #${order.orderNumber} has been delivered.`,
+            paragraphs: [
+              `Your replacement parcel for Order #${order.orderNumber} has been delivered via ${shipment.courierName || providerKey.toUpperCase()}.`,
+              `Thank you for riding with Store4Riders!`,
+            ],
+            highlightBox: `Courier: ${shipment.courierName || providerKey.toUpperCase()} | AWB: ${shipment.awb || "N/A"}`,
+            tone: "success",
+          }).catch(() => {});
+        }
+      } else if (mappedStatus === "RTO_DELIVERED" && targetOrderId) {
+        const exRtoNote = `Exchange replacement RTO delivered back to warehouse (${providerKey.toUpperCase()} AWB: ${shipment.awb || "N/A"}). Review before re-dispatching or refunding.`;
+        const hasNote = Array.isArray(order?.notes) && order.notes.some((n: any) => n?.text === exRtoNote);
+        if (!hasNote) {
+          await OrderModel.findByIdAndUpdate(targetOrderId, {
+            $push: { notes: { text: exRtoNote, author: "system", timestamp: new Date() } },
+          });
+        }
+      } else if (mappedStatus === "NDR" && targetOrderId) {
+        const exNdrNote = `Exchange replacement delivery attempt failed (NDR) (${providerKey.toUpperCase()} AWB: ${shipment.awb || "N/A"}).`;
+        const hasNote = Array.isArray(order?.notes) && order.notes.some((n: any) => n?.text === exNdrNote);
+        if (!hasNote) {
+          await OrderModel.findByIdAndUpdate(targetOrderId, {
+            $push: { notes: { text: exNdrNote, author: "system", timestamp: new Date() } },
+          });
+        }
       }
       return;
     }
@@ -1229,6 +1308,7 @@ export class ShipmentService {
       await OrderModel.findByIdAndUpdate(targetOrderId, updateOps);
       if (order && existingUpperStatus !== "DELIVERED") {
         void sendOrderDeliveredWhatsApp(order).catch(() => {});
+        void this.dispatchOrderDeliveredEmail(order).catch(() => {});
       }
       return;
     }
@@ -1254,10 +1334,170 @@ export class ShipmentService {
     return d;
   }
 
+  private static async resolveOrderEmailRecipient(order: any): Promise<string | undefined> {
+    const direct =
+      order?.guestEmail ||
+      order?.customerEmail ||
+      order?.shippingAddress?.email;
+    if (direct && String(direct).trim()) {
+      return String(direct).trim();
+    }
+    if (order?.userId) {
+      try {
+        const user = await UserRepository.findById(String(order.userId));
+        if (user?.email && String(user.email).trim()) {
+          return String(user.email).trim();
+        }
+      } catch {}
+    }
+    return undefined;
+  }
+
+  /**
+   * Sends the Shipment Dispatched email with live tracking details and the official GST Tax Invoice PDF attached.
+   * Uses addEmailJob() so BullMQ handles high-volume queuing/retries and falls back to direct AWS SES if Redis/worker is down.
+   */
+  private static async dispatchShipmentDispatchedEmail(
+    order: any,
+    shipmentMeta: { courierName?: string; awb?: string; trackingUrl?: string }
+  ): Promise<void> {
+    const orderNumber = String(order?.orderNumber || order?._id || order?.id || "");
+    try {
+      const emailTarget = await this.resolveOrderEmailRecipient(order);
+      if (!emailTarget) return;
+
+      const attachments: QueuedAttachment[] = [];
+      let invoiceAttached = false;
+
+      try {
+        const { InvoiceGenerator } = await import("../../core/utils/invoiceGenerator");
+        const pdfBuffer = await InvoiceGenerator.generateInvoiceBuffer(order);
+        if (pdfBuffer && pdfBuffer.length > 0) {
+          attachments.push({
+            filename: `Store4Riders_Tax_Invoice_${orderNumber}.pdf`,
+            content: pdfBuffer.toString("base64"),
+            encoding: "base64",
+            contentType: "application/pdf",
+          });
+          invoiceAttached = true;
+        }
+      } catch (pdfErr: any) {
+        logger.warn(
+          `[ShipmentService] Could not generate PDF invoice for dispatch email #${orderNumber}:`,
+          pdfErr?.message || pdfErr
+        );
+      }
+
+      const inlineLogoBase64 = getInlineBrandLogoBase64();
+      let logoSrcOverride: string | undefined;
+      if (inlineLogoBase64) {
+        attachments.push({
+          filename: "Store4riders-Logo.jpg",
+          content: inlineLogoBase64,
+          encoding: "base64",
+          contentType: "image/jpeg",
+          cid: "store4riders-logo",
+        });
+        logoSrcOverride = "cid:store4riders-logo";
+      }
+
+      const addr = order?.shippingAddress || {};
+      const customerName = addr.fullName || addr.name || "Rider";
+      const itemsCount = Array.isArray(order?.items)
+        ? order.items.reduce((sum: number, it: any) => sum + (Number(it?.quantity) || 1), 0)
+        : undefined;
+
+      const subject = EmailSubjects.shipmentDispatched(orderNumber, shipmentMeta.awb, invoiceAttached);
+      const html = renderShipmentDispatchedEmail({
+        orderNumber,
+        customerName,
+        courierName: shipmentMeta.courierName || "Courier Partner",
+        trackingAwb: shipmentMeta.awb || "Pending",
+        trackingUrl: shipmentMeta.trackingUrl,
+        itemsCount,
+        invoiceAttached,
+        logoSrcOverride,
+      });
+
+      await addEmailJob(emailTarget, subject, html, attachments.length > 0 ? attachments : undefined);
+    } catch (err: any) {
+      logger.warn(
+        `[ShipmentService] Failed to dispatch shipment email for #${orderNumber}:`,
+        err?.message || err
+      );
+    }
+  }
+
+  private static async notifyExchangeMilestone(
+    order: any,
+    params: {
+      subject: string;
+      title: string;
+      stageLabel: string;
+      details: string;
+      paragraphs: string[];
+      highlightBox?: string;
+      ctaLabel?: string;
+      ctaUrl?: string;
+      tone?: "neutral" | "success" | "danger";
+    }
+  ): Promise<void> {
+    void sendExchangeUpdateWhatsApp(order, {
+      stageLabel: params.stageLabel,
+      details: params.details,
+    }).catch(() => {});
+
+    try {
+      const emailTarget = await this.resolveOrderEmailRecipient(order);
+      if (!emailTarget) return;
+      const html = renderTransactionalNoticeEmail({
+        title: params.title,
+        customerName: order?.shippingAddress?.fullName || order?.shippingAddress?.name,
+        tone: params.tone || "neutral",
+        paragraphs: params.paragraphs,
+        highlightBox: params.highlightBox,
+        ctaLabel: params.ctaLabel,
+        ctaUrl: params.ctaUrl,
+      });
+      await addEmailJob(emailTarget, params.subject, html);
+    } catch (err: any) {
+      logger.warn(
+        `[ShipmentService] Failed to send exchange milestone email for #${order?.orderNumber || order?._id}:`,
+        err?.message || err
+      );
+    }
+  }
+
+  private static async dispatchOrderDeliveredEmail(order: any): Promise<void> {
+    const orderNumber = String(order?.orderNumber || order?._id || order?.id || "");
+    try {
+      const emailTarget = await this.resolveOrderEmailRecipient(order);
+      if (!emailTarget) return;
+
+      const orderUrl = `${ENV.FRONTEND_URL}/account/orders/${encodeURIComponent(String(order?._id || orderNumber))}`;
+      const html = renderTransactionalNoticeEmail({
+        title: "Your Riding Gear Has Been Delivered! 🏍️",
+        customerName: order?.shippingAddress?.fullName || order?.shippingAddress?.name,
+        tone: "success",
+        paragraphs: [
+          `Your Store4Riders parcel for Order #${orderNumber} has been delivered.`,
+          `If you need a size or gear exchange within the eligible exchange window, you can request it directly from your order details page.`,
+        ],
+        highlightBox: `Order #${orderNumber} — Delivered`,
+        ctaLabel: "View Order / Request Exchange",
+        ctaUrl: orderUrl,
+      });
+      await addEmailJob(emailTarget, EmailSubjects.orderDelivered(orderNumber), html);
+    } catch (err: any) {
+      logger.warn(`[ShipmentService] Failed to send delivered email for #${orderNumber}:`, err?.message || err);
+    }
+  }
+
   private static notifyWhatsAppDispatchAndInvoice(
     order: any,
     shipmentMeta: { courierName?: string; awb?: string; trackingUrl?: string }
   ) {
+    void this.dispatchShipmentDispatchedEmail(order, shipmentMeta).catch(() => {});
     void sendOrderShippedWhatsApp(order, shipmentMeta).catch(() => {});
     if ((process.env.WHATSAPP_TEMPLATE_INVOICE_PDF || "").trim()) {
       void (async () => {
@@ -1267,7 +1507,12 @@ export class ShipmentService {
           if (invoiceUrl) {
             await sendInvoicePdfWhatsApp(order, invoiceUrl);
           }
-        } catch {}
+        } catch (err: any) {
+          logger.warn(
+            `[ShipmentService] Failed to send WhatsApp invoice PDF for #${order?.orderNumber || order?._id}:`,
+            err?.message || err
+          );
+        }
       })();
     }
   }
@@ -1403,6 +1648,20 @@ export class ShipmentService {
               awb: foundAwb,
               trackingUrl: shipment.trackingUrl,
             });
+          } else if (isExchangeFwd) {
+            void this.notifyExchangeMilestone(order, {
+              subject: EmailSubjects.exchangeDispatched(order.orderNumber, foundAwb),
+              title: "Replacement Gear Dispatched",
+              stageLabel: "Replacement Dispatched",
+              details: `${shipment.courierName || providerDisplay} (AWB: ${foundAwb})`,
+              paragraphs: [
+                `Your replacement gear for Order #${order.orderNumber} has been dispatched via ${shipment.courierName || providerDisplay}.`,
+              ],
+              highlightBox: `Courier: ${shipment.courierName || providerDisplay} | Tracking AWB: ${foundAwb}`,
+              ctaLabel: shipment.trackingUrl ? "Track Replacement Live" : undefined,
+              ctaUrl: shipment.trackingUrl || undefined,
+              tone: "success",
+            }).catch(() => {});
           }
           this.notifySnapmintTrackingIfEligible(shipment, order);
           this.publishShipmentUpdatedEvent(shipment, order.orderNumber);
@@ -1804,7 +2063,8 @@ export class ShipmentService {
         : safePayload.sr_shipment_id
         ? String(safePayload.sr_shipment_id)
         : undefined;
-      awb = safePayload.awb || safePayload.awb_code;
+      const rawAwb = safePayload.awb ?? safePayload.awb_code;
+      awb = rawAwb !== undefined && rawAwb !== null ? String(rawAwb).trim() || undefined : undefined;
       courierName = safePayload.courier_name;
       rawProviderStatusText = safePayload.current_status || safePayload.shipment_status || safePayload.status;
       currentStatusRaw = String(rawProviderStatusText || "").toLowerCase();
@@ -2074,6 +2334,19 @@ export class ShipmentService {
               ...(shipment.trackingUrl ? { "exchangeDetails.replacementTrackingUrl": shipment.trackingUrl } : {}),
             },
           });
+          void this.notifyExchangeMilestone(order, {
+            subject: EmailSubjects.exchangeDispatched(order.orderNumber, assignedAwb),
+            title: "Replacement Gear Dispatched",
+            stageLabel: "Replacement Dispatched",
+            details: `${assignedCourier} (AWB: ${assignedAwb})`,
+            paragraphs: [
+              `Your replacement gear for Order #${order.orderNumber} has been dispatched via ${assignedCourier}.`,
+            ],
+            highlightBox: `Courier: ${assignedCourier} | Tracking AWB: ${assignedAwb}`,
+            ctaLabel: shipment.trackingUrl ? "Track Replacement Live" : undefined,
+            ctaUrl: shipment.trackingUrl || undefined,
+            tone: "success",
+          }).catch(() => {});
         } else {
           if (["pending", "confirmed", "processing"].includes(String(order.status || "").toLowerCase())) {
             await OrderModel.findByIdAndUpdate(order._id, {
@@ -2108,27 +2381,62 @@ export class ShipmentService {
       if (mongoose.connection?.readyState === 1 && (mappedStatus || (wasAwbMissing && shipment.awb))) {
         try {
           const { ShippingTrackingEventModel } = await import("./models/shipping-tracking-event.model");
-          const evTs = scanTimestamp || new Date();
-          await ShippingTrackingEventModel.updateOne(
-            {
-              shipmentId: String(shipment._id),
+          const webhookScans: Array<{
+            internalState: string;
+            providerState: string;
+            location: string;
+            message: string;
+            eventTimestamp: Date;
+          }> = [];
+
+          if (providerKey === "shiprocket" && Array.isArray(safePayload.scans) && safePayload.scans.length > 0) {
+            for (const scan of safePayload.scans.slice(0, 25)) {
+              const scanActivity = String(scan?.activity || "").trim();
+              const scanDate = scan?.date ? new Date(scan.date) : null;
+              if (!scanActivity || !scanDate || Number.isNaN(scanDate.getTime())) continue;
+              const scanInternal = this.normalizeCourierStatus(scanActivity) || shipment.status;
+              webhookScans.push({
+                internalState: scanInternal,
+                providerState: scanActivity,
+                location: String(scan?.location || "").trim(),
+                message: scanActivity,
+                eventTimestamp: scanDate,
+              });
+            }
+          }
+
+          if (webhookScans.length === 0) {
+            webhookScans.push({
               internalState: shipment.status,
-              eventTimestamp: evTs,
-            },
-            {
-              $setOnInsert: {
+              providerState: shipment.providerStatus || currentStatusRaw || shipment.status,
+              location: scanLocation || "",
+              message: scanMessage || shipment.providerStatus || shipment.status,
+              eventTimestamp: scanTimestamp || new Date(),
+            });
+          }
+
+          for (const ev of webhookScans) {
+            await ShippingTrackingEventModel.updateOne(
+              {
                 shipmentId: String(shipment._id),
-                awb: shipment.awb,
-                provider: providerKey,
-                internalState: shipment.status,
-                providerState: shipment.providerStatus || currentStatusRaw,
-                location: scanLocation || "",
-                message: scanMessage || shipment.providerStatus || shipment.status,
-                eventTimestamp: evTs,
+                internalState: ev.internalState,
+                eventTimestamp: ev.eventTimestamp,
               },
-            },
-            { upsert: true }
-          );
+              {
+                $setOnInsert: {
+                  shipmentId: String(shipment._id),
+                  awb: shipment.awb,
+                  provider: providerKey,
+                  internalState: ev.internalState,
+                  providerState: ev.providerState,
+                  location: ev.location,
+                  message: ev.message,
+                  eventTimestamp: ev.eventTimestamp,
+                },
+              },
+              { upsert: true }
+            );
+          }
         } catch {
           // Non-fatal timeline history insert
         }

@@ -4,6 +4,9 @@ import {
   resolveCategorySpecDefinitions,
   buildSpecificationsFromTemplate,
   resolveProductSpecificationsFromTree,
+  parseMultiSelectSpecTokens,
+  toggleMultiSelectSpecToken,
+  normalizeMultiSelectPresets,
 } from "../spec-templates";
 
 describe("Category Specifications & Attributes Template Utilities", () => {
@@ -592,5 +595,73 @@ describe("Category Specifications & Attributes Template Utilities", () => {
         description: "<p>The whole helmet weighs about 1600 g.</p>",
       }).map((s) => s.value)
     ).toEqual(["~1650 grams"]);
+  });
+
+  it("supports multi-select for Helmet Safety Certification cleanly and preserves legacy values", () => {
+    const certField = CATEGORY_SPEC_DEFINITIONS.Helmets.fields.find((f) => f.key === "certification");
+    expect(certField?.multiSelect).toBe(true);
+    expect(certField?.presets).toContain("ECE 22.06");
+    expect(certField?.presets).toContain("DOT");
+    expect(certField?.presets).toContain("ISI (IS 4151:2015)");
+
+    // Parse legacy & comma/pipe separated strings cleanly without duplicates
+    expect(parseMultiSelectSpecTokens("ECE 22.06 & DOT & ISI & dot")).toEqual(["ECE 22.06", "DOT", "ISI"]);
+    expect(parseMultiSelectSpecTokens("ECE 22.06, DOT | FIM")).toEqual(["ECE 22.06", "DOT", "FIM"]);
+
+    // Toggle adds and removes individual certifications cleanly
+    let val = "";
+    val = toggleMultiSelectSpecToken(val, "ECE 22.06");
+    expect(val).toBe("ECE 22.06");
+    val = toggleMultiSelectSpecToken(val, "DOT");
+    expect(val).toBe("ECE 22.06 & DOT");
+    val = toggleMultiSelectSpecToken(val, "ISI (IS 4151:2015)");
+    expect(val).toBe("ECE 22.06 & DOT & ISI (IS 4151:2015)");
+    // Toggle off (case-insensitive)
+    val = toggleMultiSelectSpecToken(val, "dot");
+    expect(val).toBe("ECE 22.06 & ISI (IS 4151:2015)");
+
+    // Legacy combined presets in DB categories split cleanly into individual options
+    expect(
+      normalizeMultiSelectPresets(["ECE 22.06 & DOT & ISI", "ECE 22.06 & ISI", "Snell M2020"])
+    ).toEqual(["ECE 22.06", "DOT", "ISI", "Snell M2020"]);
+
+    // resolveCategorySpecDefinitions preserves multiSelect flag
+    const resolved = resolveCategorySpecDefinitions({
+      categories: [
+        {
+          name: "Helmets",
+          slug: "helmets",
+          specDefinitions: [{ key: "certification", label: "Safety Certification", multiSelect: true }],
+        },
+      ],
+    });
+    expect(resolved[0].multiSelect).toBe(true);
+
+    // Paren-aware splitting preserves commas and ampersands inside parentheses
+    expect(
+      parseMultiSelectSpecTokens(
+        "CE Level 2 (Back, Shoulders & Elbows) & Knox Micro-Lock CE Level 2"
+      )
+    ).toEqual(["CE Level 2 (Back, Shoulders & Elbows)", "Knox Micro-Lock CE Level 2"]);
+    expect(
+      normalizeMultiSelectPresets([
+        "CE Level 2 (Back, Shoulders & Elbows)",
+        "Knox Micro-Lock CE Level 2",
+      ])
+    ).toEqual(["CE Level 2 (Back, Shoulders & Elbows)", "Knox Micro-Lock CE Level 2"]);
+
+    // Other multi-select capable fields across categories
+    expect(
+      CATEGORY_SPEC_DEFINITIONS.Jackets.fields.find((f) => f.key === "certification")?.multiSelect
+    ).toBe(true);
+    expect(
+      CATEGORY_SPEC_DEFINITIONS.Gloves.fields.find((f) => f.key === "knuckle_protection")
+        ?.multiSelect
+    ).toBe(true);
+    expect(
+      CATEGORY_SPEC_DEFINITIONS["Spares, Accessories, Exhausts"].fields.find(
+        (f) => f.key === "motorcycle_model"
+      )?.multiSelect
+    ).toBe(true);
   });
 });

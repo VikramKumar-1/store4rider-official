@@ -846,4 +846,65 @@ export class OrderController {
     const updated = await OrderService.adminAssignWarehouse(id, body.warehouseId);
     return ApiResponse.success(updated, "Warehouse assigned to order successfully");
   }
+
+  static async adminEditItems(req: NextRequest, id: string) {
+    const userId = OrderValidator.extractUserId(req);
+    const role = await UserService.getRole(userId);
+    const allowedRoles = ["super_admin", "admin", "logistic", "order_manager"];
+    if (!allowedRoles.includes(role)) {
+      throw new ForbiddenError("Logistics or Admin access required to edit order items");
+    }
+
+    const data = await OrderValidator.validateAdminEditItems(req);
+    let prevOrder: any = null;
+    try {
+      prevOrder = await OrderRepository.findById(id);
+    } catch {}
+
+    const updated = await OrderService.adminEditOrderItems(id, userId, data);
+
+    try {
+      const { AuditLogService } = await import("../audit-log/audit-log.service");
+      await AuditLogService.record({
+        category: "ADMIN",
+        action: "ORDER_ITEMS_EDITED",
+        severity: "warning",
+        actorUserId: userId,
+        resource: {
+          type: "Order",
+          id,
+          label: (updated as any)?.orderNumber || prevOrder?.orderNumber || id,
+        },
+        changes: {
+          before: prevOrder
+            ? {
+                items: (prevOrder.items || []).map((i: any) => ({
+                  productId: i.productId,
+                  variantId: i.variantId,
+                  sku: i.sku,
+                  quantity: i.quantity,
+                  unitPrice: i.unitPrice,
+                })),
+                total: prevOrder.pricing?.total,
+              }
+            : undefined,
+          after: {
+            items: (updated?.items || []).map((i: any) => ({
+              productId: i.productId,
+              variantId: i.variantId,
+              sku: i.sku,
+              quantity: i.quantity,
+              unitPrice: i.unitPrice,
+            })),
+            total: updated?.pricing?.total,
+            reason: data.reason,
+          },
+        },
+        req,
+        message: `Edited items for order ${(updated as any)?.orderNumber || id} (Total: ₹${prevOrder?.pricing?.total ?? "?"} → ₹${updated?.pricing?.total ?? "?"})`,
+      });
+    } catch {}
+
+    return ApiResponse.success(updated, "Order items updated successfully");
+  }
 }

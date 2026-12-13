@@ -4,6 +4,23 @@ import { ApiResponse } from "../response/ApiResponse";
 import { logger } from "../utils/logger";
 import { formatRateLimitMessage } from "@store4riders/shared-utils";
 
+const INFRASTRUCTURE_ERROR_NAMES = new Set([
+  "MongooseServerSelectionError",
+  "MongoNetworkError",
+  "MongoNotConnectedError",
+  "MongoTopologyClosedError",
+  "MongoServerError",
+]);
+
+const INFRASTRUCTURE_ERROR_PATTERN =
+  /(?:ECONNREFUSED|ETIMEDOUT|ENOTFOUND|ECONNRESET|EAI_AGAIN|ENETUNREACH|bufferCommands|before initial connection is complete|ReplicaSetNoPrimary|Topology is closed|Client must be connected|MongoDB connection is not ready)/i;
+
+function isInfrastructureError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (INFRASTRUCTURE_ERROR_NAMES.has(error.name)) return true;
+  return INFRASTRUCTURE_ERROR_PATTERN.test(error.message);
+}
+
 export const errorHandler = (error: unknown): NextResponse => {
   if (error instanceof AppError) {
     if (error.statusCode === 500) {
@@ -72,11 +89,10 @@ export const errorHandler = (error: unknown): NextResponse => {
   }
 
   logger.error("Unhandled Exception:", error);
-  // Production safe: Do not leak internal stack traces or connection errors to clients
-  const isProduction = process.env.NODE_ENV === "production";
-  const msg = isProduction 
-    ? "Internal Server Error" 
-    : (error instanceof Error ? error.message : "Internal Server Error");
+  // Never leak raw database, connection, or internal stack errors to client UI/toasts
+  if (isInfrastructureError(error)) {
+    return ApiResponse.error("Service temporarily unavailable. Please try again in a moment.", 503);
+  }
 
-  return ApiResponse.error(msg, 500);
+  return ApiResponse.error("Something went wrong on our end. Please try again shortly.", 500);
 };

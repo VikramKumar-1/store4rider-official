@@ -580,11 +580,20 @@ export default async function CategoryPage({ params, searchParams }: CategoryPag
   let initialProductsData: any = undefined;
 
   const resolveNotFoundOrRedirect = async (): Promise<never> => {
-    await redirectIfMatchedOrNotFound(`/${slugArray.join("/")}`);
+    const fullPath = `/${slugArray.join("/")}`;
+    await redirectIfMatchedOrNotFound(fullPath, fullPath);
     if (slugArray.length > 1) {
-      await redirectIfMatchedOrNotFound(`/${candidateSlug}`);
+      await redirectIfMatchedOrNotFound(`/${candidateSlug}`, fullPath);
     }
-    if (!candidateSlug.endsWith("-2")) {
+    if (candidateSlug.endsWith("-2")) {
+      const baseSlug = candidateSlug.slice(0, -2);
+      if (baseSlug) {
+        const cleanProduct = await getProduct(baseSlug);
+        if (cleanProduct) {
+          permanentRedirect(`/${cleanProduct.slug || baseSlug}`);
+        }
+      }
+    } else {
       const v2Product = await getProduct(`${candidateSlug}-2`);
       if (v2Product) {
         permanentRedirect(`/${v2Product.slug || `${candidateSlug}-2`}`);

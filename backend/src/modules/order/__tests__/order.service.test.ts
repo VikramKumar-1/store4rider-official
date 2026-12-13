@@ -697,4 +697,36 @@ describe('OrderService', () => {
       ).rejects.toThrow(/Test Helmet OOS is currently out of stock/i);
     });
   });
+
+  describe('Order Confirmation Email item price & Paid Online text', () => {
+    it('renders non-zero item price from unitPrice and uses "Paid Online" instead of "Paid in Full Online"', async () => {
+      const { renderOrderConfirmedEmail } = await import('../../../core/email/emailTemplates');
+
+      const html = renderOrderConfirmedEmail({
+        orderNumber: 'OD-S4R-2612100095',
+        customerName: 'Vishwas',
+        items: [
+          {
+            name: 'Axor Agera Raiz Full Face Helmet',
+            sku: 'AARH-1-XL-Black/Grey',
+            quantity: 1,
+            unitPrice: 9251,
+          },
+        ],
+        pricing: {
+          subtotal: 7839.83,
+          shipping: 0,
+          tax: 1411.17,
+          total: 9251,
+        },
+        paymentMethod: 'snapmint',
+        invoiceAttached: true,
+      });
+
+      expect(html).toContain('9251.00');
+      expect(html).not.toContain('₹0.00');
+      expect(html).toContain('Paid Online');
+      expect(html).not.toContain('Paid in Full Online');
+    });
+  });
 });

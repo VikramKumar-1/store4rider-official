@@ -9,6 +9,7 @@ import {
   exchangeFeePaySchema,
   exchangeDispatchSchema,
   exchangeRequestItemSchema,
+  adminEditOrderItemsSchema,
 } from "@store4riders/shared-validation";
 import { extractUserFromAuth, extractAdminFromAuth } from "../../core/middlewares/auth";
 import { ValidationError } from "../../core/errors/AppError";
@@ -285,5 +286,14 @@ export class OrderValidator {
       throw new ValidationError("Cancellation reason must contain at least 3 valid characters");
     }
     return parsed as { reason: string };
+  }
+
+  static async validateAdminEditItems(req: NextRequest) {
+    const body = await req.json();
+    const parsed = adminEditOrderItemsSchema.parse(body || {});
+    if (parsed.reason) {
+      parsed.reason = parsed.reason.replace(/<[^>]*>?/gm, "").replace(/[<>{}$`\\]/g, "").trim();
+    }
+    return parsed;
   }
 }

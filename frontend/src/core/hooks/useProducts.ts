@@ -246,7 +246,8 @@ export function useProducts(
     queryKey: getProductsQueryKey(params),
     queryFn: () => fetchProductsPage(params),
     enabled: options?.enabled !== undefined ? options.enabled : true,
-    initialData: options?.initialData,
+    initialData: options?.initialData || undefined,
+    initialDataUpdatedAt: options?.initialData ? 0 : undefined,
     staleTime: options?.staleTime ?? 1000 * 60 * 3, // 3 minutes instant cache for storefront
     gcTime: 1000 * 60 * 10,    // 10 minutes memory
     placeholderData: keepPreviousData,

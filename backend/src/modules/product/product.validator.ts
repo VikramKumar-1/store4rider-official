@@ -90,6 +90,10 @@ export class ProductValidator {
       filters.status = { $nin: ["draft", "archived"] };
       // Magento visibility "1" means "Not Visible Individually", but text exports say "Not Visible Individually"
       filters.visibility = { $nin: ["1", "Not Visible Individually"] };
+      // Never expose internal test products (e.g. test-riding-helmet) on public storefront listings
+      andConditions.push({
+        slug: { $not: /^(?:test(?:[-_]|$)|root[-_]test)/i }
+      });
 
       andConditions.push({
         $or: [

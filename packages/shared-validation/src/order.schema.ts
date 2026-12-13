@@ -151,6 +151,24 @@ export const exchangeDispatchSchema = z.object({
   autoAssignAwb: z.boolean().optional(),
 });
 
+export const adminEditOrderItemSchema = z.object({
+  productId: z.string().trim().min(1, "Product ID is required").max(100),
+  variantId: z.string().trim().max(150).optional().nullable(),
+  quantity: z
+    .number()
+    .int("Quantity must be an integer")
+    .min(1, "Quantity must be at least 1")
+    .max(99, "Quantity cannot exceed 99 units"),
+});
+
+export const adminEditOrderItemsSchema = z.object({
+  items: z
+    .array(adminEditOrderItemSchema)
+    .min(1, "Order must contain at least 1 item (cancel the order instead to remove all items)")
+    .max(50, "Cannot exceed 50 line items per order"),
+  reason: z.string().trim().max(500).optional(),
+});
+
 export type CreateOrderInput = z.infer<typeof createOrderSchema>;
 export type VerifyPaymentInput = z.infer<typeof verifyPaymentSchema>;
 export type AdminHandleReturnInput = z.infer<typeof adminHandleReturnSchema>;
@@ -159,3 +177,5 @@ export type ExchangeQcInput = z.infer<typeof exchangeQcSchema>;
 export type ExchangeFeeStatusInput = z.infer<typeof exchangeFeeStatusSchema>;
 export type ExchangeFeePayInput = z.infer<typeof exchangeFeePaySchema>;
 export type ExchangeDispatchInput = z.infer<typeof exchangeDispatchSchema>;
+export type AdminEditOrderItemInput = z.infer<typeof adminEditOrderItemSchema>;
+export type AdminEditOrderItemsInput = z.infer<typeof adminEditOrderItemsSchema>;

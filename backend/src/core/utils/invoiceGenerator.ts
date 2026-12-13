@@ -409,7 +409,7 @@ export class InvoiceGenerator {
         let totalIgst = 0;
 
         order.items.forEach((item, i) => {
-          const rate = item.unitPrice;
+          const rate = Number(item.unitPrice ?? (item as any).price ?? 0);
           const qty = item.quantity;
           const totalOrderDiscount = (order.pricing?.couponDiscount || 0) + (order.pricing?.discount || 0);
           const itemSubtotal = rate * qty;
@@ -629,9 +629,16 @@ export class InvoiceGenerator {
             );
           }
         } else {
-          doc.font("Helvetica-Bold").fillColor("#15803d").text(`PREPAID ONLINE (${order.paymentMethod.toUpperCase()})`, { continued: true });
-          doc.font("Helvetica-Bold").fillColor(textColor).text("    |    PAYMENT STATUS: ", { continued: true });
-          doc.font("Helvetica-Bold").fillColor("#15803d").text(isDelivered ? "DELIVERED - PAID IN FULL" : "CONFIRMED - PAID IN FULL");
+          const isSnapmint = String(order.paymentMethod || "").toLowerCase() === "snapmint";
+          if (isSnapmint) {
+            doc.font("Helvetica-Bold").fillColor("#15803d").text("SNAPMINT EMI (ONLINE)", { continued: true });
+            doc.font("Helvetica-Bold").fillColor(textColor).text("    |    PAYMENT STATUS: ", { continued: true });
+            doc.font("Helvetica-Bold").fillColor("#15803d").text(isDelivered ? "DELIVERED - PAID VIA SNAPMINT EMI" : "CONFIRMED - PAID VIA SNAPMINT EMI");
+          } else {
+            doc.font("Helvetica-Bold").fillColor("#15803d").text(`PREPAID ONLINE (${order.paymentMethod.toUpperCase()})`, { continued: true });
+            doc.font("Helvetica-Bold").fillColor(textColor).text("    |    PAYMENT STATUS: ", { continued: true });
+            doc.font("Helvetica-Bold").fillColor("#15803d").text(isDelivered ? "DELIVERED - PAID ONLINE" : "CONFIRMED - PAID ONLINE");
+          }
         }
 
         // Row 2: Advance Paid vs Balance To Collect
@@ -650,10 +657,18 @@ export class InvoiceGenerator {
             doc.font("Helvetica-Bold").fillColor(codHighlightColor).text(`BALANCE CASH TO COLLECT ON DELIVERY: Rs. ${pdfPrice(balanceCodToCollect)}`);
           }
         } else {
-          doc.fontSize(7.5).font("Helvetica-Bold").fillColor(textColor).text("AMOUNT PAID ONLINE: ", startX + 10, currentY + 26, { continued: true });
-          doc.font("Helvetica").text(`Rs. ${pdfPrice(finalTotal)} (Paid via Online Payment Gateway)`, { continued: true });
-          doc.font("Helvetica-Bold").fillColor(textColor).text("    |    ", { continued: true });
-          doc.font("Helvetica-Bold").fillColor("#15803d").text("BALANCE TO COLLECT: Rs. 0.00 (DO NOT COLLECT CASH - 100% PREPAID)");
+          const isSnapmint = String(order.paymentMethod || "").toLowerCase() === "snapmint";
+          if (isSnapmint) {
+            doc.fontSize(7.5).font("Helvetica-Bold").fillColor(textColor).text("ORDER VALUE (EMI): ", startX + 10, currentY + 26, { continued: true });
+            doc.font("Helvetica").text(`Rs. ${pdfPrice(finalTotal)} (Financed via Snapmint EMI)`, { continued: true });
+            doc.font("Helvetica-Bold").fillColor(textColor).text("    |    ", { continued: true });
+            doc.font("Helvetica-Bold").fillColor("#15803d").text("BALANCE TO COLLECT: Rs. 0.00 (DO NOT COLLECT CASH)");
+          } else {
+            doc.fontSize(7.5).font("Helvetica-Bold").fillColor(textColor).text("AMOUNT PAID ONLINE: ", startX + 10, currentY + 26, { continued: true });
+            doc.font("Helvetica").text(`Rs. ${pdfPrice(finalTotal)} (Paid via Online Payment Gateway)`, { continued: true });
+            doc.font("Helvetica-Bold").fillColor(textColor).text("    |    ", { continued: true });
+            doc.font("Helvetica-Bold").fillColor("#15803d").text("BALANCE TO COLLECT: Rs. 0.00 (DO NOT COLLECT CASH - PREPAID)");
+          }
         }
 
         currentY += paymentBoxHeight;

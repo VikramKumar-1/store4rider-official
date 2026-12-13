@@ -31,6 +31,7 @@ export interface SpecFieldDefinition {
   label: string;
   placeholder?: string;
   presets?: string[];
+  multiSelect?: boolean;
 }
 
 export interface ProductSpecificationItem {
@@ -49,6 +50,7 @@ export interface CategorySpecTemplateGroup {
     label: string;
     placeholder: string;
     presets: string[];
+    multiSelect?: boolean;
   }>;
 }
 
@@ -74,13 +76,17 @@ export const CATEGORY_SPEC_DEFINITIONS: Record<string, CategorySpecTemplateGroup
         key: "certification",
         label: "Safety Certification",
         placeholder: "e.g. ECE 22.06 & DOT & ISI",
+        multiSelect: true,
         presets: [
-          "ECE 22.06 & DOT & ISI",
-          "ECE 22.06 & ISI",
-          "ECE 22.05 & DOT",
-          "DOT & ISI",
+          "ECE 22.06",
+          "ECE 22.05",
+          "ECE 22.05 (P/J)",
+          "DOT",
           "ISI (IS 4151:2015)",
           "Snell M2020",
+          "FIM",
+          "SHARP 5-Star",
+          "SHARP 4-Star",
         ],
       },
       {
@@ -151,6 +157,7 @@ export const CATEGORY_SPEC_DEFINITIONS: Record<string, CategorySpecTemplateGroup
         key: "certification",
         label: "Armor Protection Level",
         placeholder: "e.g. CE Level 2",
+        multiSelect: true,
         presets: [
           "CE Level 2 (Back, Shoulders & Elbows)",
           "CE Level 1 (Back, Shoulders & Elbows)",
@@ -218,6 +225,7 @@ export const CATEGORY_SPEC_DEFINITIONS: Record<string, CategorySpecTemplateGroup
         key: "knuckle_protection",
         label: "Knuckle & Finger Armor",
         placeholder: "e.g. Carbon Fiber Molded Knuckles",
+        multiSelect: true,
         presets: [
           "Carbon Fiber Molded Knuckles",
           "TPU Hard Molded Knuckle Protector",
@@ -464,6 +472,7 @@ export const CATEGORY_SPEC_DEFINITIONS: Record<string, CategorySpecTemplateGroup
         key: "motorcycle_model",
         label: "Compatible Motorcycle Model(s)",
         placeholder: "e.g. Royal Enfield Himalayan 450 / KTM Duke 390",
+        multiSelect: true,
         presets: [
           "Royal Enfield Himalayan 450",
           "Royal Enfield Hunter / Classic 350",
@@ -765,6 +774,7 @@ export function resolveCategorySpecDefinitions(
         label: f.label.trim(),
         ...(f.placeholder ? { placeholder: f.placeholder } : {}),
         ...(Array.isArray(f.presets) && f.presets.length > 0 ? { presets: f.presets } : {}),
+        ...(f.multiSelect ? { multiSelect: true } : {}),
       }));
 
   const primary = validCategories[0];
@@ -1067,4 +1077,85 @@ export function resolveProductSpecificationsFromTree(
     product
   );
   return { categorySpecTemplate, specifications };
+}
+
+/**
+ * Splits a multi-select specification value (e.g. "ECE 22.06 & DOT & ISI")
+ * into deduplicated, trimmed tokens preserving original order.
+ * Separators (&, ,, |) inside parentheses are preserved intact.
+ */
+export function parseMultiSelectSpecTokens(raw: string): string[] {
+  if (!raw || !raw.trim()) return [];
+  const seen = new Set<string>();
+  const tokens: string[] = [];
+
+  let parenDepth = 0;
+  let current = "";
+  const flush = () => {
+    const cleaned = current.trim();
+    current = "";
+    if (!cleaned) return;
+    const key = cleaned.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      tokens.push(cleaned);
+    }
+  };
+
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === "(") {
+      parenDepth++;
+      current += ch;
+    } else if (ch === ")") {
+      if (parenDepth > 0) parenDepth--;
+      current += ch;
+    } else if (parenDepth === 0 && (ch === "&" || ch === "," || ch === "|")) {
+      flush();
+    } else {
+      current += ch;
+    }
+  }
+  flush();
+
+  return tokens;
+}
+
+/**
+ * Toggles a token in a multi-select specification string joined with " & ".
+ */
+export function toggleMultiSelectSpecToken(currentValue: string, token: string): string {
+  const cleanedToken = token.trim();
+  if (!cleanedToken) return currentValue;
+
+  const existing = parseMultiSelectSpecTokens(currentValue);
+  const exists = existing.some((t) => t.toLowerCase() === cleanedToken.toLowerCase());
+
+  const updated = exists
+    ? existing.filter((t) => t.toLowerCase() !== cleanedToken.toLowerCase())
+    : [...existing, cleanedToken];
+
+  return updated.join(" & ");
+}
+
+/**
+ * Normalizes multi-select preset chips by splitting any legacy combined presets
+ * (e.g. "ECE 22.06 & DOT & ISI") into individual unique selectable options.
+ */
+export function normalizeMultiSelectPresets(presets: string[]): string[] {
+  if (!Array.isArray(presets) || presets.length === 0) return [];
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+
+  for (const preset of presets) {
+    for (const token of parseMultiSelectSpecTokens(String(preset || ""))) {
+      const key = token.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        normalized.push(token);
+      }
+    }
+  }
+
+  return normalized;
 }
