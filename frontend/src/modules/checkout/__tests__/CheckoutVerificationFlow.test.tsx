@@ -191,7 +191,7 @@ describe("Checkout Auto-Verification & Callback Flow Edge Cases", () => {
     render(<CheckoutPageModule />);
 
     expect(await screen.findByText(/CONFIRMING YOUR PAYMENT\.\.\./i)).toBeInTheDocument();
-    expect(screen.getByText(/CCAvenue & your bank/i)).toBeInTheDocument();
+    expect(await screen.findByText(/CCAvenue & your bank/i)).toBeInTheDocument();
     expect(mockPush).not.toHaveBeenCalledWith("/cart");
 
     // Trigger manual check button immediately to simulate user/timer resolution without real-timer wait
