@@ -52,6 +52,9 @@ jobs:
       JWT_SECRET: test_ci_jwt_secret_key_minimum_32_characters_long_12345
       JWT_ACCESS_SECRET: test_ci_jwt_access_secret_key_min_32_chars_12345
       JWT_REFRESH_SECRET: test_ci_jwt_refresh_secret_key_min_32_chars_12345
+      JWT_ADMIN_ACCESS_SECRET: test_ci_jwt_admin_access_secret_key_min_32_chars_12345
+      JWT_ADMIN_REFRESH_SECRET: test_ci_jwt_admin_refresh_secret_key_min_32_chars_12345
+      CSRF_SECRET: test_ci_csrf_secret_key_minimum_32_characters_long_12345
       FRONTEND_URL: http://localhost:3000
       API_URL: http://localhost:4000
       NEXT_PUBLIC_API_URL: http://localhost:4000
@@ -89,6 +92,9 @@ jobs:
       JWT_SECRET: test_ci_jwt_secret_key_minimum_32_characters_long_12345
       JWT_ACCESS_SECRET: test_ci_jwt_access_secret_key_min_32_chars_12345
       JWT_REFRESH_SECRET: test_ci_jwt_refresh_secret_key_min_32_chars_12345
+      JWT_ADMIN_ACCESS_SECRET: test_ci_jwt_admin_access_secret_key_min_32_chars_12345
+      JWT_ADMIN_REFRESH_SECRET: test_ci_jwt_admin_refresh_secret_key_min_32_chars_12345
+      CSRF_SECRET: test_ci_csrf_secret_key_minimum_32_characters_long_12345
       REDIS_URL: redis://localhost:6379
       PAYU_MERCHANT_KEY: ci_payu_key
       PAYU_SALT: ci_payu_salt
