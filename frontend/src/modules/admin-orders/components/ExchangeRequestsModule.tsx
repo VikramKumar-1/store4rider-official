@@ -16,7 +16,7 @@ import {
 } from "@/core/hooks/useAdminOrders";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
 import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
-import { format } from "date-fns";
+import { formatISTDate, formatISTTime } from "@/core/utils/istDate";
 import {
   MagnifyingGlassIcon,
   PhoneIcon,
@@ -339,10 +339,10 @@ export const ExchangeRequestsModule = () => {
                           <ArrowTopRightOnSquareIcon className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
                         </Link>
                         <div className="text-xs text-neutral-500 mt-1">
-                          {format(new Date(order.createdAt), "MMM dd, yyyy")}
+                          {formatISTDate(order.createdAt)}
                         </div>
                         <div className="text-[10px] text-neutral-400 font-mono">
-                          {format(new Date(order.createdAt), "hh:mm a")}
+                          {formatISTTime(order.createdAt)}
                         </div>
                       </td>
 

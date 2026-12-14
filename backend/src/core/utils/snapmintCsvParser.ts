@@ -102,7 +102,21 @@ function normalizeHeader(raw: string): string {
 
 function cellToString(val: any): string {
   if (val === null || val === undefined) return "";
-  if (val instanceof Date) return val.toISOString();
+  if (val instanceof Date) {
+    // ExcelJS reads Excel date/time cells into UTC fields without timezone info.
+    // Preserve the wall-clock date/time in IST (+05:30), defaulting 00:00:00 to 12:00:00 IST.
+    const y = val.getUTCFullYear();
+    const m = String(val.getUTCMonth() + 1).padStart(2, "0");
+    const d = String(val.getUTCDate()).padStart(2, "0");
+    const hhNum = val.getUTCHours();
+    const mmNum = val.getUTCMinutes();
+    const ssNum = val.getUTCSeconds();
+    const isMidnight = hhNum === 0 && mmNum === 0 && ssNum === 0;
+    const hh = String(isMidnight ? 12 : hhNum).padStart(2, "0");
+    const mm = String(mmNum).padStart(2, "0");
+    const ss = String(ssNum).padStart(2, "0");
+    return `${y}-${m}-${d}T${hh}:${mm}:${ss}+05:30`;
+  }
   if (typeof val === "object") {
     if ("text" in val && val.text !== undefined) return String(val.text).trim();
     if ("result" in val && val.result !== undefined) return String(val.result).trim();

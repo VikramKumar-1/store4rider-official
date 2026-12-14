@@ -6,6 +6,7 @@ import Link from "next/link";
 import { formatPrice } from "@store4riders/shared-utils";
 import { useAdminOrders, useAdminOrderCounts, exportAdminSalesCsv, useImportSnapmintOrders } from "@/core/hooks/useAdminOrders";
 import { format } from "date-fns";
+import { formatISTDate, formatISTTime } from "@/core/utils/istDate";
 import { 
   MagnifyingGlassIcon, 
   ArrowTopRightOnSquareIcon,
@@ -394,10 +395,10 @@ export const AdminOrderListModule = () => {
                       </td>
                       <td className="px-4 py-3.5 text-neutral-600">
                         <div className="text-xs font-medium text-neutral-900">
-                          {format(new Date(order.createdAt), "MMM dd, yyyy")}
+                          {formatISTDate(order.createdAt)}
                         </div>
                         <div className="text-[10px] text-neutral-400 font-mono">
-                          {format(new Date(order.createdAt), "hh:mm a")}
+                          {formatISTTime(order.createdAt)}
                         </div>
                       </td>
                       <td className="px-4 py-3.5 whitespace-nowrap">

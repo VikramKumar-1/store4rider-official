@@ -5,7 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { formatPrice } from "@store4riders/shared-utils";
 import { useAdminOrders } from "@/core/hooks/useAdminOrders";
-import { format } from "date-fns";
+import { formatISTDayMonthYear, formatISTTime } from "@/core/utils/istDate";
 import { 
   MagnifyingGlassIcon, 
   PhoneIcon, 
@@ -293,10 +293,10 @@ export const FailedTransactionsModule = () => {
                             {order.paymentMethod || "GATEWAY"}
                           </span>
                           <span className="text-[10px] text-slate-500 mt-0.5">
-                            {order.createdAt ? format(new Date(order.createdAt), "dd MMM, yyyy") : "-"}
+                            {formatISTDayMonthYear(order.createdAt)}
                           </span>
                           <span className="text-[10px] text-slate-400 font-mono">
-                            {order.createdAt ? format(new Date(order.createdAt), "hh:mm a") : ""}
+                            {formatISTTime(order.createdAt)}
                           </span>
                         </div>
                       </td>

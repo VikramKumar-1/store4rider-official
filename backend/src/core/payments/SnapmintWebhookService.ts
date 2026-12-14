@@ -134,7 +134,7 @@ export class SnapmintWebhookService {
     const awb = String(shipment?.awb || "").trim();
     if (!awb) return "";
     const provider = String(shipment?.provider || "").toLowerCase();
-    if (provider === "shiprocket") return `https://shiprocket.co/tracking/${awb}`;
+    if (provider === "shiprocket") return `https://store4riders.shiprocket.co/tracking/${awb}`;
     if (provider === "delhivery") return `https://www.delhivery.com/track/package/${awb}`;
     if (provider === "xpressbees") return `https://www.xpressbees.com/track?awb=${awb}`;
     return "";

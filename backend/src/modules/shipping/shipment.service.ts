@@ -636,7 +636,7 @@ export class ShipmentService {
 
   private static resolveProviderTrackingUrl(provider: string, awb?: string): string | undefined {
     if (!awb) return undefined;
-    if (provider === "shiprocket") return `https://shiprocket.co/tracking/${awb}`;
+    if (provider === "shiprocket") return `https://store4riders.shiprocket.co/tracking/${awb}`;
     if (provider === "delhivery") return `https://www.delhivery.com/track/package/${awb}`;
     if (provider === "xpressbees") return `https://www.xpressbees.com/track?awb=${awb}`;
     return undefined;
@@ -1692,7 +1692,7 @@ export class ShipmentService {
 
     if (!shipment.trackingUrl && shipment.awb) {
       if (activeProvider === "shiprocket") {
-        shipment.trackingUrl = `https://shiprocket.co/tracking/${shipment.awb}`;
+        shipment.trackingUrl = `https://store4riders.shiprocket.co/tracking/${shipment.awb}`;
       } else if (activeProvider === "delhivery") {
         shipment.trackingUrl = `https://www.delhivery.com/track/package/${shipment.awb}`;
       } else if (activeProvider === "xpressbees") {

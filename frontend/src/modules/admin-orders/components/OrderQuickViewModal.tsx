@@ -4,7 +4,7 @@ import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import Image from "next/image";
-import { format } from "date-fns";
+import { formatISTDateTime } from "@/core/utils/istDate";
 import { formatPrice } from "@store4riders/shared-utils";
 import { 
   XMarkIcon, 
@@ -156,7 +156,7 @@ export const OrderQuickViewModal: React.FC<OrderQuickViewModalProps> = ({ order,
                 </span>
               </div>
               <p className="text-xs text-neutral-500 mt-0.5">
-                Placed on {order.createdAt ? format(new Date(order.createdAt), "MMMM dd, yyyy 'at' hh:mm a") : "Recently"}
+                Placed on {formatISTDateTime(order.createdAt)}
               </p>
             </div>
           </div>

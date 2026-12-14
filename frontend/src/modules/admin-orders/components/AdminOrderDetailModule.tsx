@@ -4,7 +4,7 @@ import React, { useState, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import Image from "next/image";
-import { format } from "date-fns";
+import { formatISTDateTime, formatISTShortDateTime } from "@/core/utils/istDate";
 import { formatPrice, getOrderExchangesList } from "@store4riders/shared-utils";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAdminOrderById } from "@/core/hooks/useOrderById";
@@ -867,7 +867,7 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                         <span>{formatPrice(refItem.amount)}</span>
                         {refItem.createdAt && (
                           <span className="text-[10px] text-neutral-400 font-sans">
-                            {format(new Date(refItem.createdAt), "MMM dd, hh:mm a")}
+                            {formatISTShortDateTime(refItem.createdAt)}
                           </span>
                         )}
                       </div>
@@ -1044,7 +1044,7 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                     <p className="text-neutral-800">{note.text}</p>
                     <div className="flex justify-between items-center mt-2 text-[10px] uppercase font-bold text-neutral-400">
                       <span>{note.author}</span>
-                      <span>{format(new Date(note.timestamp), "MMM dd, hh:mm a")}</span>
+                      <span>{formatISTShortDateTime(note.timestamp)}</span>
                     </div>
                   </div>
                 ))
@@ -1949,7 +1949,7 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                   </span>
                 </div>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Placed on {format(new Date(order.createdAt), "MMMM dd, yyyy 'at' hh:mm a")} • Full Administrative Dossier &amp; Operations
+                  Placed on {formatISTDateTime(order.createdAt)} • Full Administrative Dossier &amp; Operations
                 </p>
               </div>
             </div>
@@ -2017,7 +2017,7 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
         </button>
         <div>
           <h1 className="text-2xl font-black text-neutral-900 uppercase tabular-nums slashed-zero tracking-tight">Order #{order.orderNumber || order.id || (order as any)._id}</h1>
-          <p className="text-sm text-neutral-500 mt-1">Placed on {format(new Date(order.createdAt), "MMMM dd, yyyy 'at' hh:mm a")}</p>
+          <p className="text-sm text-neutral-500 mt-1">Placed on {formatISTDateTime(order.createdAt)}</p>
         </div>
       </div>
 

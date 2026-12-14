@@ -1023,7 +1023,7 @@ describe("ShipmentService - Deep Edge Case & Robustness Suite", () => {
       expect(mockShipment.awb).toBe("SR123456789");
       expect(mockShipment.courierName).toBe("Delhivery Air");
       expect(mockShipment.status).toBe("AWB_ASSIGNED");
-      expect(mockShipment.trackingUrl).toBe("https://shiprocket.co/tracking/SR123456789");
+      expect(mockShipment.trackingUrl).toBe("https://store4riders.shiprocket.co/tracking/SR123456789");
       expect(OrderModel.findByIdAndUpdate).toHaveBeenCalledWith(
         "ord_awb_1",
         expect.objectContaining({
@@ -1071,7 +1071,7 @@ describe("ShipmentService - Deep Edge Case & Robustness Suite", () => {
       expect(mockShipment.awb).toBe("SR987654321");
       expect(mockShipment.courierName).toBe("BlueDart");
       expect(mockShipment.status).toBe("AWB_ASSIGNED");
-      expect(mockShipment.trackingUrl).toBe("https://shiprocket.co/tracking/SR987654321");
+      expect(mockShipment.trackingUrl).toBe("https://store4riders.shiprocket.co/tracking/SR987654321");
       expect(mockOrder.status).toBe("packed");
     });
 
