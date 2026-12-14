@@ -11,6 +11,12 @@ export interface WhatsAppTemplatePayload {
     url: string;
     filename?: string;
   };
+  buttons?: Array<{
+    type: "button";
+    sub_type: string;
+    index: number;
+    parameters: Array<{ type: string; text: string }>;
+  }>;
 }
 
 export interface WhatsAppSendResult {
@@ -162,6 +168,9 @@ export async function sendWhatsAppTemplate(
                 filename: payload.media.filename || "Invoice.pdf",
               },
             }
+          : {}),
+        ...(payload.buttons && payload.buttons.length > 0
+          ? { buttons: payload.buttons }
           : {}),
       }),
     });
@@ -419,6 +428,14 @@ export async function sendAuthOtpWhatsApp(
     templateName,
     userName,
     templateParams: [otp],
+    buttons: [
+      {
+        type: "button",
+        sub_type: "url",
+        index: 0,
+        parameters: [{ type: "text", text: otp }],
+      },
+    ],
   });
 }
 

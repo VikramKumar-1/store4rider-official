@@ -672,15 +672,28 @@ export class AuthService {
 
     if ((user as any).phone) {
       import("../../core/notifications/whatsapp")
-        .then(({ sendAuthOtpWhatsApp }) =>
-          sendAuthOtpWhatsApp(
+        .then(async ({ sendAuthOtpWhatsApp }) => {
+          const res = await sendAuthOtpWhatsApp(
             (user as any).phone,
             otp,
             (user as any).firstName || (isAdminScope ? "Admin" : "Rider"),
             10
-          )
-        )
-        .catch(() => {});
+          );
+          if (!res.sent) {
+            logger.warn("[Auth] Forgot-password WhatsApp OTP skipped/failed", {
+              scope: requestedScope,
+              reason: res.reason,
+              provider: res.provider,
+            });
+          }
+        })
+        .catch((err) => {
+          logger.error("[Auth] Forgot-password WhatsApp OTP error", err);
+        });
+    } else {
+      logger.warn("[Auth] Forgot-password WhatsApp OTP skipped: user has no phone number", {
+        scope: requestedScope,
+      });
     }
 
     if (isAdminScope && resetUserId) {
