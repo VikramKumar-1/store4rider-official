@@ -134,7 +134,7 @@ export function usePayExchangeFee() {
           });
         }
         const launchResult = launchGatewayPayment(method, data.gatewayResponse, {
-          preferManagedWindow: !isLikelyMobileOrWebView(),
+          preferManagedWindow: false,
         });
         setActiveGatewaySession({
           orderNumber: orderNumber ? String(orderNumber) : undefined,

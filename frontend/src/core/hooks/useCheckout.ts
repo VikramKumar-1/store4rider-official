@@ -169,7 +169,7 @@ export function useCheckout() {
           paymentMethod: method,
         });
         const launchResult = launchGatewayPayment(method, gatewayResponse, {
-          preferManagedWindow: !isLikelyMobileOrWebView(),
+          preferManagedWindow: false,
         });
         setActiveGatewaySession({
           orderNumber,
