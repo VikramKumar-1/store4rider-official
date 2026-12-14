@@ -224,7 +224,14 @@ export async function sendOrderConfirmedWhatsApp(order: any, user?: any): Promis
     items.length > 0
       ? items
           .slice(0, 3)
-          .map((it: any) => `${it?.name || "Item"} x${Number(it?.quantity || 1)}`)
+          .map((it: any) => {
+            const attrs = it?.selectedAttributes || it?.attributes || it?.variant?.attributes || {};
+            const size = it?.size || attrs?.size || attrs?.Size;
+            const color = it?.color || it?.colour || attrs?.color || attrs?.Color || attrs?.colour || attrs?.Colour;
+            const details = [size ? `Size: ${size}` : "", color ? `Color: ${color}` : ""].filter(Boolean);
+            const variantText = details.length > 0 ? ` (${details.join(", ")})` : "";
+            return `${it?.name || "Item"}${variantText} x${Number(it?.quantity || 1)}`;
+          })
           .join(", ") + (items.length > 3 ? ` +${items.length - 3} more` : "")
       : "Riding Gear Order";
 
@@ -306,7 +313,14 @@ export async function sendOrderVerificationWhatsApp(order: any, user?: any): Pro
     items.length > 0
       ? items
           .slice(0, 3)
-          .map((it: any) => `${it?.name || "Item"} x${Number(it?.quantity || 1)}`)
+          .map((it: any) => {
+            const attrs = it?.selectedAttributes || it?.attributes || it?.variant?.attributes || {};
+            const size = it?.size || attrs?.size || attrs?.Size;
+            const color = it?.color || it?.colour || attrs?.color || attrs?.Color || attrs?.colour || attrs?.Colour;
+            const details = [size ? `Size: ${size}` : "", color ? `Color: ${color}` : ""].filter(Boolean);
+            const variantText = details.length > 0 ? ` (${details.join(", ")})` : "";
+            return `${it?.name || "Item"}${variantText} x${Number(it?.quantity || 1)}`;
+          })
           .join(", ") + (items.length > 3 ? ` +${items.length - 3} more` : "")
       : "Riding Gear Order";
 

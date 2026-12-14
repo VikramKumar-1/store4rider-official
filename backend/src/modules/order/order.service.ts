@@ -5608,6 +5608,84 @@ export class OrderService {
    * Imports pre-authorized/successful Snapmint orders from Snapmint's portal export (CSV/XLSX)
    * directly into the standard confirmed order flow (orderNumber, stock, payment, email, WhatsApp, invoice).
    */
+  /**
+   * Finds an existing customer by email or auto-registers a verified customer account
+   * with an unguessable random password so Snapmint-imported buyers can set their own
+   * password via Forgot Password OTP and view their orders.
+   */
+  private static async findOrCreateSnapmintCustomerUser(
+    primaryRow: import("../../core/utils/snapmintCsvParser").ParsedSnapmintOrderRow,
+    session?: mongoose.ClientSession
+  ): Promise<string | undefined> {
+    const rawEmail = String(primaryRow.email || "").trim();
+    const normalizedEmail = rawEmail.toLowerCase();
+    if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return undefined;
+    }
+
+    const { UserModel } = await import("../user/user.model");
+    const escapedEmail = normalizedEmail.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const existingUser: any = await UserModel.findOne({
+      $or: [{ email: normalizedEmail }, { email: new RegExp(`^${escapedEmail}$`, "i") }],
+    })
+      .select("_id")
+      .session(session || null)
+      .lean()
+      .exec();
+
+    if (existingUser?._id) {
+      return String(existingUser._id);
+    }
+
+    const nameParts = String(primaryRow.customerName || "").trim().split(/\s+/).filter(Boolean);
+    const firstName = nameParts[0] || "Rider";
+    const lastName = nameParts.slice(1).join(" ");
+    const bcrypt = (await import("bcryptjs")).default;
+    const randomPasswordHash = await bcrypt.hash(crypto.randomBytes(32).toString("hex"), 10);
+
+    try {
+      const createdUsers = await UserModel.create(
+        [
+          {
+            email: normalizedEmail,
+            firstName,
+            lastName,
+            phone: primaryRow.phone || "",
+            role: "customer",
+            isActive: true,
+            isEmailVerified: true,
+            emailVerifiedAt: new Date(),
+            password: randomPasswordHash,
+            addresses: primaryRow.address
+              ? [
+                  {
+                    street: primaryRow.address,
+                    city: primaryRow.city || "",
+                    state: normalizeIndianState(primaryRow.state),
+                    pincode: primaryRow.pincode || "",
+                    country: "India",
+                    isDefault: true,
+                  },
+                ]
+              : [],
+          },
+        ],
+        session ? { session } : undefined
+      );
+      return createdUsers[0]?._id ? String(createdUsers[0]._id) : undefined;
+    } catch (err: any) {
+      if (err?.code === 11000) {
+        const dupUser: any = await UserModel.findOne({ email: normalizedEmail })
+          .select("_id")
+          .session(session || null)
+          .lean()
+          .exec();
+        if (dupUser?._id) return String(dupUser._id);
+      }
+      throw err;
+    }
+  }
+
   static async adminImportSnapmintOrders(
     rows: import("../../core/utils/snapmintCsvParser").ParsedSnapmintOrderRow[]
   ): Promise<{ importedCount: number; orderNumbers: string[] }> {
@@ -5628,10 +5706,10 @@ export class OrderService {
     for (const [loanAppId, groupRows] of groupedByLoanId.entries()) {
       const primaryRow = groupRows[0]!;
       const idempotencyKey = `snapmint_import_${loanAppId}`;
-      const existing = await OrderModel.findOne({
+      const existing: any = await OrderModel.findOne({
         $or: [{ orderNumber: loanAppId }, { idempotencyKey }, { paymentId: loanAppId }],
       })
-        .select("_id orderNumber")
+        .select("_id orderNumber userId")
         .lean()
         .exec();
 
@@ -5647,6 +5725,16 @@ export class OrderService {
             { $set: { createdAt: primaryRow.parsedAuthorizedDate } },
             { timestamps: false }
           ).exec();
+        }
+        if (!existing.userId && primaryRow.email) {
+          const customerUserId = await this.findOrCreateSnapmintCustomerUser(primaryRow);
+          if (customerUserId) {
+            await OrderModel.updateOne(
+              { _id: existing._id, idempotencyKey },
+              { $set: { userId: customerUserId } },
+              { timestamps: false }
+            ).exec();
+          }
         }
         continue;
       }
@@ -5778,10 +5866,13 @@ export class OrderService {
             ? ` | Note: DB stock was 0 for ${zeroStockCount} item(s) at import time — verify physical inventory.`
             : "";
 
+        const customerUserId = await this.findOrCreateSnapmintCustomerUser(primaryRow, session);
+
         const orderDocs = await OrderModel.create(
           [
             {
               orderNumber,
+              ...(customerUserId ? { userId: customerUserId } : {}),
               guestEmail: primaryRow.email || undefined,
               customerEmail: primaryRow.email || undefined,
               status: "confirmed",
