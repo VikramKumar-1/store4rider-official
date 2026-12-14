@@ -192,9 +192,9 @@ export async function sendWhatsAppTemplate(
 function resolveOrderWhatsAppContext(order: any, user?: any) {
   const addr = order?.shippingAddress || {};
   const customerName =
-    (user ? [user.firstName, user.lastName].filter(Boolean).join(" ").trim() || user.name : "") ||
     addr.fullName ||
     addr.name ||
+    (user ? [user.firstName, user.lastName].filter(Boolean).join(" ").trim() || user.name : "") ||
     "Rider";
   const firstName = customerName.trim().split(/\s+/)[0] || "Rider";
   const phone = addr.phone || user?.phone || "";
