@@ -76,7 +76,7 @@ jobs:
 
               HEALTH_URL="${{ secrets.DEPLOY_HEALTH_URL }}"
               if [ -z "$HEALTH_URL" ]; then
-                HEALTH_URL="https://s4r.65.254.81.79.sslip.io/api/v1/health"
+                HEALTH_URL="https://www.store4riders.com/api/v1/health"
               fi
 
               echo ">>> Verifying backend health (up to 20s)..."
