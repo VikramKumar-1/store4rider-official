@@ -417,11 +417,15 @@ export class DelhiveryProvider implements ShippingProvider {
     }
   }
 
-  async cancelShipment(shipmentId: string, awb: string): Promise<boolean> {
+  async cancelShipment(shipmentId: string, awb: string, _providerOrderId?: string): Promise<boolean> {
+    const cleanAwb = String(awb || "").trim();
+    if (!cleanAwb) {
+      throw new AppError("AWB is required to cancel Delhivery shipment", 400);
+    }
     const headers = this.getHeaders();
     try {
       await shippingPost(`${this.baseUrl}/api/p/edit`, {
-        waybill: awb,
+        waybill: cleanAwb,
         cancellation: true
       }, { headers });
       return true;

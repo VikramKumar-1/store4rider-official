@@ -3,16 +3,20 @@
 import React from "react";
 import Link from "next/link";
 import { format } from "date-fns";
-import { ArrowLeftIcon, DocumentTextIcon, ArrowPathIcon, CheckCircleIcon, TruckIcon } from "@heroicons/react/24/outline";
-import { useAdminShipmentById, useSyncTracking } from "@/core/hooks/useAdminShipments";
+import { ArrowLeftIcon, DocumentTextIcon, ArrowPathIcon, CheckCircleIcon, TruckIcon, XCircleIcon } from "@heroicons/react/24/outline";
+import { toast } from "sonner";
+import { useAdminShipmentById, useSyncTracking, useCancelShipment } from "@/core/hooks/useAdminShipments";
+import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
 
 interface Props {
   shipmentId: string;
 }
 
 export function ShipmentDetailView({ shipmentId }: Props) {
-  const { data: shipment, isLoading, isError } = useAdminShipmentById(shipmentId);
+  const { data: shipment, isLoading, isError, refetch } = useAdminShipmentById(shipmentId);
   const syncMutation = useSyncTracking();
+  const cancelMutation = useCancelShipment();
+  const { confirmState, isConfirmLoading, askConfirm, closeConfirm, handleConfirm } = useConfirmDialog();
 
   if (isLoading) {
     return (
@@ -100,6 +104,43 @@ export function ShipmentDetailView({ shipmentId }: Props) {
             >
               <DocumentTextIcon className="w-4 h-4" />
               Print Label
+            </button>
+          )}
+
+          {["PENDING", "SHIPMENT_CREATED", "AWB_ASSIGNED", "READY_TO_SHIP"].includes(
+            String(shipment.status || "").toUpperCase()
+          ) && (
+            <button
+              onClick={() => {
+                askConfirm({
+                  title: "Cancel Shipment?",
+                  message: "This will cancel the shipment with the courier and mark the order ready to re-pack from another warehouse.",
+                  confirmLabel: "Cancel Shipment",
+                  variant: "danger",
+                  onConfirm: async () => {
+                    try {
+                      await cancelMutation.mutateAsync({
+                        shipmentId,
+                        reason: "Cancelled from Shipment Detail View",
+                      });
+                      toast.success("Shipment cancelled successfully!");
+                      refetch();
+                    } catch (err: any) {
+                      toast.error(
+                        err?.response?.data?.error ||
+                          err?.response?.data?.message ||
+                          err?.message ||
+                          "Failed to cancel shipment"
+                      );
+                    }
+                  },
+                });
+              }}
+              disabled={cancelMutation.isPending}
+              className="flex items-center gap-2 px-4 py-2 bg-rose-600 text-white rounded text-sm font-bold shadow-sm hover:bg-rose-700 transition-colors disabled:opacity-50"
+            >
+              <XCircleIcon className="w-4 h-4" />
+              {cancelMutation.isPending ? "Cancelling..." : "Cancel Shipment"}
             </button>
           )}
         </div>
@@ -220,6 +261,12 @@ export function ShipmentDetailView({ shipmentId }: Props) {
         </div>
 
       </div>
+      <ConfirmModal
+        state={confirmState}
+        isLoading={isConfirmLoading}
+        onClose={closeConfirm}
+        onConfirm={handleConfirm}
+      />
     </div>
   );
 }

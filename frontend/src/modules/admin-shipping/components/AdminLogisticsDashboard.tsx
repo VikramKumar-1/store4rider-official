@@ -22,11 +22,13 @@ import {
   Phone,
   MessageCircle,
   Layers,
-  Clock
+  Clock,
+  XCircle
 } from "lucide-react";
 import { formatPrice } from "@store4riders/shared-utils";
 import { useAdminLogisticsStats } from "@/core/hooks/useAdminDashboard";
-import { useSyncTracking } from "@/core/hooks/useAdminShipments";
+import { useSyncTracking, useCancelShipment } from "@/core/hooks/useAdminShipments";
+import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
 import { OrderFulfillmentPanel } from "./OrderFulfillmentPanel";
 import { OrderQuickViewModal } from "@/modules/admin-orders/components/OrderQuickViewModal";
 import { ShippingLabelModal } from "./ShippingLabelModal";
@@ -45,7 +47,10 @@ export function AdminLogisticsDashboard() {
   const [selectedLabelOrder, setSelectedLabelOrder] = useState<any | null>(null);
   const [selectedTrackingOrder, setSelectedTrackingOrder] = useState<any | null>(null);
   const [syncingShipmentId, setSyncingShipmentId] = useState<string | null>(null);
+  const [cancellingShipmentId, setCancellingShipmentId] = useState<string | null>(null);
   const syncTrackingMutation = useSyncTracking();
+  const cancelShipmentMutation = useCancelShipment();
+  const { confirmState, isConfirmLoading, askConfirm, closeConfirm, handleConfirm } = useConfirmDialog();
 
   // Debounce search input to avoid lag and re-render thrashing
   useEffect(() => {
@@ -66,7 +71,7 @@ export function AdminLogisticsDashboard() {
     setPage(1);
   };
 
-  const { data, isLoading, isFetching, refetch } = useAdminLogisticsStats({
+  const { data, isLoading, isFetching, isPlaceholderData, refetch } = useAdminLogisticsStats({
     page,
     limit,
     status: activeFilter,
@@ -381,7 +386,7 @@ export function AdminLogisticsDashboard() {
               )}
             </div>
           ) : (
-            <div className={`overflow-x-auto transition-opacity duration-200 ${isFetching ? "opacity-60" : "opacity-100"}`}>
+            <div className={`overflow-x-auto transition-opacity duration-200 ${isPlaceholderData ? "opacity-60" : "opacity-100"}`}>
               <table className="w-full text-left border-collapse table-auto">
                 <thead>
                   <tr className="bg-slate-100/70 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
@@ -725,7 +730,19 @@ export function AdminLogisticsDashboard() {
                               );
                             })()}
 
-                            {order.shipment?.awb ? (() => {
+                            {isNew && String(order.shipment?.status || "").toUpperCase() === "CANCELLED" ? (
+                              <div className="flex flex-col gap-1 mt-1">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 w-fit whitespace-nowrap">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                                  Prev. Shipment Cancelled
+                                </span>
+                                {order.shipment?.awb && (
+                                  <span className="text-[10px] font-mono text-slate-400 line-through">
+                                    AWB: {order.shipment.awb}
+                                  </span>
+                                )}
+                              </div>
+                            ) : order.shipment?.awb ? (() => {
                               const rawProvider = String(order.shipment.provider || "").trim();
                               const rawCourier = String(order.shipment.courierName || "").trim();
                               const courierLabel =
@@ -784,7 +801,9 @@ export function AdminLogisticsDashboard() {
                                         syncTrackingMutation.mutate(pendingShipmentId, {
                                           onSuccess: (synced: any) => {
                                             const syncToastId = `shipment-live-${pendingShipmentId}`;
-                                            if (synced?.awb) {
+                                            if (String(synced?.status || "").toUpperCase() === "CANCELLED") {
+                                              toast.info("Shipment was cancelled in courier dashboard. Order is ready to re-pack!", { id: syncToastId });
+                                            } else if (synced?.awb) {
                                               toast.success(`AWB ${synced.awb} synced!`, { id: syncToastId });
                                             } else {
                                               toast.info(synced?.message || "AWB not assigned in courier dashboard yet.", { id: syncToastId });
@@ -843,16 +862,63 @@ export function AdminLogisticsDashboard() {
                                 <Package className="w-3 h-3 text-slate-300" />
                                 <span>Unpaid</span>
                               </span>
-                            ) : order.shipment ? (
-                              <button
-                                type="button"
-                                onClick={() => setSelectedLabelOrder(order)}
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs border border-slate-200 transition-colors"
-                                title="Print 4x6 Shipping Label"
-                              >
-                                <Printer className="w-3 h-3 text-slate-500" />
-                                <span>Label</span>
-                              </button>
+                            ) : order.shipment && String(order.shipment.status || "").toUpperCase() !== "CANCELLED" ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedLabelOrder(order)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs border border-slate-200 transition-colors"
+                                  title="Print 4x6 Shipping Label"
+                                >
+                                  <Printer className="w-3 h-3 text-slate-500" />
+                                  <span>Label</span>
+                                </button>
+                                {["PENDING", "SHIPMENT_CREATED", "AWB_ASSIGNED", "READY_TO_SHIP"].includes(
+                                  String(order.shipment.status || "").toUpperCase()
+                                ) && (() => {
+                                  const shId = String((order.shipment as any)._id || order.shipment.id || "");
+                                  if (!shId) return null;
+                                  return (
+                                    <button
+                                      type="button"
+                                      disabled={cancellingShipmentId === shId}
+                                      onClick={() => {
+                                        askConfirm({
+                                          title: `Cancel Shipment for #${order.orderNumber}?`,
+                                          message: "This will cancel the shipment with the courier and mark the order ready to re-pack from another warehouse.",
+                                          confirmLabel: "Cancel Shipment",
+                                          variant: "danger",
+                                          onConfirm: async () => {
+                                            setCancellingShipmentId(shId);
+                                            try {
+                                              await cancelShipmentMutation.mutateAsync({
+                                                shipmentId: shId,
+                                                reason: "Warehouse unavailable / re-routing",
+                                              });
+                                              toast.success("Shipment cancelled. You can now pack from another warehouse.");
+                                              refetch();
+                                            } catch (err: any) {
+                                              toast.error(
+                                                err?.response?.data?.error ||
+                                                  err?.response?.data?.message ||
+                                                  err?.message ||
+                                                  "Failed to cancel shipment"
+                                              );
+                                            } finally {
+                                              setCancellingShipmentId(null);
+                                            }
+                                          },
+                                        });
+                                      }}
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs border border-rose-200 transition-colors disabled:opacity-50"
+                                      title="Cancel shipment and re-pack from another warehouse"
+                                    >
+                                      <XCircle className="w-3 h-3" />
+                                      <span>{cancellingShipmentId === shId ? "..." : "Cancel"}</span>
+                                    </button>
+                                  );
+                                })()}
+                              </>
                             ) : (
                               <span
                                 className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-50 text-slate-400 font-semibold text-xs border border-slate-200 cursor-default"
@@ -965,6 +1031,13 @@ export function AdminLogisticsDashboard() {
           onClose={() => setSelectedTrackingOrder(null)}
         />
       )}
+
+      <ConfirmModal
+        state={confirmState}
+        isLoading={isConfirmLoading}
+        onClose={closeConfirm}
+        onConfirm={handleConfirm}
+      />
 
     </div>
   );

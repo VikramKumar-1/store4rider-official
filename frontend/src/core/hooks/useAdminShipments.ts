@@ -180,3 +180,24 @@ export function useRequestPickup() {
     },
   });
 }
+
+export function useCancelShipment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ shipmentId, reason }: { shipmentId: string; reason?: string }) => {
+      const response = await apiClient.post(`/shipments/admin/${shipmentId}/cancel`, { reason });
+      return response.data.data as IShipment;
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["admin", "shipments"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "logistics-stats"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
+      if (data?.orderId) {
+        queryClient.invalidateQueries({ queryKey: ["shipments", "order", data.orderId] });
+        queryClient.invalidateQueries({ queryKey: ["admin-order", data.orderId] });
+      } else {
+        queryClient.invalidateQueries({ queryKey: ["shipments", "order"] });
+      }
+    },
+  });
+}

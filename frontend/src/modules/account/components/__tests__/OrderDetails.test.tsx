@@ -293,4 +293,51 @@ describe("OrderDetails — Clean Flipkart-Style Order Detail UI", () => {
     expect(screen.getByText("Not provided")).toBeInTheDocument();
     expect(screen.queryByText("Pending assignment")).not.toBeInTheDocument();
   });
+
+  it("ignores CANCELLED forward shipments during warehouse re-routing and shows newer active shipment once created", () => {
+    mockOrderState = {
+      ...baseShippedOrder,
+      status: "confirmed",
+    };
+    mockShipmentsState = [
+      {
+        _id: "ship_old_cxl",
+        shipmentType: "forward",
+        provider: "shiprocket",
+        courierName: "Delhivery",
+        status: "CANCELLED",
+        awb: "AWB_CANCELLED_OLD",
+      },
+    ];
+
+    const { rerender } = render(<OrderDetails orderId="674000000000000000a58b62" />);
+    expect(screen.queryByText(/AWB_CANCELLED_OLD/)).not.toBeInTheDocument();
+
+    mockOrderState = {
+      ...baseShippedOrder,
+      status: "shipped",
+    };
+    mockShipmentsState = [
+      {
+        _id: "ship_new_active",
+        shipmentType: "forward",
+        provider: "shiprocket",
+        courierName: "BlueDart",
+        status: "AWB_ASSIGNED",
+        awb: "AWB_ACTIVE_NEW",
+      },
+      {
+        _id: "ship_old_cxl",
+        shipmentType: "forward",
+        provider: "shiprocket",
+        courierName: "Delhivery",
+        status: "CANCELLED",
+        awb: "AWB_CANCELLED_OLD",
+      },
+    ];
+
+    rerender(<OrderDetails orderId="674000000000000000a58b62" />);
+    expect(screen.getByText(/AWB_ACTIVE_NEW/)).toBeInTheDocument();
+    expect(screen.queryByText(/AWB_CANCELLED_OLD/)).not.toBeInTheDocument();
+  });
 });

@@ -2,8 +2,8 @@
 
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { format } from "date-fns";
 import { toast } from "sonner";
+import { formatISTShortDateTime } from "@/core/utils/istDate";
 import { 
   XMarkIcon, 
   TruckIcon, 
@@ -47,8 +47,17 @@ export const AdminTrackingModal: React.FC<AdminTrackingModalProps> = ({ order, o
 
   if (!mounted || typeof document === "undefined" || !order) return null;
 
-  // Active shipment (prefer API data, fallback to order embedded shipment)
-  const activeShipment = shipments?.[0] || order.shipment || {};
+  // Active shipment (prefer newest non-cancelled forward shipment from API, fallback to order embedded shipment)
+  const shipmentsList = Array.isArray(shipments) ? shipments : [];
+  const activeShipment: any =
+    shipmentsList.find(
+      (s: any) =>
+        s?.shipmentType !== "reverse" &&
+        !["CANCELLED", "FAILED"].includes(String(s?.status || "").toUpperCase())
+    ) ||
+    shipmentsList[0] ||
+    order.shipment ||
+    {};
   const awb = activeShipment.awb || activeShipment.trackingNumber || order.awb || "AWB-PENDING";
   const courierName = activeShipment.courierName || activeShipment.provider || "Courier Partner";
   const trackingUrl = activeShipment.trackingUrl;
@@ -87,9 +96,19 @@ export const AdminTrackingModal: React.FC<AdminTrackingModalProps> = ({ order, o
     toast.success(`AWB ${awb} copied!`);
   };
 
+  const orderPlacedMs = order.createdAt ? new Date(order.createdAt).getTime() : 0;
+  const packedAtRaw = activeShipment.createdAt || activeShipment.updatedAt;
+  const packedAtMs = packedAtRaw ? new Date(packedAtRaw).getTime() : 0;
+  const validPackedAt =
+    packedAtRaw && (!orderPlacedMs || !packedAtMs || packedAtMs >= orderPlacedMs)
+      ? packedAtRaw
+      : activeShipment.updatedAt && (!orderPlacedMs || new Date(activeShipment.updatedAt).getTime() >= orderPlacedMs)
+      ? activeShipment.updatedAt
+      : null;
+
   const steps = [
-    { title: "Order Placed", subtitle: order.createdAt ? format(new Date(order.createdAt), "dd MMM, hh:mm a") : "Confirmed" },
-    { title: "Packed & Ready", subtitle: activeShipment.createdAt ? format(new Date(activeShipment.createdAt), "dd MMM, hh:mm a") : "Handover scheduled" },
+    { title: "Order Placed", subtitle: order.createdAt ? formatISTShortDateTime(order.createdAt, "Confirmed") : "Confirmed" },
+    { title: "Packed & Ready", subtitle: validPackedAt ? formatISTShortDateTime(validPackedAt, "Handover scheduled") : "Handover scheduled" },
     { title: "In Transit", subtitle: currentStep >= 3 ? "On the way" : "Pending pickup" },
     { title: "Out for Delivery", subtitle: currentStep >= 4 ? "Delivery agent out" : "Awaiting destination hub" },
     { title: "Delivered", subtitle: currentStep === 5 ? "Delivered to customer" : "Final destination" },
@@ -346,7 +365,7 @@ export const AdminTrackingModal: React.FC<AdminTrackingModalProps> = ({ order, o
                             </span>
                           </div>
                           <span className="text-[10px] font-mono font-semibold text-slate-500 shrink-0">
-                            {ev.timestamp ? format(new Date(ev.timestamp), "dd MMM, hh:mm a") : "-"}
+                            {ev.timestamp ? formatISTShortDateTime(ev.timestamp, "-") : "-"}
                           </span>
                         </div>
                         {location && (

@@ -14,9 +14,11 @@ import {
   Clock, 
   ExternalLink,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  XCircle
 } from "lucide-react";
-import { useAdminShipments, useSyncTracking } from "@/core/hooks/useAdminShipments";
+import { useAdminShipments, useSyncTracking, useCancelShipment } from "@/core/hooks/useAdminShipments";
+import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
 import { IShipment } from "@store4riders/shared-types";
 import { AdminTrackingModal } from "./AdminTrackingModal";
 
@@ -47,11 +49,17 @@ export const ShipmentListTable = () => {
   });
 
   const syncMutation = useSyncTracking();
+  const cancelMutation = useCancelShipment();
+  const { confirmState, isConfirmLoading, askConfirm, closeConfirm, handleConfirm } = useConfirmDialog();
 
   const handleSync = (shipmentId: string) => {
     syncMutation.mutate(shipmentId, {
-      onSuccess: () => {
-        toast.success("Courier tracking synced successfully!");
+      onSuccess: (synced: any) => {
+        if (String(synced?.status || "").toUpperCase() === "CANCELLED") {
+          toast.info("Shipment was cancelled in courier dashboard. Order is ready to re-pack.");
+        } else {
+          toast.success("Courier tracking synced successfully!");
+        }
         refetch();
       },
       onError: (err: any) => {
@@ -396,6 +404,45 @@ export const ShipmentListTable = () => {
                               <Truck className="w-3.5 h-3.5" />
                             </button>
                           )}
+
+                          {/* Cancel Pre-Pickup Shipment */}
+                          {["PENDING", "SHIPMENT_CREATED", "AWB_ASSIGNED", "READY_TO_SHIP"].includes(
+                            String(shipment.status || "").toUpperCase()
+                          ) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                askConfirm({
+                                  title: `Cancel Shipment${shipment.awb ? ` (${shipment.awb})` : ""}?`,
+                                  message: "This will cancel the shipment with the courier and allow re-packing this order from another warehouse.",
+                                  confirmLabel: "Cancel Shipment",
+                                  variant: "danger",
+                                  onConfirm: async () => {
+                                    try {
+                                      await cancelMutation.mutateAsync({
+                                        shipmentId,
+                                        reason: "Cancelled from Shipments table",
+                                      });
+                                      toast.success("Shipment cancelled successfully!");
+                                      refetch();
+                                    } catch (err: any) {
+                                      toast.error(
+                                        err?.response?.data?.error ||
+                                          err?.response?.data?.message ||
+                                          err?.message ||
+                                          "Failed to cancel shipment"
+                                      );
+                                    }
+                                  },
+                                });
+                              }}
+                              disabled={cancelMutation.isPending}
+                              className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors border border-transparent hover:border-rose-200 disabled:opacity-50"
+                              title="Cancel shipment"
+                            >
+                              <XCircle className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
 
@@ -448,6 +495,13 @@ export const ShipmentListTable = () => {
           onClose={() => setSelectedTrackingOrder(null)}
         />
       )}
+
+      <ConfirmModal
+        state={confirmState}
+        isLoading={isConfirmLoading}
+        onClose={closeConfirm}
+        onConfirm={handleConfirm}
+      />
 
     </div>
   );

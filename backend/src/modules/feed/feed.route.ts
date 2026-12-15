@@ -28,14 +28,15 @@ import { FeedController } from "./feed.controller";
  */
 export async function feedRouter(req: NextRequest, rest: string[]) {
   const path = rest.join("/");
+  const isReadMethod = req.method === "GET" || req.method === "HEAD";
   if (
-    req.method === "GET" &&
+    isReadMethod &&
     (path === "google-merchant.xml" || path === "google-merchant" || path === "meta.xml" || path === "facebook.xml")
   ) {
     return FeedController.getGoogleMerchantFeed(req);
   }
   if (
-    req.method === "GET" &&
+    isReadMethod &&
     (path === "facebook.csv" || path === "facebook" || path === "meta.csv" || path === "meta-catalog.csv")
   ) {
     return FeedController.getFacebookCatalogFeed(req);

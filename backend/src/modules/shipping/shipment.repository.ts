@@ -113,6 +113,9 @@ export class ShipmentRepository {
     }
 
     let query: any = ShipmentModel.find({ $or: queryConditions });
+    if (typeof query?.sort === "function") {
+      query = query.sort({ createdAt: -1 });
+    }
     if (session && typeof query?.session === "function") {
       query = query.session(session);
     }

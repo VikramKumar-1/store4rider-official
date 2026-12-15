@@ -382,10 +382,14 @@ export class XpressbeesProvider implements ShippingProvider {
     }
   }
 
-  async cancelShipment(shipmentId: string, awb: string): Promise<boolean> {
+  async cancelShipment(shipmentId: string, awb: string, _providerOrderId?: string): Promise<boolean> {
+    const cleanAwb = String(awb || "").trim();
+    if (!cleanAwb) {
+      throw new AppError("AWB is required to cancel Xpressbees shipment", 400);
+    }
     const headers = this.getHeaders();
     try {
-      await shippingPost(`${this.baseUrl}/shipments/cancel`, { awb_number: awb }, { headers });
+      await shippingPost(`${this.baseUrl}/shipments/cancel`, { awb_number: cleanAwb }, { headers });
       return true;
     } catch (error: any) {
       logger.error(`Xpressbees Cancel Error: ${error.response?.data?.message || error.message}`);

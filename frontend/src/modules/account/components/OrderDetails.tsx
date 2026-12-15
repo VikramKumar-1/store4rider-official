@@ -146,7 +146,11 @@ export function OrderDetails({ orderId }: { orderId: string }) {
   });
   const shipmentsList = Array.isArray(shipmentsRaw) ? shipmentsRaw : [];
   const activeForwardShipment =
-    shipmentsList.find((s: any) => s?.shipmentType !== "reverse") || shipmentsList[0] || null;
+    shipmentsList.find(
+      (s: any) =>
+        s?.shipmentType !== "reverse" &&
+        !["CANCELLED", "FAILED"].includes(String(s?.status || "").toUpperCase())
+    ) || null;
 
   const [isGeneratingInvoice, setIsGeneratingInvoice] = useState(false);
   const [isCheckingStatus, setIsCheckingStatus] = useState(false);
@@ -381,7 +385,12 @@ export function OrderDetails({ orderId }: { orderId: string }) {
   const isExchangeCompleted = order.status?.toLowerCase() === "returned";
   const wasDelivered =
     isDelivered || isExchangeRequested || isExchangeApproved || isExchangePicked || isExchangeCompleted;
-  const forwardShipment = shipmentsList.find((s: any) => s?.shipmentType !== "reverse") || null;
+  const forwardShipment =
+    shipmentsList.find(
+      (s: any) =>
+        s?.shipmentType !== "reverse" &&
+        !["CANCELLED", "FAILED"].includes(String(s?.status || "").toUpperCase())
+    ) || null;
   const reverseShipment = shipmentsList.find((s: any) => s?.shipmentType === "reverse") || null;
   const forwardShipmentStatus = String(forwardShipment?.status || "").toUpperCase();
   const isShipmentPackedOrBeyond = [

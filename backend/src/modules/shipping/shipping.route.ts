@@ -86,6 +86,38 @@ import { getClientIp } from "../../core/utils/clientIp";
  *     responses:
  *       200:
  *         description: Paginated shipments list
+ * /api/v1/shipments/admin/{id}/pickup:
+ *   post:
+ *     summary: Request courier pickup for a shipment (Admin)
+ *     tags: [Shipping]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: Pickup requested
+ * /api/v1/shipments/admin/{id}/cancel:
+ *   post:
+ *     summary: Cancel a pre-pickup shipment with the courier and mark order ready for re-dispatch (Admin)
+ *     tags: [Shipping]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     requestBody:
+ *       required: false
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               reason: { type: string }
+ *     responses:
+ *       200:
+ *         description: Shipment cancelled successfully
  * /api/v1/shipments/webhooks/courier:
  *   post:
  *     summary: Shiprocket/Courier webhook callback (keyword-safe URL alias)
@@ -207,6 +239,11 @@ export async function shippingRouter(req: NextRequest, routePath: string[]) {
   // POST /api/v1/shipments/admin/:id/pickup
   if (method === "POST" && routePath.length === 3 && routePath[0] === "admin" && routePath[2] === "pickup") {
     return await ShippingController.requestPickup(req, routePath[1]);
+  }
+
+  // POST /api/v1/shipments/admin/:id/cancel
+  if (method === "POST" && routePath.length === 3 && routePath[0] === "admin" && routePath[2] === "cancel") {
+    return await ShippingController.cancelShipment(req, routePath[1]);
   }
 
   // Settings Toggles: GET / PUT /api/v1/shipping/settings

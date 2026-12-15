@@ -1,6 +1,11 @@
 import { NextRequest } from "next/server";
+import { z } from "zod";
 import { createShipmentSchema, updateShipmentStatusSchema, getRatesSchema, serviceabilitySchema } from "@store4riders/shared-validation";
 import { AppError, ValidationError } from "../../core/errors/AppError";
+
+const cancelShipmentBodySchema = z.object({
+  reason: z.string().trim().max(500).optional(),
+});
 
 export class ShipmentValidator {
   static async validateCreate(req: NextRequest) {
@@ -57,5 +62,22 @@ export class ShipmentValidator {
       throw new ValidationError(result.error.errors.map((e: any) => e.message).join(", "));
     }
     return { id: result.data.params.id, status: result.data.body.status };
+  }
+
+  static async validateCancel(req: NextRequest) {
+    const raw = await req.text().catch(() => "");
+    let body: any = {};
+    if (raw.trim()) {
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        throw new AppError("Invalid JSON", 400);
+      }
+    }
+    const result = cancelShipmentBodySchema.safeParse(body || {});
+    if (!result.success) {
+      throw new ValidationError(result.error.errors.map((e: any) => e.message).join(", "));
+    }
+    return result.data;
   }
 }

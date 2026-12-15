@@ -130,8 +130,15 @@ export const OrderTrackingModule = ({ orderId }: { orderId: string }) => {
     );
   }
 
-  // We support multiple shipments per order, but typically it's just one forward shipment
-  const forwardShipments = shipments?.filter(s => s.shipmentType === "forward") || [];
+  // Exclude cancelled/failed forward shipments unless the order itself is cancelled
+  const allForwardShipments = shipments?.filter(s => s.shipmentType === "forward") || [];
+  const activeForwardShipments = allForwardShipments.filter(
+    s => !["CANCELLED", "FAILED"].includes(String(s.status || "").toUpperCase())
+  );
+  const forwardShipments =
+    activeForwardShipments.length > 0 || String(order.status || "").toLowerCase() !== "cancelled"
+      ? activeForwardShipments
+      : allForwardShipments;
 
   return (
     <div className="bg-neutral-50 min-h-screen pb-20">

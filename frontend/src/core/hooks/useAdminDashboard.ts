@@ -156,8 +156,25 @@ export function useAdminLogisticsStats(params: GetLogisticsStatsParams = {}) {
       return response.data.data;
     },
     placeholderData: (previousData) => previousData, // Keeps previous page active while fetching next page - stops UI bounce!
-    staleTime: 60000, // 60s fresh cache prevents redundant database queries
-    refetchOnWindowFocus: false, // Prevents sudden loading jumps when switching browser tabs
-    refetchInterval: false, // Auto-refresh disabled: protects database from heavy continuous polling at scale
+    staleTime: 15000,
+    refetchOnWindowFocus: (query) => {
+      const orders = (query.state.data as ILogisticsStatsData | undefined)?.orders || [];
+      return orders.some(
+        (o) =>
+          ["shiprocket", "delhivery", "xpressbees"].includes(String(o.shipment?.provider || "").toLowerCase()) &&
+          !o.shipment?.awb &&
+          String(o.shipment?.status || "").toUpperCase() === "SHIPMENT_CREATED"
+      );
+    },
+    refetchInterval: (query) => {
+      const orders = (query.state.data as ILogisticsStatsData | undefined)?.orders || [];
+      const hasPendingCourierAwb = orders.some(
+        (o) =>
+          ["shiprocket", "delhivery", "xpressbees"].includes(String(o.shipment?.provider || "").toLowerCase()) &&
+          !o.shipment?.awb &&
+          String(o.shipment?.status || "").toUpperCase() === "SHIPMENT_CREATED"
+      );
+      return hasPendingCourierAwb ? 15000 : false;
+    },
   });
 }

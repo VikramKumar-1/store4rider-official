@@ -1,16 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { AdminLogisticsDashboard } from "../components/AdminLogisticsDashboard";
 
 let mockLogisticsData: any = null;
+const mockCancelMutateAsync = vi.fn().mockResolvedValue({ status: "CANCELLED" });
+const mockRefetch = vi.fn();
 
 vi.mock("@/core/hooks/useAdminDashboard", () => ({
   useAdminLogisticsStats: () => ({
     data: mockLogisticsData,
     isLoading: false,
     isFetching: false,
-    refetch: vi.fn(),
+    refetch: mockRefetch,
   }),
 }));
 
@@ -18,6 +20,11 @@ vi.mock("@/core/hooks/useAdminShipments", () => ({
   useSyncTracking: () => ({
     mutate: vi.fn(),
     mutateAsync: vi.fn(),
+    isPending: false,
+  }),
+  useCancelShipment: () => ({
+    mutate: vi.fn(),
+    mutateAsync: mockCancelMutateAsync,
     isPending: false,
   }),
 }));
@@ -230,5 +237,97 @@ describe("AdminLogisticsDashboard - UI Unpaid Order Safety Guards", () => {
 
     expect(screen.getByText(/^COD$/i)).toBeDefined();
     expect(screen.getByTitle("Pack order and send to courier")).toBeDefined();
+  });
+
+  it("shows 'Prev. Shipment Cancelled' and active 'Pack' button when previous shipment was cancelled", () => {
+    mockLogisticsData = {
+      orders: [
+        {
+          id: "ord_cxl_ui_1",
+          orderNumber: "OD-CXL-UI-1",
+          createdAt: "2026-11-28T09:25:00.000Z",
+          customer: {
+            fullName: "Rohan Sharma",
+            phone: "9876543210",
+            city: "Pune",
+            state: "Maharashtra",
+            pincode: "411001",
+          },
+          paymentMethod: "payu",
+          paymentStatus: "paid",
+          orderStatus: "confirmed",
+          fulfillmentStatus: "NEW",
+          totalAmount: 4500,
+          pricing: { total: 4500 },
+          itemsCount: 1,
+          items: [{ name: "Axor Helmet", sku: "AX-1", quantity: 1 }],
+          shipment: {
+            _id: "ship_cxl_ui_1",
+            provider: "shiprocket",
+            status: "CANCELLED",
+            awb: "AWB_OLD_999",
+          },
+        },
+      ],
+      pagination: { totalCount: 1, page: 1, limit: 15, totalPages: 1 },
+      last24Summary: { newOrders: 1, packedOrders: 0, inTransit: 0, delivered: 0, issues: 0 },
+      overallPipeline: { pendingPackingTotal: 1, packedReadyTotal: 0, inTransitTotal: 0 },
+    };
+
+    render(<AdminLogisticsDashboard />);
+
+    expect(screen.getByText(/Prev\. Shipment Cancelled/i)).toBeDefined();
+    expect(screen.getByTitle("Pack order and send to courier")).toBeDefined();
+  });
+
+  it("opens ConfirmModal on Cancel click for a PACKED shipment and invokes cancelShipment mutation", async () => {
+    mockLogisticsData = {
+      orders: [
+        {
+          id: "ord_packed_cxl_1",
+          orderNumber: "OD-PACKED-1",
+          createdAt: "2026-11-28T09:25:00.000Z",
+          customer: {
+            fullName: "Rohan Sharma",
+            phone: "9876543210",
+            city: "Pune",
+            state: "Maharashtra",
+            pincode: "411001",
+          },
+          paymentMethod: "payu",
+          paymentStatus: "paid",
+          orderStatus: "packed",
+          fulfillmentStatus: "PACKED",
+          totalAmount: 4500,
+          pricing: { total: 4500 },
+          itemsCount: 1,
+          items: [{ name: "Axor Helmet", sku: "AX-1", quantity: 1 }],
+          shipment: {
+            _id: "ship_packed_999",
+            provider: "shiprocket",
+            status: "SHIPMENT_CREATED",
+          },
+        },
+      ],
+      pagination: { totalCount: 1, page: 1, limit: 15, totalPages: 1 },
+      last24Summary: { newOrders: 0, packedOrders: 1, inTransit: 0, delivered: 0, issues: 0 },
+      overallPipeline: { pendingPackingTotal: 0, packedReadyTotal: 1, inTransitTotal: 0 },
+    };
+
+    render(<AdminLogisticsDashboard />);
+
+    const cancelBtn = screen.getByTitle("Cancel shipment and re-pack from another warehouse");
+    fireEvent.click(cancelBtn);
+
+    expect(screen.getByText(/Cancel Shipment for #OD-PACKED-1\?/i)).toBeDefined();
+    const confirmBtn = screen.getByRole("button", { name: /^Cancel Shipment$/i });
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(mockCancelMutateAsync).toHaveBeenCalledWith({
+        shipmentId: "ship_packed_999",
+        reason: "Warehouse unavailable / re-routing",
+      });
+    });
   });
 });

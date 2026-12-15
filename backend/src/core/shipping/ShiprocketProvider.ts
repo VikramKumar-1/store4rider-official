@@ -546,19 +546,59 @@ export class ShiprocketProvider implements ShippingProvider {
     }
   }
 
-  async cancelShipment(shipmentId: string, awb: string): Promise<boolean> {
+  async cancelShipment(shipmentId: string, awb: string, providerOrderId?: string): Promise<boolean> {
     const token = await this.getAuthToken();
-    try {
-      await shippingPost(`${this.baseUrl}/orders/cancel/awb`, {
-        awbs: [awb]
-      }, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      return true;
-    } catch (error: any) {
-      logger.error(`Shiprocket Cancel Error: ${error.response?.data?.message || error.message}`);
-      throw new AppError("Failed to cancel Shiprocket shipment", 500);
+    const cleanAwb = String(awb || "").trim();
+    const numericOrderId = Number(providerOrderId);
+    const hasNumericOrderId = Boolean(providerOrderId && Number.isFinite(numericOrderId) && numericOrderId > 0);
+
+    if (!cleanAwb && !hasNumericOrderId) {
+      throw new AppError("No Shiprocket AWB or Order ID found to cancel", 400);
     }
+
+    let awbCancelled = false;
+
+    if (cleanAwb) {
+      try {
+        await shippingPost(`${this.baseUrl}/orders/cancel/awb`, {
+          awbs: [cleanAwb]
+        }, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        awbCancelled = true;
+      } catch (error: any) {
+        const msg = String(error.response?.data?.message || error.message || "");
+        if (/already\s*cancel/i.test(msg)) {
+          awbCancelled = true;
+        } else {
+          logger.error(`Shiprocket Cancel AWB Error: ${msg}`);
+          throw new AppError(msg || "Failed to cancel Shiprocket AWB", 400);
+        }
+      }
+    }
+
+    if (hasNumericOrderId) {
+      try {
+        await shippingPost(`${this.baseUrl}/orders/cancel`, {
+          ids: [numericOrderId]
+        }, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        return true;
+      } catch (error: any) {
+        const msg = String(error.response?.data?.message || error.message || "");
+        if (/already\s*cancel/i.test(msg) || awbCancelled) {
+          if (!/already\s*cancel/i.test(msg)) {
+            logger.warn(`Shiprocket Order Cancel after AWB cancel returned: ${msg}`);
+          }
+          return true;
+        }
+        logger.error(`Shiprocket Cancel Order Error: ${msg}`);
+        throw new AppError(msg || "Failed to cancel Shiprocket order", 400);
+      }
+    }
+
+    return awbCancelled;
   }
 
   async checkServiceability(deliveryPincode: string, weightKg: number, isCod: boolean): Promise<import("./ShippingProvider").ServiceabilityResult> {

@@ -75,6 +75,10 @@ export class AdminService {
       if (["NDR", "RTO_INITIATED", "RTO_IN_TRANSIT", "RTO_DELIVERED", "FAILED", "LOST", "DAMAGED"].includes(shStatus)) {
         return "ISSUE";
       }
+      if (shStatus === "CANCELLED") {
+        // Active shipment was cancelled (e.g. warehouse stockout) — order is ready to be re-packed
+        return "NEW";
+      }
     }
 
     if (ordStatus === "delivered") return "DELIVERED";
@@ -531,6 +535,53 @@ export class AdminService {
     const pageShipmentMap = new Map<string, any>();
     for (const sh of pageShipments) {
       pageShipmentMap.set(String(sh.orderId), sh);
+    }
+
+    // Auto-sync up to 5 SHIPMENT_CREATED courier shipments on this page that don't have an AWB yet
+    // (throttled per-shipment in Redis for 20s and bounded by 2.5s timeout so the table never stalls).
+    const pendingShiprocketSyncs = Array.from(pageShipmentMap.values())
+      .filter(
+        (sh: any) =>
+          sh &&
+          sh._id &&
+          ["shiprocket", "delhivery", "xpressbees"].includes(String(sh.provider || "").toLowerCase()) &&
+          !sh.awb &&
+          String(sh.status || "").toUpperCase() === "SHIPMENT_CREATED"
+      )
+      .slice(0, 5);
+
+    if (pendingShiprocketSyncs.length > 0) {
+      try {
+        const { ShipmentService } = await import("../shipping/shipment.service");
+        const syncTask = Promise.allSettled(
+          pendingShiprocketSyncs.map(async (sh: any) => {
+            const shId = String(sh._id);
+            const throttleKey = `sr_autosync:${shId}`;
+            const recentlySynced = await getCache(throttleKey).catch(() => null);
+            if (recentlySynced) return;
+            await setCache(throttleKey, "1", 20).catch(() => {});
+
+            const synced = await ShipmentService.syncTracking(shId).catch(() => null);
+            if (synced && (synced.awb || String(synced.status || "").toUpperCase() === "CANCELLED")) {
+              const syncedPlain = typeof synced.toObject === "function" ? synced.toObject() : synced;
+              pageShipmentMap.set(String(sh.orderId), {
+                ...sh,
+                awb: syncedPlain.awb ?? sh.awb,
+                courierName: syncedPlain.courierName ?? sh.courierName,
+                status: syncedPlain.status ?? sh.status,
+                trackingUrl: syncedPlain.trackingUrl ?? sh.trackingUrl,
+                labelUrl: syncedPlain.labelUrl ?? sh.labelUrl,
+              });
+            }
+          })
+        );
+        await Promise.race([
+          syncTask,
+          new Promise((resolve) => setTimeout(resolve, 2500)),
+        ]);
+      } catch {
+        // Non-fatal: manual Sync button remains available as fallback
+      }
     }
 
     const formattedOrders = paginatedOrders.map((order: any) => {

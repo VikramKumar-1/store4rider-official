@@ -229,4 +229,62 @@ describe("Shipping Webhook Auth, Aliases & Edge Cases", () => {
       expect(dlvTrack.events[0].location).toBe("Hub B");
     });
   });
+
+  describe("ShiprocketProvider.cancelShipment", () => {
+    it("cancels both AWB and Shiprocket order when both are provided", async () => {
+      const provider = new ShiprocketProvider();
+      vi.spyOn(provider as any, "getAuthToken").mockResolvedValue("sr_tok");
+      const postSpy = vi.spyOn(shippingApiClient, "shippingPost").mockResolvedValue({ data: { message: "ok" } } as any);
+
+      const res = await provider.cancelShipment("555", "AWB123", "999001");
+      expect(res).toBe(true);
+      expect(postSpy).toHaveBeenNthCalledWith(
+        1,
+        expect.stringContaining("/orders/cancel/awb"),
+        { awbs: ["AWB123"] },
+        expect.any(Object)
+      );
+      expect(postSpy).toHaveBeenNthCalledWith(
+        2,
+        expect.stringContaining("/orders/cancel"),
+        { ids: [999001] },
+        expect.any(Object)
+      );
+    });
+
+    it("cancels Shiprocket order via /orders/cancel when AWB is not yet assigned", async () => {
+      const provider = new ShiprocketProvider();
+      vi.spyOn(provider as any, "getAuthToken").mockResolvedValue("sr_tok");
+      const postSpy = vi.spyOn(shippingApiClient, "shippingPost").mockResolvedValue({ data: { message: "ok" } } as any);
+
+      const res = await provider.cancelShipment("555", "", "999002");
+      expect(res).toBe(true);
+      expect(postSpy).toHaveBeenCalledTimes(1);
+      expect(postSpy).toHaveBeenCalledWith(
+        expect.stringContaining("/orders/cancel"),
+        { ids: [999002] },
+        expect.any(Object)
+      );
+    });
+
+    it("treats already-cancelled Shiprocket response as idempotent success", async () => {
+      const provider = new ShiprocketProvider();
+      vi.spyOn(provider as any, "getAuthToken").mockResolvedValue("sr_tok");
+      vi.spyOn(shippingApiClient, "shippingPost").mockRejectedValueOnce({
+        response: { data: { message: "Order is already cancelled" } },
+      });
+
+      const res = await provider.cancelShipment("555", "", "999003");
+      expect(res).toBe(true);
+    });
+
+    it("throws 400 AppError when neither AWB nor providerOrderId is available", async () => {
+      const provider = new ShiprocketProvider();
+      vi.spyOn(provider as any, "getAuthToken").mockResolvedValue("sr_tok");
+
+      await expect(provider.cancelShipment("", "", "")).rejects.toThrow(
+        /No Shiprocket AWB or Order ID/i
+      );
+    });
+  });
 });

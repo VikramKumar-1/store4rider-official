@@ -149,7 +149,7 @@ export interface ShippingProvider {
   /**
    * Cancel an existing shipment
    */
-  cancelShipment(shipmentId: string, awb: string): Promise<boolean>;
+  cancelShipment(shipmentId: string, awb: string, providerOrderId?: string): Promise<boolean>;
 
   /**
    * Verify Webhook Signature / Token

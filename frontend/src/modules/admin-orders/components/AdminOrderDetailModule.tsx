@@ -25,7 +25,7 @@ import {
 import { useWarehouses } from "@/core/hooks/useWarehouses";
 import { useGenerateInvoice } from "@/core/hooks/useOrderActions";
 import { useOrderShipments } from "@/core/hooks/useShipments";
-import { usePushToShiprocket } from "@/core/hooks/useAdminShipments";
+import { usePushToShiprocket, useCancelShipment } from "@/core/hooks/useAdminShipments";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
 import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
 import {
@@ -145,6 +145,7 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
   const [waReplyText, setWaReplyText] = useState("");
   const deleteOrderMutation = useAdminDeleteOrder();
   const pushToShiprocketMutation = usePushToShiprocket();
+  const cancelShipmentMutation = useCancelShipment();
   const router = useRouter();
   const queryClient = useQueryClient();
 
@@ -1276,11 +1277,13 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
             </div>
 
             <div className="space-y-3">
-              {latestShipment?.provider ? (
+              {latestShipment?.provider && !["CANCELLED", "FAILED"].includes(String(latestShipment.status || "").toUpperCase()) ? (
                 /* Auto-synced from Courier Dashboard */
                 (() => {
                   const shipSt = String(latestShipment.status || "").toUpperCase();
                   const isRtoOrNdr = shipSt.startsWith("RTO_") || shipSt === "NDR";
+                  const isCancellable = ["PENDING", "SHIPMENT_CREATED", "AWB_ASSIGNED", "READY_TO_SHIP"].includes(shipSt);
+                  const latestShipmentId = String((latestShipment as any)._id || (latestShipment as any).id || "");
                   return (
                     <div
                       className={`rounded-lg p-3.5 space-y-2 border ${
@@ -1324,27 +1327,68 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                       <p className={`text-[11px] ${isRtoOrNdr ? "text-rose-800 font-semibold" : "text-emerald-700"}`}>
                         Courier: <span className="capitalize font-semibold">{latestShipment.courierName || latestShipment.provider}</span> • Status: {latestShipment.providerStatus || latestShipment.status}
                       </p>
-                      {latestShipment.labelUrl && (
-                        <div className={`pt-2 border-t ${isRtoOrNdr ? "border-rose-200" : "border-emerald-200"}`}>
-                          <a
-                            href={latestShipment.labelUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className={`inline-flex items-center gap-1.5 text-xs font-bold hover:underline ${
-                              isRtoOrNdr ? "text-rose-800 hover:text-rose-950" : "text-emerald-800 hover:text-emerald-950"
-                            }`}
-                          >
-                            <PrinterIcon className="w-3.5 h-3.5" />
-                            <span>Print Shipping Label (PDF)</span>
-                          </a>
+                      {(latestShipment.labelUrl || (isCancellable && latestShipmentId && !isCustomerCare)) && (
+                        <div className={`pt-2 border-t flex flex-wrap items-center justify-between gap-2 ${isRtoOrNdr ? "border-rose-200" : "border-emerald-200"}`}>
+                          {latestShipment.labelUrl ? (
+                            <a
+                              href={latestShipment.labelUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className={`inline-flex items-center gap-1.5 text-xs font-bold hover:underline ${
+                                isRtoOrNdr ? "text-rose-800 hover:text-rose-950" : "text-emerald-800 hover:text-emerald-950"
+                              }`}
+                            >
+                              <PrinterIcon className="w-3.5 h-3.5" />
+                              <span>Print Shipping Label (PDF)</span>
+                            </a>
+                          ) : <span />}
+                          {isCancellable && latestShipmentId && !isCustomerCare && (
+                            <button
+                              type="button"
+                              disabled={cancelShipmentMutation.isPending}
+                              onClick={() => {
+                                askConfirm({
+                                  title: `Cancel Shipment for #${order.orderNumber}?`,
+                                  message: "This will cancel the shipment with the courier and mark the order ready to re-dispatch from another warehouse.",
+                                  confirmLabel: "Cancel Shipment",
+                                  variant: "danger",
+                                  onConfirm: async () => {
+                                    try {
+                                      await cancelShipmentMutation.mutateAsync({
+                                        shipmentId: latestShipmentId,
+                                        reason: "Warehouse unavailable / re-routing",
+                                      });
+                                      toast.success("Shipment cancelled. You can now dispatch from another warehouse.");
+                                    } catch (err: any) {
+                                      toast.error(
+                                        err?.response?.data?.error ||
+                                          err?.response?.data?.message ||
+                                          err?.message ||
+                                          "Failed to cancel shipment"
+                                      );
+                                    }
+                                  },
+                                });
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-colors disabled:opacity-50"
+                            >
+                              {cancelShipmentMutation.isPending ? "Cancelling..." : "Cancel Shipment"}
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
                   );
                 })()
               ) : (
-                /* Pending Courier Dispatch */
+                /* Pending Courier Dispatch (including after previous shipment cancellation) */
                 <div className="bg-amber-50 border border-amber-200 rounded-lg p-3.5 space-y-2.5">
+                  {latestShipment && ["CANCELLED", "FAILED"].includes(String(latestShipment.status || "").toUpperCase()) && (
+                    <div className="rounded border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-800">
+                      Previous {String(latestShipment.provider || "courier").toUpperCase()} shipment
+                      {latestShipment.awb ? ` (AWB: ${latestShipment.awb})` : ""} was {String(latestShipment.status).toLowerCase()}. Ready to create a new shipment.
+                    </div>
+                  )}
                   <div className="flex items-center gap-1.5 text-amber-800 text-[10px] font-black uppercase tracking-wider">
                     <span className="w-2 h-2 rounded-full bg-amber-500" />
                     Pending Courier Dispatch

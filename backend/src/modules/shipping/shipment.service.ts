@@ -118,14 +118,45 @@ export class ShipmentService {
       }
     }
 
-    // Check if shipment already created for this order
-    const existingShipment = await ShipmentModel.findOne({ orderId });
+    // Check if an active forward shipment already exists for this order (ignore CANCELLED / FAILED)
+    const existingShipment = await ShipmentModel.findOne(
+      {
+        orderId: String(order._id),
+        shipmentType: { $ne: "reverse" },
+        status: { $nin: ["CANCELLED", "FAILED"] },
+      },
+      undefined,
+      { sort: { createdAt: -1 } }
+    );
     if (existingShipment && existingShipment.provider === "shiprocket" && existingShipment.providerShipmentId) {
       return {
         shipment: existingShipment,
         message: "Order already pushed to Shiprocket",
       };
     }
+    if (
+      existingShipment &&
+      !["PENDING", "UNKNOWN"].includes(String(existingShipment.status || "").toUpperCase())
+    ) {
+      throw new AppError(
+        `An active ${String(existingShipment.provider || "courier").toUpperCase()} shipment already exists for this order. Cancel it first before pushing to Shiprocket.`,
+        400
+      );
+    }
+
+    const priorCancelledSrCount =
+      typeof ShipmentModel.countDocuments === "function"
+        ? await ShipmentModel.countDocuments({
+            orderId: String(order._id),
+            provider: "shiprocket",
+            shipmentType: { $ne: "reverse" },
+            status: "CANCELLED",
+          })
+        : 0;
+    const shiprocketOrderNumber =
+      priorCancelledSrCount > 0
+        ? `${order.orderNumber}-R${priorCancelledSrCount}`
+        : order.orderNumber;
 
     // Determine package weight & dimensions: user-provided > product/variant DB specs + warehouse presets > defaults
     const resolvedDims = await this.resolveOrderPackageDimensions(order, {
@@ -164,7 +195,7 @@ export class ShipmentService {
 
     const input: CreateShipmentInput = {
       orderId: String(order._id),
-      orderNumber: order.orderNumber,
+      orderNumber: shiprocketOrderNumber,
       paymentMethod: order.paymentMethod === "cod" ? "cod" : "prepaid",
       totalAmount: order.pricing.codAmountToCollect || order.pricing.total,
       shippingAddress: {
@@ -369,10 +400,29 @@ export class ShipmentService {
       weight: finalWeight,
     };
 
+    const existingActiveDirect = await ShipmentModel.findOne(
+      {
+        orderId: String(order._id),
+        shipmentType: { $ne: "reverse" },
+        status: { $nin: ["CANCELLED", "FAILED"] },
+      },
+      undefined,
+      { sort: { createdAt: -1 } }
+    );
+    if (
+      existingActiveDirect &&
+      !["PENDING", "UNKNOWN"].includes(String(existingActiveDirect.status || "").toUpperCase())
+    ) {
+      throw new AppError(
+        `An active ${String(existingActiveDirect.provider || "courier").toUpperCase()} shipment already exists for this order. Cancel it first before creating a new shipment.`,
+        400
+      );
+    }
+
     const providerInstance = ShippingProviderFactory.create(provider);
     const result = await providerInstance.createShipment(input);
 
-    let shipment = await ShipmentModel.findOne({ orderId });
+    let shipment = existingActiveDirect;
     if (!shipment) {
       shipment = new ShipmentModel({
         orderId: String(order._id),
@@ -1324,7 +1374,154 @@ export class ShipmentService {
       if (order && ["confirmed", "processing"].includes(String(order.status || "").toLowerCase())) {
         await OrderModel.findByIdAndUpdate(targetOrderId, { status: "packed" });
       }
+      return;
     }
+
+    if (mappedStatus === "CANCELLED") {
+      await this.handleForwardShipmentCancelled(
+        shipment,
+        order,
+        `Shipment cancelled by ${providerKey.toUpperCase()}`
+      );
+    }
+  }
+
+  /**
+   * Reverts order status back to "confirmed" when its only active forward shipment is cancelled,
+   * enabling admins to re-pack and dispatch from another warehouse.
+   */
+  private static async handleForwardShipmentCancelled(
+    shipment: any,
+    order: any,
+    reasonText: string
+  ): Promise<void> {
+    const isReverse = shipment.shipmentType === "reverse";
+    const isExchangeFwd = Boolean(
+      shipment.idempotencyKey?.startsWith("exchange_fwd_") ||
+      (order?.exchangeDetails?.replacementShipmentId &&
+        String(order.exchangeDetails.replacementShipmentId) === String(shipment._id))
+    );
+    if (isReverse || isExchangeFwd) return;
+
+    const targetOrderId = order?._id || shipment.orderId;
+    if (!targetOrderId) return;
+
+    const otherActiveShipment = await ShipmentModel.findOne({
+      orderId: String(targetOrderId),
+      _id: { $ne: shipment._id },
+      shipmentType: { $ne: "reverse" },
+      status: { $nin: ["CANCELLED", "FAILED"] },
+    });
+
+    if (otherActiveShipment) return;
+
+    const resolvedOrder = order || (await OrderModel.findById(targetOrderId).lean().exec().catch(() => null));
+    const currentOrderStatus = String(resolvedOrder?.status || "").toLowerCase();
+    const shouldRevertStatus = ["packed", "shipped"].includes(currentOrderStatus);
+    const noteText = `${reasonText}${shipment.awb ? ` (AWB: ${shipment.awb})` : ""}. Order ready to re-pack from another warehouse.`;
+    const hasNote = Array.isArray(resolvedOrder?.notes) && resolvedOrder.notes.some((n: any) => n?.text === noteText);
+
+    const updateOps: any = {};
+    if (shouldRevertStatus) {
+      updateOps.$set = { status: "confirmed" };
+    }
+    if (!hasNote) {
+      updateOps.$push = {
+        notes: {
+          text: noteText,
+          author: "system",
+          timestamp: new Date(),
+        },
+      };
+    }
+
+    if (Object.keys(updateOps).length > 0) {
+      await OrderModel.findByIdAndUpdate(targetOrderId, updateOps);
+    }
+
+    try {
+      const { adminEventHub } = await import("../../core/events/adminEventHub");
+      adminEventHub.publish("SHIPMENT_UPDATED", {
+        shipmentId: String(shipment._id),
+        orderId: String(targetOrderId),
+        orderNumber: resolvedOrder?.orderNumber,
+        status: "CANCELLED",
+        provider: shipment.provider,
+      });
+      if (shouldRevertStatus) {
+        adminEventHub.publish("ORDER_STATUS_CHANGED", {
+          orderId: String(targetOrderId),
+          status: "confirmed",
+        });
+      }
+    } catch {}
+  }
+
+  /**
+   * Cancels a pre-pickup shipment from Admin Dashboard (and with the courier provider if already pushed)
+   * so the order can be re-packed and shipped from a different warehouse.
+   */
+  static async cancelShipment(shipmentId: string, reason?: string): Promise<{ success: boolean; shipment: any; message: string }> {
+    const shipment = await ShipmentModel.findById(shipmentId);
+    if (!shipment) {
+      throw new NotFoundError("Shipment");
+    }
+
+    const currentState = String(shipment.status || "").toUpperCase();
+    const cleanReason = String(reason || "").trim() || "Cancelled from Admin Dashboard";
+
+    if (currentState === "CANCELLED") {
+      const order = shipment.orderId
+        ? await OrderModel.findById(shipment.orderId).lean().exec().catch(() => null)
+        : null;
+      await this.handleForwardShipmentCancelled(shipment, order, "Shipment cancelled");
+      return {
+        success: true,
+        shipment,
+        message: "Shipment is already cancelled.",
+      };
+    }
+
+    if (["DELIVERED", "FAILED", "RTO_DELIVERED", "LOST", "DAMAGED", "DESTROYED", "DISPOSED_OFF"].includes(currentState)) {
+      throw new AppError(`Cannot cancel shipment in terminal state: ${currentState}`, 400);
+    }
+
+    if (["PICKED_UP", "IN_TRANSIT", "OUT_FOR_DELIVERY", "NDR", "RTO_INITIATED", "RTO_IN_TRANSIT"].includes(currentState)) {
+      throw new AppError(
+        "Shipment has already been picked up or is in transit. It cannot be cancelled directly.",
+        400
+      );
+    }
+
+    if (!["PENDING", "UNKNOWN"].includes(currentState) && shipment.provider !== "manual") {
+      const providerInstance = ShippingProviderFactory.create(shipment.provider);
+      await providerInstance.cancelShipment(
+        shipment.providerShipmentId || shipment.shipmentId || "",
+        shipment.awb || "",
+        shipment.providerOrderId
+      );
+    }
+
+    shipment.status = "CANCELLED";
+    shipment.providerStatus = `Cancelled: ${cleanReason}`;
+    await shipment.save();
+
+    const order = shipment.orderId
+      ? await OrderModel.findById(shipment.orderId).lean().exec().catch(() => null)
+      : null;
+    await this.handleForwardShipmentCancelled(
+      shipment,
+      order,
+      `Shipment cancelled (${String(shipment.provider || "courier").toUpperCase()}): ${cleanReason}`
+    );
+
+    logger.info(`[ShipmentService] Shipment ${shipmentId} cancelled (${cleanReason})`);
+
+    return {
+      success: true,
+      shipment,
+      message: "Shipment cancelled. You can now create a new shipment from another warehouse.",
+    };
   }
 
   private static parseValidEtdDate(raw: unknown): Date | undefined {
@@ -1565,6 +1762,28 @@ export class ShipmentService {
           const orderDetails = await srProvider.getOrderDetails(orderIdToQuery!);
           const rawShipments = orderDetails?.shipments;
           const firstShipment = Array.isArray(rawShipments) ? rawShipments[0] : rawShipments;
+          const rawSrStatus = String(
+            orderDetails?.status ||
+            firstShipment?.status ||
+            orderDetails?.shipment_status ||
+            ""
+          ).trim();
+          const mappedSrStatus = this.normalizeCourierStatus(rawSrStatus);
+          if (mappedSrStatus === "CANCELLED" || Number(orderDetails?.status_code) === 5) {
+            shipment.status = "CANCELLED";
+            shipment.providerStatus = rawSrStatus || "Cancelled in Shiprocket Dashboard";
+            await shipment.save();
+            const linkedOrder = shipment.orderId
+              ? await OrderModel.findById(shipment.orderId).lean().exec().catch(() => null)
+              : null;
+            await this.handleForwardShipmentCancelled(
+              shipment,
+              linkedOrder,
+              "Shipment cancelled in Shiprocket Dashboard"
+            );
+            return shipment;
+          }
+
           foundAwb = firstShipment?.awb || firstShipment?.awb_code || orderDetails?.awb_code || orderDetails?.awb;
           foundCourier = firstShipment?.courier || firstShipment?.courier_name || orderDetails?.courier_name;
 
@@ -1572,6 +1791,21 @@ export class ShipmentService {
             const srShipmentId = shipment.providerShipmentId || shipment.shipmentId;
             if (srShipmentId && srShipmentId !== orderIdToQuery) {
               const srShipmentDetails = await srProvider.getShipmentDetails(srShipmentId).catch(() => null);
+              const mappedShipStatus = this.normalizeCourierStatus(String(srShipmentDetails?.status || ""));
+              if (mappedShipStatus === "CANCELLED") {
+                shipment.status = "CANCELLED";
+                shipment.providerStatus = String(srShipmentDetails?.status || "Cancelled in Shiprocket Dashboard");
+                await shipment.save();
+                const linkedOrder = shipment.orderId
+                  ? await OrderModel.findById(shipment.orderId).lean().exec().catch(() => null)
+                  : null;
+                await this.handleForwardShipmentCancelled(
+                  shipment,
+                  linkedOrder,
+                  "Shipment cancelled in Shiprocket Dashboard"
+                );
+                return shipment;
+              }
               foundAwb = srShipmentDetails?.awb || srShipmentDetails?.awb_code;
               foundCourier = srShipmentDetails?.courier_name || srShipmentDetails?.courier || foundCourier;
             }
@@ -1702,6 +1936,38 @@ export class ShipmentService {
 
     const providerInstance = ShippingProviderFactory.create(activeProvider);
     const trackingInfo = await providerInstance.getTrackingInfo(shipment.awb);
+
+    if (
+      !trackingInfo.success &&
+      activeProvider === "shiprocket" &&
+      (shipment.providerOrderId || shipment.providerShipmentId || shipment.shipmentId)
+    ) {
+      try {
+        const { ShiprocketProvider } = await import("../../core/shipping/ShiprocketProvider");
+        const srProvider = new ShiprocketProvider();
+        const orderIdToQuery = shipment.providerOrderId || shipment.providerShipmentId || shipment.shipmentId;
+        const orderDetails = await srProvider.getOrderDetails(orderIdToQuery!);
+        const rawShipments = orderDetails?.shipments;
+        const firstShipment = Array.isArray(rawShipments) ? rawShipments[0] : rawShipments;
+        const rawSrStatus = String(orderDetails?.status || firstShipment?.status || "").trim();
+        if (this.normalizeCourierStatus(rawSrStatus) === "CANCELLED" || Number(orderDetails?.status_code) === 5) {
+          shipment.status = "CANCELLED";
+          shipment.providerStatus = rawSrStatus || "Cancelled in Shiprocket Dashboard";
+          await shipment.save();
+          const linkedOrder = shipment.orderId
+            ? await OrderModel.findById(shipment.orderId).lean().exec().catch(() => null)
+            : null;
+          await this.handleForwardShipmentCancelled(
+            shipment,
+            linkedOrder,
+            "Shipment cancelled in Shiprocket Dashboard"
+          );
+          return shipment;
+        }
+      } catch {
+        // Non-fatal fallback
+      }
+    }
 
     if (trackingInfo.success) {
       shipment.providerStatus = trackingInfo.currentStatus;
@@ -2170,10 +2436,10 @@ export class ShipmentService {
     }
 
     try {
-      // Resolve Order in DB (strip optional -REV-xxxx or -EX-xxxx suffix for exchange shipments)
+      // Resolve Order in DB (strip optional -REV-xxxx, -EX-xxxx, or -R1/-R2 suffix)
       let order: any = null;
     if (orderRef) {
-      const baseOrderRef = String(orderRef).replace(/-(REV|EX)(-\d+)?$/i, "");
+      const baseOrderRef = String(orderRef).replace(/-(REV|EX|R\d+)(-\d+)?$/i, "");
       order = await OrderModel.findOne({
         $or: [
           { orderNumber: orderRef },

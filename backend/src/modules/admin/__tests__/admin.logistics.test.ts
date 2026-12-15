@@ -303,4 +303,142 @@ describe("AdminService - Logistics Dashboard Unpaid Order Guards", () => {
     expect(result.orders[1].fulfillmentStatus).toBe("NEW");
     expect(result.orders[1].paymentStatus).toBe("paid");
   });
+
+  it("maps an order with a CANCELLED shipment back to fulfillmentStatus: NEW so it can be re-packed", async () => {
+    const orderWithCancelledShipment = {
+      _id: "ord_cxl_ship_1",
+      orderNumber: "OD-S4R-CXL-1",
+      createdAt: new Date(),
+      status: "confirmed",
+      paymentMethod: "cod",
+      shippingAddress: { fullName: "Rider", phone: "9876543210" },
+      pricing: { total: 2500 },
+      items: [{ name: "Helmet", sku: "HLM-1", quantity: 1, unitPrice: 2500 }],
+    };
+
+    const mockFind = vi.fn()
+      .mockReturnValueOnce({
+        sort: vi.fn().mockReturnThis(),
+        limit: vi.fn().mockReturnThis(),
+        select: vi.fn().mockReturnThis(),
+        populate: vi.fn().mockReturnThis(),
+        lean: vi.fn().mockReturnThis(),
+        exec: vi.fn().mockResolvedValue([]),
+      })
+      .mockReturnValueOnce({
+        select: vi.fn().mockReturnThis(),
+        populate: vi.fn().mockReturnThis(),
+        lean: vi.fn().mockReturnThis(),
+        exec: vi.fn().mockResolvedValue([orderWithCancelledShipment]),
+      })
+      .mockReturnValueOnce({
+        sort: vi.fn().mockReturnThis(),
+        skip: vi.fn().mockReturnThis(),
+        limit: vi.fn().mockReturnThis(),
+        select: vi.fn().mockReturnThis(),
+        populate: vi.fn().mockReturnThis(),
+        lean: vi.fn().mockReturnThis(),
+        exec: vi.fn().mockResolvedValue([orderWithCancelledShipment]),
+      });
+
+    vi.mocked(OrderModel.find).mockImplementation(mockFind);
+    vi.mocked(OrderModel.countDocuments).mockResolvedValue(1);
+    vi.mocked(ShipmentModel.find).mockReturnValue({
+      select: vi.fn().mockReturnThis(),
+      sort: vi.fn().mockReturnThis(),
+      populate: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockReturnThis(),
+      exec: vi.fn().mockResolvedValue([
+        {
+          _id: "ship_cxl_1",
+          orderId: "ord_cxl_ship_1",
+          provider: "shiprocket",
+          status: "CANCELLED",
+          awb: "AWB_OLD_1",
+        },
+      ]),
+    } as any);
+    vi.mocked(ShipmentModel.countDocuments).mockResolvedValue(0);
+
+    const result = await AdminService.getLogisticsDashboardStats({ status: "NEW" });
+
+    expect(result.orders).toHaveLength(1);
+    expect(result.orders[0].fulfillmentStatus).toBe("NEW");
+    expect(result.orders[0].shipment?.status).toBe("CANCELLED");
+  });
+
+  it("auto-syncs SHIPMENT_CREATED Shiprocket shipments without AWB when loading logistics", async () => {
+    const packedOrder = {
+      _id: "ord_auto_awb_1",
+      orderNumber: "OD-AUTO-AWB-1",
+      createdAt: new Date(),
+      status: "packed",
+      paymentMethod: "payu",
+      shippingAddress: { fullName: "Rider", phone: "9876543210" },
+      pricing: { total: 4500 },
+      items: [{ name: "Helmet", sku: "HLM-1", quantity: 1, unitPrice: 4500 }],
+    };
+
+    const mockFind = vi.fn()
+      .mockReturnValueOnce({
+        sort: vi.fn().mockReturnThis(),
+        limit: vi.fn().mockReturnThis(),
+        select: vi.fn().mockReturnThis(),
+        populate: vi.fn().mockReturnThis(),
+        lean: vi.fn().mockReturnThis(),
+        exec: vi.fn().mockResolvedValue([]),
+      })
+      .mockReturnValueOnce({
+        sort: vi.fn().mockReturnThis(),
+        skip: vi.fn().mockReturnThis(),
+        limit: vi.fn().mockReturnThis(),
+        select: vi.fn().mockReturnThis(),
+        populate: vi.fn().mockReturnThis(),
+        lean: vi.fn().mockReturnThis(),
+        exec: vi.fn().mockResolvedValue([packedOrder]),
+      })
+      .mockReturnValue({
+        select: vi.fn().mockReturnThis(),
+        populate: vi.fn().mockReturnThis(),
+        lean: vi.fn().mockReturnThis(),
+        exec: vi.fn().mockResolvedValue([]),
+      });
+
+    vi.mocked(OrderModel.find).mockImplementation(mockFind);
+    vi.mocked(OrderModel.countDocuments).mockResolvedValue(1);
+    vi.mocked(ShipmentModel.find).mockReturnValue({
+      select: vi.fn().mockReturnThis(),
+      sort: vi.fn().mockReturnThis(),
+      populate: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockReturnThis(),
+      exec: vi.fn().mockResolvedValue([
+        {
+          _id: "ship_auto_awb_1",
+          orderId: "ord_auto_awb_1",
+          provider: "shiprocket",
+          status: "SHIPMENT_CREATED",
+        },
+      ]),
+    } as any);
+    vi.mocked(ShipmentModel.countDocuments).mockResolvedValue(0);
+
+    const { ShipmentService } = await import("../../shipping/shipment.service");
+    const syncSpy = vi.spyOn(ShipmentService, "syncTracking").mockResolvedValue({
+      _id: "ship_auto_awb_1",
+      orderId: "ord_auto_awb_1",
+      provider: "shiprocket",
+      status: "AWB_ASSIGNED",
+      awb: "SR_AUTO_AWB_777",
+      courierName: "Delhivery Air",
+    });
+
+    try {
+      const result = await AdminService.getLogisticsDashboardStats({ status: "PACKED" });
+      expect(syncSpy).toHaveBeenCalledWith("ship_auto_awb_1");
+      expect(result.orders[0].shipment?.awb).toBe("SR_AUTO_AWB_777");
+      expect(result.orders[0].shipment?.status).toBe("AWB_ASSIGNED");
+    } finally {
+      syncSpy.mockRestore();
+    }
+  });
 });

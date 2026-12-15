@@ -238,6 +238,40 @@ export class ShippingController {
     return ApiResponse.success(result, "Pickup requested");
   }
 
+  /**
+   * Cancel a pre-pickup shipment and revert order so it can be re-shipped from another warehouse
+   */
+  static async cancelShipment(req: NextRequest, id: string) {
+    const { ShipmentValidator } = await import("./shipment.validator");
+    const { reason } = await ShipmentValidator.validateCancel(req);
+    let actorUserId: string | undefined;
+    try {
+      const { extractUserFromAuth } = await import("../../core/middlewares/auth");
+      actorUserId = extractUserFromAuth(req);
+    } catch {}
+
+    const result = await ShipmentService.cancelShipment(id, reason);
+
+    try {
+      const { AuditLogService } = await import("../audit-log/audit-log.service");
+      await AuditLogService.record({
+        category: "SHIPPING",
+        action: "SHIPMENT_CANCELLED",
+        severity: "info",
+        actorUserId,
+        resource: {
+          type: "Shipment",
+          id: String(result.shipment?._id || id),
+          label: result.shipment?.awb || String(result.shipment?.orderId || id),
+        },
+        req,
+        message: `Cancelled shipment ${id}${reason ? ` (${reason})` : ""}`,
+      });
+    } catch {}
+
+    return ApiResponse.success(result.shipment, result.message, 200);
+  }
+
   // -------------------------------------------------------------------------
   // 3. RATES & SERVICEABILITY
   // -------------------------------------------------------------------------
