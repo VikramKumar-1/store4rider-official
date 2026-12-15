@@ -307,7 +307,8 @@ export function buildProductSchema(
   const sku = product.sku || product._id || product.slug;
   const { effectivePrice: price, isInStock } = resolveProductSeoPricingAndStock(product);
 
-  // Price valid until: next year same date for standard catalog
+  // Price valid range for Google Merchant listings structured data
+  const validFrom = new Date().toISOString().split("T")[0];
   const priceValidUntil = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000)
     .toISOString()
     .split("T")[0];
@@ -335,6 +336,7 @@ export function buildProductSchema(
       url: productUrl,
       priceCurrency: "INR",
       price: price,
+      validFrom: validFrom,
       priceValidUntil: priceValidUntil,
       itemCondition: "https://schema.org/NewCondition",
       availability: isInStock ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
