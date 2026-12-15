@@ -28,6 +28,7 @@ const inter = Inter({
 });
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://www.store4riders.com";
+const cdnUrl = (process.env.NEXT_PUBLIC_CDN_URL || "").trim().replace(/\/+$/, "") || undefined;
 const envGtmId = process.env.NEXT_PUBLIC_GTM_ID;
 const envFbPixelId = process.env.NEXT_PUBLIC_FB_PIXEL_ID;
 const envGaMeasurementId = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID;
@@ -142,15 +143,20 @@ export default async function RootLayout({
   return (
     <html lang="en" className={`${inter.variable} ${poppins.variable} font-sans`} data-scroll-behavior="smooth" suppressHydrationWarning>
       <head>
-        {/* Preconnect & DNS-Prefetch to CloudFront Media Origin for Zero-Latency Image Delivery */}
-        <link rel="preconnect" href="https://d2zuvpvc0pfkya.cloudfront.net" />
-        <link rel="dns-prefetch" href="https://d2zuvpvc0pfkya.cloudfront.net" />
+        {/* Preconnect & DNS-Prefetch to CDN Media Origin for Zero-Latency Image Delivery */}
+        {cdnUrl && (
+          <>
+            <link rel="preconnect" href={cdnUrl} />
+            <link rel="dns-prefetch" href={cdnUrl} />
+          </>
+        )}
         {googleSiteVerification && (
           <meta name="google-site-verification" content={googleSiteVerification} />
         )}
         <link rel="icon" href="/favicon.png" type="image/png" />
         <link rel="shortcut icon" href="/favicon.ico" />
         <link rel="apple-touch-icon" href="/favicon.png" />
+        <link rel="ard" href="/.well-known/ard.json" type="application/json" />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteSchema) }}

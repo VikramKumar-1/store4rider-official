@@ -90,4 +90,50 @@ describe("Storefront Edge middleware bot shield and redirects", () => {
     );
     expect(res.status).toBe(404);
   });
+
+  it("allows /.well-known/ard.json through edge proxy without redirecting or blocking", async () => {
+    const res = await middleware(
+      createRequest(
+        "/.well-known/ard.json",
+        "Mozilla/5.0 (Linux; Android 11; moto g power (2022)) AppleWebKit/537.36 Chrome-Lighthouse",
+        "www.store4riders.com"
+      )
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it("301 redirects mail subdomain requests to canonical www.store4riders.com", async () => {
+    const res = await middleware(
+      createRequest(
+        "/brands/store4riders?page=2",
+        "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+        "mail.store4riders.com"
+      )
+    );
+    expect(res.status).toBe(301);
+    expect(res.headers.get("location")).toBe("https://www.store4riders.com/brands/store4riders?page=2");
+    expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+  });
+
+  it("301 redirects legacy /index.php Magento URLs to clean storefront routes", async () => {
+    const loginRes = await middleware(
+      createRequest(
+        "/index.php/customer/account/login",
+        "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+        "www.store4riders.com"
+      )
+    );
+    expect(loginRes.status).toBe(301);
+    expect(loginRes.headers.get("location")).toBe("https://www.store4riders.com/login");
+
+    const catalogRes = await middleware(
+      createRequest(
+        "/index.php/motorcycle-helmets",
+        "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+        "www.store4riders.com"
+      )
+    );
+    expect(catalogRes.status).toBe(301);
+    expect(catalogRes.headers.get("location")).toBe("https://www.store4riders.com/motorcycle-helmets");
+  });
 });

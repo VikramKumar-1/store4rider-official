@@ -6,8 +6,8 @@ import TopBanner from "./components/TopBanner";
 import Navbar from "./components/Navbar";
 import HeroSection from "./components/HeroSection";
 import FeaturedCategories from "./components/FeaturedCategories";
+import BrowseProductsSection from "./components/BrowseProductsSection";
 
-const BrowseProductsSection = dynamic(() => import("./components/BrowseProductsSection"));
 const SocialMediaSection = dynamic(() => import("./components/SocialMediaSection"));
 const TestimonialsSection = dynamic(() => import("./components/TestimonialsSection"));
 const CategoryShowcaseSection = dynamic(() => import("./components/CategoryShowcaseSection"));
@@ -50,26 +50,6 @@ export const HomepageModule: React.FC<{
 }) => {
   const { data: liveConfig } = usePublicHomepageConfig(initialHomepageConfig);
   const homepageConfig = liveConfig || initialHomepageConfig;
-
-  // Defer background random refreshes until first user interaction (or fallback) so they don't compete with Hero LCP/TBT
-  const [isIdleReady, setIsIdleReady] = React.useState(false);
-  React.useEffect(() => {
-    let triggered = false;
-    const activate = () => {
-      if (triggered) return;
-      triggered = true;
-      cleanup();
-      setIsIdleReady(true);
-    };
-    const events: Array<keyof WindowEventMap> = ["pointerdown", "keydown", "touchstart", "scroll"];
-    const cleanup = () => {
-      events.forEach((ev) => window.removeEventListener(ev, activate));
-      clearTimeout(timer);
-    };
-    events.forEach((ev) => window.addEventListener(ev, activate, { once: true, passive: true }));
-    const timer = setTimeout(activate, 8500);
-    return cleanup;
-  }, []);
 
   // Real client-side products query ONLY if SSR products list was empty (e.g. during Vercel cold-start)
   const hasServerProducts = Array.isArray(backendProducts) && backendProducts.length > 0;
@@ -280,7 +260,7 @@ export const HomepageModule: React.FC<{
     excludeIds: pinnedExclude.ids,
     excludeSlugs: pinnedExclude.slugs,
     initialData: hasServerBrowseGear ? browseGearProducts : undefined,
-    enabled: !allBrowseSlotsPinned && (!hasServerBrowseGear || isIdleReady),
+    enabled: !allBrowseSlotsPinned && !hasServerBrowseGear,
   });
 
   const autoSourceProducts =
@@ -566,8 +546,7 @@ export const HomepageModule: React.FC<{
     random: true,
     limit: 10,
     initialData: hasServerReviews ? storeReviews : undefined,
-    refetchOnMount: "always",
-    enabled: !hasServerReviews || isIdleReady,
+    enabled: !hasServerReviews,
   });
   const fetchedStoreReviews = React.useMemo(() => {
     const queryReviews = storeReviewsQuery?.pages.flatMap((p) => p.data) || [];
@@ -668,7 +647,6 @@ export const HomepageModule: React.FC<{
         />
 
         {/* 7. Social Media / Store4Riders on Insta Section */}
-        <div className="cv-auto">
         <SocialMediaSection
           title={
             homepageConfig?.sections?.socialMedia?.sectionTitle &&
@@ -711,18 +689,14 @@ export const HomepageModule: React.FC<{
               : undefined
           }
         />
-        </div>
 
         {/* 8. Testimonials Section */}
-        <div className="cv-auto">
         <TestimonialsSection
           title={homepageConfig?.sections?.testimonials?.sectionTitle || "WHAT CUSTOMERS SAY ABOUT US"}
           testimonials={testimonialsData}
         />
-        </div>
 
         {/* 9. Rider's Essential Gear Section (Boots, Pants, Luggage, Accessories & Spares) */}
-        <div className="cv-auto">
         <CategoryShowcaseSection
           title={homepageConfig?.sections?.categoryShowcase?.sectionTitle || "RIDER'S ESSENTIAL GEAR"}
           subtitle={homepageConfig?.sections?.categoryShowcase?.subtitle}
@@ -734,22 +708,17 @@ export const HomepageModule: React.FC<{
             "/products?q=motocross"
           )}
         />
-        </div>
 
         {/* 10. Riders' Favourites Section (4 Real Best Sellers across Helmets, Jackets, Gloves, Gadgets) */}
-        <div className="cv-auto">
         <RidersFavouritesSection
           title={homepageConfig?.sections?.ridersFavourites?.sectionTitle || "RIDERS' FAVOURITES"}
           subtitle={homepageConfig?.sections?.ridersFavourites?.subtitle}
           products={ridersFavouritesProducts}
         />
-        </div>
       </main>
 
       {/* 9. Footer */}
-      <div className="cv-auto">
-        <Footer />
-      </div>
+      <Footer />
     </div>
   );
 };

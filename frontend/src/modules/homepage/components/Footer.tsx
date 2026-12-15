@@ -110,7 +110,7 @@ export const Footer: React.FC = () => {
     return url;
   };
 
-  const footer = mounted ? settings?.footerConfig : undefined;
+  const footer = settings?.footerConfig;
 
   // Column 1 Contact & About Data
   const aboutText = footer?.aboutText?.trim() || "";

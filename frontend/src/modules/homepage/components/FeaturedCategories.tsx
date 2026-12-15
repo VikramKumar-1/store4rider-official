@@ -32,6 +32,8 @@ const CategoryCard: React.FC<{ data: CategoryCardData; className?: string }> = (
         src={data.imageUrl}
         alt={data.title}
         fill
+        fetchPriority="low"
+        decoding="async"
         className="object-cover object-center scale-100 group-hover:scale-105 group-hover:opacity-90 transition-all duration-700 ease-in-out"
         sizes="(max-width: 768px) 100vw, 50vw"
       />

@@ -54,11 +54,46 @@ export async function verifyAccessJwtWithJose(
 }
 
 export async function proxy(request: NextRequest) {
-  const host = request.headers.get("host") || "";
+  const host = (request.headers.get("host") || "").toLowerCase();
+  const hostname = host.split(":")[0];
   const { pathname } = request.nextUrl;
+  const lowerPath = pathname.toLowerCase();
+
+  // Redirect non-storefront utility subdomains (e.g. mail.store4riders.com) to canonical www domain
+  if (
+    /^(mail|webmail|cpanel|autodiscover|ftp)\./i.test(hostname) &&
+    !pathname.toLowerCase().startsWith("/.well-known/")
+  ) {
+    const canonicalBase = (
+      process.env.NEXT_PUBLIC_SITE_URL ||
+      process.env.NEXT_PUBLIC_APP_URL ||
+      "https://www.store4riders.com"
+    ).replace(/\/+$/, "");
+    const safePath = `/${pathname.replace(/^\/+/, "")}`;
+    const destination = new URL(`${safePath}${request.nextUrl.search}`, canonicalBase);
+    const res = NextResponse.redirect(destination, 301);
+    res.headers.set("X-Robots-Tag", "noindex, nofollow");
+    return res;
+  }
+
+  // 301 Permanent Redirect: Strip legacy Magento /index.php prefix (e.g. /index.php/customer/account/login)
+  if (lowerPath === "/index.php" || lowerPath.startsWith("/index.php/")) {
+    const rawStripped = pathname.replace(/^\/index\.php/i, "") || "/";
+    const stripped = `/${rawStripped.replace(/^\/+/, "")}`.replace(/\.html\/*$/i, "") || "/";
+    const lowerStripped = stripped.toLowerCase().replace(/\/+$/, "") || "/";
+    const magentoPathMap: Record<string, string> = {
+      "/customer/account/login": "/login",
+      "/customer/account/create": "/register",
+      "/customer/account": "/account",
+      "/sales/order/history": "/account/orders",
+      "/checkout/cart": "/cart",
+    };
+    const finalPath = magentoPathMap[lowerStripped] || stripped;
+    const destinationUrl = new URL(`${finalPath}${request.nextUrl.search}`, request.url);
+    return NextResponse.redirect(destinationUrl, 301);
+  }
 
   // Immediate Edge Defense: Block vulnerability scanners and exploit probes
-  const lowerPath = pathname.toLowerCase();
   if (
     lowerPath.endsWith(".php") ||
     lowerPath.endsWith(".env") ||

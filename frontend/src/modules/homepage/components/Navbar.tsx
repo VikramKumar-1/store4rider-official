@@ -210,7 +210,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 fill
                 className="object-contain object-left"
                 sizes="(max-width: 768px) 160px, 200px"
-                priority
+                loading="eager"
                 unoptimized
               />
             </div>

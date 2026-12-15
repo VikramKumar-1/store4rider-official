@@ -1,9 +1,56 @@
 import type { Metadata } from "next";
-import Link from "next/link";
-import { buildSocialMetadata, getRobotsMetadata } from "@/core/utils/seo-schema";
+import { cache, Suspense } from "react";
+import { ProductsPageModule } from "@/modules/catalog/components/ProductsPageModule";
+import ProductsLoading from "../products/loading";
+import {
+  buildBreadcrumbSchema,
+  buildCollectionSchema,
+  buildSocialMetadata,
+  getRobotsMetadata,
+} from "@/core/utils/seo-schema";
+import { slimCatalogProductsPayload } from "@/modules/catalog/utils/catalogPayload";
+
+export const revalidate = 60;
+
+const rawApiBase = (
+  process.env.API_URL ||
+  process.env.NEXT_PUBLIC_API_URL ||
+  "http://localhost:4000/api/v1"
+).replace(/\/+$/, "");
+const API_BASE = rawApiBase.includes("/v1")
+  ? rawApiBase
+  : rawApiBase.endsWith("/api")
+  ? `${rawApiBase}/v1`
+  : `${rawApiBase}/api/v1`;
+
+const getSaleInitialData = cache(async () => {
+  try {
+    const res = await fetch(`${API_BASE}/products?onSale=true&page=1&limit=12`, {
+      next: { revalidate: 60 },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return undefined;
+    const json = await res.json();
+    const raw = json?.data;
+    if (!raw) return undefined;
+
+    const items = Array.isArray(raw.items) ? raw.items : Array.isArray(raw) ? raw : [];
+    const totalCount = raw.totalCount ?? items.length;
+    return {
+      items,
+      totalCount,
+      page: raw.page ?? 1,
+      limit: raw.limit ?? 12,
+      totalPages: raw.totalPages ?? Math.max(1, Math.ceil(totalCount / 12)),
+    };
+  } catch {
+    return undefined;
+  }
+});
 
 const saleTitle = "Sale & Special Offers | Store4Riders";
-const saleDescription = "Exclusive deals and discounts on premium motorcycle helmets, jackets, boots, and riding gear.";
+const saleDescription =
+  "Exclusive deals and discounts on premium motorcycle helmets, jackets, boots, and riding gear at Store4Riders.";
 
 export const metadata: Metadata = {
   title: saleTitle,
@@ -15,21 +62,46 @@ export const metadata: Metadata = {
   robots: getRobotsMetadata(),
 };
 
-export default function SalePage() {
+export default async function SalePage() {
+  const initialProductsData = await getSaleInitialData();
+  const siteUrl = (
+    process.env.NEXT_PUBLIC_SITE_URL ||
+    process.env.NEXT_PUBLIC_APP_URL ||
+    "https://www.store4riders.com"
+  ).replace(/\/+$/, "");
+
+  const collectionSchema = buildCollectionSchema({
+    title: "Sale & Special Offers",
+    description: saleDescription,
+    url: `${siteUrl}/sale`,
+    siteUrl,
+  });
+
+  const breadcrumbSchema = buildBreadcrumbSchema(
+    [
+      { name: "Home", url: "/" },
+      { name: "Sale & Offers", url: `${siteUrl}/sale` },
+    ],
+    siteUrl
+  );
+
   return (
-    <div className="min-h-[70vh] flex flex-col items-center justify-center bg-slate-50 text-slate-900 pt-32 pb-16 px-6">
-      <div className="max-w-3xl w-full bg-white rounded-3xl p-12 shadow-sm border border-slate-200/80 text-center animate-in fade-in slide-in-from-bottom-4 duration-500">
-        <div className="w-16 h-16 rounded-full bg-brand/10 text-brand flex items-center justify-center mx-auto mb-6">
-          <span className="font-black text-2xl">S</span>
-        </div>
-        <h1 className="text-4xl font-black tracking-tight mb-4">Sale & Offers</h1>
-        <p className="text-slate-500 font-medium mb-8 text-lg">
-          This is a simulated placeholder page for the portfolio presentation. 
-          In a production environment, this would contain the fully functional Sale & Offers flow.
-        </p>
-        <Link href="/" className="inline-block bg-slate-900 text-white font-bold px-8 py-4 rounded-full hover:bg-slate-800 hover:scale-105 transition-all">Return Home</Link>
-      </div>
-    </div>
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(collectionSchema) }}
+      />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbSchema) }}
+      />
+      <Suspense fallback={<ProductsLoading />}>
+        <ProductsPageModule
+          defaultOnSale
+          initialProductsData={slimCatalogProductsPayload(initialProductsData)}
+        />
+      </Suspense>
+    </>
   );
 }
 

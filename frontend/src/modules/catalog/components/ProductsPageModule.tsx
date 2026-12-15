@@ -25,12 +25,14 @@ interface ProductsPageModuleProps {
   initialCategoryNode?: any;
   initialProductsData?: any;
   initialAggregations?: any;
+  defaultOnSale?: boolean;
 }
 
 export const ProductsPageModule = ({ 
   initialCategoryNode, 
   initialProductsData,
   initialAggregations,
+  defaultOnSale = false,
 }: ProductsPageModuleProps) => {
   const searchParams = useSearchParams();
   const params = useParams();
@@ -78,6 +80,9 @@ export const ProductsPageModule = ({
   }
   if (!dynamicParams.colour && dynamicParams.color) {
     dynamicParams.colour = dynamicParams.color;
+  }
+  if (defaultOnSale && !dynamicParams.onSale) {
+    dynamicParams.onSale = "true";
   }
 
   const isBrandRoute = Boolean(params?.brandSlug);
@@ -155,6 +160,9 @@ export const ProductsPageModule = ({
   // Check if current query is the default page 1 without active filter parameters matching initialProductsData
   const hasQueryBrand = Boolean(searchParams.get("brand"));
   const hasQueryCategory = Boolean(searchParams.get("category"));
+  const hasExtraDynamicFilters = Object.keys(dynamicParams).some(
+    (k) => !(defaultOnSale && k === "onSale" && !searchParams.get("onSale"))
+  );
   const hasFilterParams = Boolean(
     (params?.brandSlug ? Boolean(category) : hasQueryBrand) ||
     hasQueryCategory ||
@@ -164,7 +172,7 @@ export const ProductsPageModule = ({
     maxPrice !== undefined ||
     sort ||
     page !== 1 ||
-    Object.keys(dynamicParams).length > 0
+    hasExtraDynamicFilters
   );
 
   const { data, isLoading, isFetching, error } = useProducts(

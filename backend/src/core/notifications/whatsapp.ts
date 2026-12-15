@@ -1,4 +1,10 @@
 import { logger } from "../utils/logger";
+import {
+  extractVariantColorFromAttributes,
+  extractVariantSecondaryOption,
+  filterVariantOptionAttributes,
+  isMeaningfulVariantValue,
+} from "@store4riders/shared-utils";
 
 export type WhatsAppProvider = "meta" | "aisensy";
 
@@ -207,6 +213,324 @@ function formatInrAmount(rawAmount: unknown): string {
   return Number.isInteger(num) ? String(num) : num.toFixed(2);
 }
 
+function sanitizeWhatsAppParam(value: string): string {
+  return String(value || "")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+function toPlainAttributesRecord(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== "object") return {};
+  const entries = raw instanceof Map ? Array.from(raw.entries()) : Object.entries(raw);
+  const out: Record<string, string> = {};
+  for (const [k, v] of entries) {
+    const cleanKey = String(k || "").trim();
+    const cleanVal = v === undefined || v === null ? "" : String(v).trim();
+    if (cleanKey && cleanVal) {
+      out[cleanKey] = cleanVal;
+    }
+  }
+  return out;
+}
+
+function toTitleLabel(rawLabel: string): string {
+  return rawLabel
+    .toLowerCase()
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+    .trim();
+}
+
+function hasInlineVariantDetails(item: any): boolean {
+  const rawAttrs = item?.selectedAttributes || item?.attributes || item?.variant?.attributes;
+  const filteredAttrs = filterVariantOptionAttributes(
+    rawAttrs as Record<string, unknown> | Map<string, unknown> | undefined,
+    item?.configurableVariationLabels
+  );
+  if (Object.values(filteredAttrs).some((v) => isMeaningfulVariantValue(v))) return true;
+  if (
+    isMeaningfulVariantValue(item?.color) ||
+    isMeaningfulVariantValue(item?.colour) ||
+    isMeaningfulVariantValue(item?.selectedColor) ||
+    isMeaningfulVariantValue(item?.size) ||
+    isMeaningfulVariantValue(item?.selectedSize)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function parseConfigurableVariationMatch(
+  variationsStr: string | undefined,
+  variantRefLower: string,
+  itemSkuLower: string
+): Record<string, string> {
+  if (!variationsStr) return {};
+  const entries = variationsStr.split("|");
+  for (const entry of entries) {
+    const rawMap: Record<string, string> = {};
+    let rowSku = "";
+    for (const pair of entry.split(",")) {
+      const eqIdx = pair.indexOf("=");
+      if (eqIdx === -1) continue;
+      const k = pair.slice(0, eqIdx).trim();
+      const v = pair.slice(eqIdx + 1).trim();
+      if (!k || !v) continue;
+      if (k.toLowerCase() === "sku") {
+        rowSku = v.toLowerCase();
+      } else {
+        rawMap[k] = v;
+      }
+    }
+    if (rowSku && (rowSku === variantRefLower || rowSku === itemSkuLower)) {
+      return rawMap;
+    }
+  }
+  return {};
+}
+
+async function resolveFallbackProductsByItem(items: any[]): Promise<Map<string, any>> {
+  const productMap = new Map<string, any>();
+  const itemsNeedingLookup = items.filter(
+    (it) => !hasInlineVariantDetails(it) && (it?.productId || it?.sku || it?.variantId)
+  );
+  if (itemsNeedingLookup.length === 0) return productMap;
+
+  try {
+    const mongoose = (await import("mongoose")).default;
+    const { ProductModel } = await import("../../modules/product/product.model");
+    const isFindMocked = Boolean((ProductModel.find as any)?.mock);
+    if (mongoose.connection?.readyState !== 1 && !isFindMocked) {
+      return productMap;
+    }
+
+    const objectIds = Array.from(
+      new Set(
+        itemsNeedingLookup
+          .map((it) => String(it?.productId || "").trim())
+          .filter((id) => id && mongoose.Types.ObjectId.isValid(id))
+      )
+    );
+    const skusOrIds = Array.from(
+      new Set(
+        itemsNeedingLookup
+          .flatMap((it) => [
+            String(it?.sku || "").trim(),
+            String(it?.variantId || "").trim(),
+            String(it?.productId || "").trim(),
+          ])
+          .filter(Boolean)
+      )
+    );
+
+    if (objectIds.length === 0 && skusOrIds.length === 0) {
+      return productMap;
+    }
+
+    const orClauses: any[] = [];
+    if (objectIds.length > 0) orClauses.push({ _id: { $in: objectIds } });
+    if (skusOrIds.length > 0) {
+      orClauses.push({ sku: { $in: skusOrIds } });
+      orClauses.push({ slug: { $in: skusOrIds } });
+      orClauses.push({ "variants.sku": { $in: skusOrIds } });
+      orClauses.push({ "variants.id": { $in: skusOrIds } });
+    }
+
+    const docs = await ProductModel.find({ $or: orClauses })
+      .select("slug sku variants attributes configurableVariationLabels configurableVariations")
+      .lean()
+      .exec();
+
+    for (const doc of docs as any[]) {
+      if (doc?._id) productMap.set(`id:${String(doc._id)}`, doc);
+      if (doc?.slug) productMap.set(`slug:${String(doc.slug).trim().toLowerCase()}`, doc);
+      if (doc?.sku) productMap.set(`sku:${String(doc.sku).trim().toLowerCase()}`, doc);
+      if (Array.isArray(doc?.variants)) {
+        for (const v of doc.variants) {
+          if (v?.sku) productMap.set(`vsku:${String(v.sku).trim().toLowerCase()}`, doc);
+          if (v?.id) productMap.set(`vid:${String(v.id).trim().toLowerCase()}`, doc);
+        }
+      }
+    }
+  } catch {
+    // Non-blocking: fall back to inline item fields if product lookup fails
+  }
+
+  return productMap;
+}
+
+const MAX_WHATSAPP_ITEMS_SUMMARY_LENGTH = 900;
+
+/**
+ * Formats an order's line items into a concise, single-line summary for AiSensy/Meta templates,
+ * resolving product variant Color, Size/option, and Quantity while respecting WhatsApp parameter limits.
+ */
+async function buildOrderItemsSummary(order: any): Promise<string> {
+  const items = Array.isArray(order?.items)
+    ? order.items.filter((it: any) => it && typeof it === "object")
+    : [];
+  if (items.length === 0) return "Riding Gear Order";
+
+  const candidateItems = items.slice(0, 50);
+  const productMap = await resolveFallbackProductsByItem(candidateItems);
+
+  const formattedItems = candidateItems.map((it: any) => {
+    const inlineAttrs = toPlainAttributesRecord(
+      it?.selectedAttributes || it?.attributes || it?.variant?.attributes
+    );
+
+    const pid = String(it?.productId || "").trim();
+    const pidLower = pid.toLowerCase();
+    const itemSkuLower = String(it?.sku || "").trim().toLowerCase();
+    const variantRefLower = String(it?.variantId || "").trim().toLowerCase();
+
+    const fallbackProduct =
+      (pid ? productMap.get(`id:${pid}`) : undefined) ||
+      (pidLower ? productMap.get(`sku:${pidLower}`) || productMap.get(`slug:${pidLower}`) : undefined) ||
+      (itemSkuLower ? productMap.get(`sku:${itemSkuLower}`) || productMap.get(`vsku:${itemSkuLower}`) : undefined) ||
+      (variantRefLower
+        ? productMap.get(`vsku:${variantRefLower}`) ||
+          productMap.get(`vid:${variantRefLower}`) ||
+          productMap.get(`sku:${variantRefLower}`)
+        : undefined);
+
+    const variationLabels = it?.configurableVariationLabels || fallbackProduct?.configurableVariationLabels;
+    const matchedVariant =
+      fallbackProduct && Array.isArray(fallbackProduct.variants)
+        ? fallbackProduct.variants.find((v: any) => {
+            const vId = String(v?.id || "").trim().toLowerCase();
+            const vSku = String(v?.sku || "").trim().toLowerCase();
+            if (
+              (variantRefLower && (vId === variantRefLower || vSku === variantRefLower)) ||
+              (itemSkuLower && vSku === itemSkuLower)
+            ) {
+              return true;
+            }
+            if (variantRefLower) {
+              const vAttrs = toPlainAttributesRecord(v?.attributes);
+              const vCol = extractVariantColorFromAttributes(vAttrs).toLowerCase();
+              const vSec = (extractVariantSecondaryOption(vAttrs, variationLabels)?.value || "").toLowerCase();
+              if (
+                (vCol || vSec) &&
+                (`${vCol}-${vSec}` === variantRefLower ||
+                  (vCol && !vSec && vCol === variantRefLower) ||
+                  (vSec && !vCol && vSec === variantRefLower))
+              ) {
+                return true;
+              }
+            }
+            return false;
+          })
+        : undefined;
+
+    let rawFallbackAttrs: Record<string, string> = {};
+    if (matchedVariant?.attributes) {
+      rawFallbackAttrs = toPlainAttributesRecord(matchedVariant.attributes);
+    } else if (fallbackProduct?.configurableVariations && (variantRefLower || itemSkuLower)) {
+      rawFallbackAttrs = parseConfigurableVariationMatch(
+        fallbackProduct.configurableVariations,
+        variantRefLower,
+        itemSkuLower
+      );
+    } else if (
+      fallbackProduct &&
+      (!Array.isArray(fallbackProduct.variants) || fallbackProduct.variants.length === 0) &&
+      fallbackProduct.attributes
+    ) {
+      rawFallbackAttrs = toPlainAttributesRecord(fallbackProduct.attributes);
+    }
+
+    const fallbackAttrs = filterVariantOptionAttributes(rawFallbackAttrs, variationLabels);
+    const attrs: Record<string, string> = {
+      ...fallbackAttrs,
+      ...inlineAttrs,
+    };
+
+    const rawColor =
+      it?.selectedColor ||
+      it?.color ||
+      it?.colour ||
+      extractVariantColorFromAttributes(attrs);
+    const color = isMeaningfulVariantValue(rawColor) ? String(rawColor).trim() : "";
+
+    const secondaryOpt = extractVariantSecondaryOption(attrs, variationLabels);
+    const rawDirectSize = it?.selectedSize || it?.size;
+    const directSize = isMeaningfulVariantValue(rawDirectSize) ? String(rawDirectSize).trim() : "";
+
+    const secondaryValue =
+      secondaryOpt && isMeaningfulVariantValue(secondaryOpt.value)
+        ? secondaryOpt.value.trim()
+        : directSize;
+    const secondaryLabel =
+      secondaryOpt && secondaryOpt.label && secondaryOpt.label !== "SIZE" && !secondaryOpt.key.toLowerCase().includes("size")
+        ? toTitleLabel(secondaryOpt.label)
+        : "Size";
+
+    const details: string[] = [];
+    if (color) details.push(`Color: ${color}`);
+    if (secondaryValue) details.push(`${secondaryLabel}: ${secondaryValue}`);
+
+    // Include additional non-size variant option attributes (e.g. visor tint / pack alongside size)
+    for (const [rawKey, rawVal] of Object.entries(attrs)) {
+      const lk = rawKey.trim().toLowerCase();
+      if (!isMeaningfulVariantValue(rawVal)) continue;
+      if (lk.includes("color") || lk.includes("colour")) continue;
+      if (secondaryOpt && rawKey === secondaryOpt.key) continue;
+      if (secondaryValue && (lk === "size" || lk.includes("size") || lk.startsWith("eu_"))) continue;
+      const cleanVal = rawVal.trim();
+      if (cleanVal.toLowerCase() === color.toLowerCase() || cleanVal.toLowerCase() === secondaryValue.toLowerCase()) {
+        continue;
+      }
+      details.push(`${toTitleLabel(rawKey)}: ${cleanVal}`);
+    }
+
+    if (details.length === 0 && isMeaningfulVariantValue(it?.variantName)) {
+      details.push(String(it.variantName).trim());
+    }
+
+    const parsedQty = Number(it?.quantity);
+    const qty = Number.isFinite(parsedQty) && parsedQty >= 1 ? Math.floor(parsedQty) : 1;
+    details.push(`Qty: ${qty}`);
+
+    const itemName = sanitizeWhatsAppParam(String(it?.name || "")) || "Item";
+    return `${itemName} (${sanitizeWhatsAppParam(details.join(", "))})`;
+  });
+
+  const included: string[] = [];
+  let currentLength = 0;
+
+  for (let idx = 0; idx < formattedItems.length; idx++) {
+    const entry = formattedItems[idx];
+    const remainingAfterThis = items.length - (idx + 1);
+    const suffixReserve = remainingAfterThis > 0 ? ` +${remainingAfterThis} more`.length : 0;
+    const separatorLen = included.length > 0 ? 2 : 0;
+
+    if (included.length === 0) {
+      const firstBudget = MAX_WHATSAPP_ITEMS_SUMMARY_LENGTH - suffixReserve;
+      if (entry.length > firstBudget && firstBudget > 20) {
+        included.push(`${entry.slice(0, firstBudget - 3).trimEnd()}...`);
+      } else {
+        included.push(entry);
+      }
+      currentLength = included[0].length;
+      continue;
+    }
+
+    if (currentLength + separatorLen + entry.length + suffixReserve > MAX_WHATSAPP_ITEMS_SUMMARY_LENGTH) {
+      break;
+    }
+
+    included.push(entry);
+    currentLength += separatorLen + entry.length;
+  }
+
+  const remainingCount = items.length - included.length;
+  return sanitizeWhatsAppParam(
+    included.join(", ") + (remainingCount > 0 ? ` +${remainingCount} more` : "")
+  );
+}
+
 /**
  * Dispatches the Order Confirmed WhatsApp template (order_confirmed) when configured in .env.
  * Template params order: [firstName, orderNumber, orderedProductSummary, orderAmount]
@@ -219,21 +543,7 @@ export async function sendOrderConfirmedWhatsApp(order: any, user?: any): Promis
 
   const { customerName, firstName, phone, orderNumber } = resolveOrderWhatsAppContext(order, user);
   const totalAmount = formatInrAmount(order?.pricing?.total);
-  const items = Array.isArray(order?.items) ? order.items : [];
-  const itemsSummary =
-    items.length > 0
-      ? items
-          .slice(0, 3)
-          .map((it: any) => {
-            const attrs = it?.selectedAttributes || it?.attributes || it?.variant?.attributes || {};
-            const size = it?.size || attrs?.size || attrs?.Size;
-            const color = it?.color || it?.colour || attrs?.color || attrs?.Color || attrs?.colour || attrs?.Colour;
-            const details = [size ? `Size: ${size}` : "", color ? `Color: ${color}` : ""].filter(Boolean);
-            const variantText = details.length > 0 ? ` (${details.join(", ")})` : "";
-            return `${it?.name || "Item"}${variantText} x${Number(it?.quantity || 1)}`;
-          })
-          .join(", ") + (items.length > 3 ? ` +${items.length - 3} more` : "")
-      : "Riding Gear Order";
+  const itemsSummary = await buildOrderItemsSummary(order);
 
   return sendWhatsAppTemplate({
     phone,
@@ -311,21 +621,7 @@ export async function sendOrderVerificationWhatsApp(order: any, user?: any): Pro
 
   const { customerName, firstName, phone, orderNumber } = resolveOrderWhatsAppContext(order, user);
   const totalAmount = formatInrAmount(order?.pricing?.total);
-  const items = Array.isArray(order?.items) ? order.items : [];
-  const itemsSummary =
-    items.length > 0
-      ? items
-          .slice(0, 3)
-          .map((it: any) => {
-            const attrs = it?.selectedAttributes || it?.attributes || it?.variant?.attributes || {};
-            const size = it?.size || attrs?.size || attrs?.Size;
-            const color = it?.color || it?.colour || attrs?.color || attrs?.Color || attrs?.colour || attrs?.Colour;
-            const details = [size ? `Size: ${size}` : "", color ? `Color: ${color}` : ""].filter(Boolean);
-            const variantText = details.length > 0 ? ` (${details.join(", ")})` : "";
-            return `${it?.name || "Item"}${variantText} x${Number(it?.quantity || 1)}`;
-          })
-          .join(", ") + (items.length > 3 ? ` +${items.length - 3} more` : "")
-      : "Riding Gear Order";
+  const itemsSummary = await buildOrderItemsSummary(order);
 
   return sendWhatsAppTemplate({
     phone,
