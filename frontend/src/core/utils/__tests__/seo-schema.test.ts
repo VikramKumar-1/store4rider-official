@@ -173,7 +173,7 @@ describe("SEO Schema Utilities", () => {
   });
 
   describe("buildProductOpenGraphTags & buildSocialMetadata", () => {
-    it("should emit og:type product in buildSocialMetadata", () => {
+    it("should omit openGraph.type in buildSocialMetadata when type is product so Next.js does not throw", () => {
       const social = buildSocialMetadata({
         title: "Axor Diva Womens Riding Jacket | Store4Riders",
         description: "Certified riding jacket",
@@ -182,10 +182,10 @@ describe("SEO Schema Utilities", () => {
         type: "product",
       });
 
-      expect(social.openGraph.type).toBe("product");
+      expect("type" in social.openGraph).toBe(false);
     });
 
-    it("should generate Meta OpenGraph product tags including sale price and retailer_item_id", () => {
+    it("should generate Meta OpenGraph product tags including og:type product, sale price, and retailer_item_id", () => {
       const tags = buildProductOpenGraphTags({
         name: "Axor Diva Womens Riding Jacket",
         slug: "axor-diva-womens-riding-jacket",
@@ -197,6 +197,7 @@ describe("SEO Schema Utilities", () => {
       });
 
       const byProp = Object.fromEntries(tags.map((t) => [t.property, t.content]));
+      expect(byProp["og:type"]).toBe("product");
       expect(byProp["product:brand"]).toBe("Axor");
       expect(byProp["product:availability"]).toBe("in stock");
       expect(byProp["product:condition"]).toBe("new");

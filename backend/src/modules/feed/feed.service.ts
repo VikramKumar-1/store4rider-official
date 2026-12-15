@@ -143,9 +143,27 @@ interface NormalizedFeedItem {
   specialPrice: number | null;
   brand: string;
   mpn: string;
+  gtin?: string;
+  identifierExists: boolean;
   googleProductCategory: string;
+  gender?: "male" | "female" | "unisex";
+  ageGroup?: "adult";
   color?: string;
   size?: string;
+}
+
+function resolveFeedGender(rawGender?: string | null): "male" | "female" | "unisex" {
+  const normalized = String(rawGender ?? "").trim().toLowerCase();
+  if (!normalized || normalized.includes("unisex")) return "unisex";
+  const hasFemale = /\b(female|women|woman|ladies|girl)\b/.test(normalized);
+  const hasMale = /\b(male|men|man|boys)\b/.test(normalized);
+  if (hasFemale && !hasMale) return "female";
+  if (hasMale && !hasFemale) return "male";
+  return "unisex";
+}
+
+function isApparelCategory(googleProductCategory: string): boolean {
+  return googleProductCategory.startsWith("Apparel & Accessories");
 }
 
 function resolveBaseUrl(siteOrigin?: string): string {
@@ -169,7 +187,7 @@ export class FeedService {
         visibility: { $nin: ["1", "Not Visible Individually"] },
       })
         .select(
-          "name slug sku description shortDescription basePrice specialPrice stockStatus qty allowBackorders brand images variants categoryId categorySlugs magentoCategories googleProductCategory"
+          "name slug sku description shortDescription basePrice specialPrice stockStatus qty allowBackorders brand gender images variants categoryId categorySlugs magentoCategories googleProductCategory"
         )
         .lean()
         .exec(),
@@ -190,6 +208,11 @@ export class FeedService {
       const description = rawDesc.slice(0, 4900) || product.name;
       const brand = (product.brand || "Store4Riders").trim();
       const googleProductCategory = resolveGoogleProductCategory(product, categoryMap);
+      const isApparel = isApparelCategory(googleProductCategory);
+      const hasExplicitGender = typeof product.gender === "string" && product.gender.trim().length > 0;
+      const resolvedGender = isApparel || hasExplicitGender ? resolveFeedGender(product.gender) : undefined;
+      const resolvedAgeGroup = isApparel ? ("adult" as const) : undefined;
+      const productGtin = String(product.gtin || product.ean || product.upc || "").trim() || undefined;
 
       const productImages = Array.isArray(product.images)
         ? product.images.map((img: any) => (typeof img === "string" ? img : img?.url)).filter(Boolean)
@@ -238,7 +261,11 @@ export class FeedService {
             specialPrice,
             brand,
             mpn: String(variant.sku),
+            gtin: productGtin,
+            identifierExists: Boolean(productGtin),
             googleProductCategory,
+            gender: resolvedGender,
+            ageGroup: resolvedAgeGroup,
             color: color || undefined,
             size: size || undefined,
           });
@@ -265,7 +292,11 @@ export class FeedService {
           specialPrice,
           brand,
           mpn: sku,
+          gtin: productGtin,
+          identifierExists: Boolean(productGtin),
           googleProductCategory,
+          gender: resolvedGender,
+          ageGroup: resolvedAgeGroup,
         });
       }
     }
@@ -308,8 +339,12 @@ export class FeedService {
           : []),
         `      <g:brand>${escapeXml(item.brand)}</g:brand>`,
         `      <g:mpn>${escapeXml(item.mpn)}</g:mpn>`,
+        ...(item.gtin ? [`      <g:gtin>${escapeXml(item.gtin)}</g:gtin>`] : []),
+        `      <g:identifier_exists>${item.identifierExists ? "true" : "false"}</g:identifier_exists>`,
         `      <g:condition>new</g:condition>`,
         `      <g:google_product_category>${escapeXml(item.googleProductCategory)}</g:google_product_category>`,
+        ...(item.gender ? [`      <g:gender>${escapeXml(item.gender)}</g:gender>`] : []),
+        ...(item.ageGroup ? [`      <g:age_group>${escapeXml(item.ageGroup)}</g:age_group>`] : []),
         ...(item.color ? [`      <g:color>${escapeXml(item.color)}</g:color>`] : []),
         ...(item.size ? [`      <g:size>${escapeXml(item.size)}</g:size>`] : []),
         "    </item>",
@@ -366,6 +401,8 @@ export class FeedService {
       "brand",
       "mpn",
       "google_product_category",
+      "gender",
+      "age_group",
       "color",
       "size",
     ].join(",");
@@ -386,6 +423,8 @@ export class FeedService {
         item.brand,
         item.mpn,
         item.googleProductCategory,
+        item.gender || "",
+        item.ageGroup || "",
         item.color || "",
         item.size || "",
       ]

@@ -539,16 +539,23 @@ export function buildSocialMetadata(params: {
   const image = (params.imageUrl || "").trim() || DEFAULT_OG_IMAGE;
   const alt = (params.imageAlt || params.title || "Store4Riders").trim();
 
+  const og: Record<string, any> = {
+    title: params.title,
+    description: params.description,
+    ...(params.url ? { url: params.url } : {}),
+    siteName: "Store4Riders",
+    locale: "en_IN",
+    images: [{ url: image, alt }],
+  };
+
+  // Next.js metadata.openGraph throws on non-standard og:type values like "product";
+  // omit openGraph.type for products so buildProductOpenGraphTags emits <meta property="og:type" content="product" /> cleanly.
+  if (params.type !== "product") {
+    og.type = params.type || "website";
+  }
+
   return {
-    openGraph: {
-      title: params.title,
-      description: params.description,
-      ...(params.url ? { url: params.url } : {}),
-      type: (params.type || "website") as any,
-      siteName: "Store4Riders",
-      locale: "en_IN",
-      images: [{ url: image, alt }],
-    },
+    openGraph: og,
     twitter: {
       card: "summary_large_image" as const,
       title: params.title,
@@ -572,6 +579,7 @@ export function buildProductOpenGraphTags(
   const sku = String(product.sku || product._id || product.slug || "").trim();
   const brand = String(product.brand || "Store4Riders").trim();
   const tags: Array<{ property: string; content: string }> = [
+    { property: "og:type", content: "product" },
     { property: "product:brand", content: brand },
     { property: "product:availability", content: isInStock ? "in stock" : "out of stock" },
     { property: "product:condition", content: "new" },

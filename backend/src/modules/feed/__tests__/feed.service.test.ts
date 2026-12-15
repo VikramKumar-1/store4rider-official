@@ -120,7 +120,44 @@ describe("Google Merchant Feed & Product Taxonomy", () => {
       expect(xml).toContain("<g:sale_price>4950.00 INR</g:sale_price>");
       expect(xml).toContain("<g:color>Black</g:color>");
       expect(xml).toContain("<g:size>L</g:size>");
+      expect(xml).toContain("<g:identifier_exists>false</g:identifier_exists>");
       expect(xml).toContain("<g:id>MOTUL-C2</g:id>");
+    });
+
+    it("emits g:gender and g:age_group for Apparel & Accessories items", async () => {
+      vi.spyOn(CategoryModel, "find").mockReturnValue({
+        select: () => ({
+          lean: () => ({
+            exec: vi.fn().mockResolvedValue([]),
+          }),
+        }),
+      } as any);
+
+      vi.spyOn(ProductModel, "find").mockReturnValue({
+        select: () => ({
+          lean: () => ({
+            exec: vi.fn().mockResolvedValue([
+              {
+                _id: "p_jacket",
+                name: "Axor Diva Womens Riding Jacket",
+                slug: "axor-diva-womens-riding-jacket",
+                sku: "AXOR-DIVA",
+                brand: "Axor",
+                gender: "Female",
+                basePrice: 6500,
+                stockStatus: 1,
+                images: [{ url: "https://cdn.example.com/diva.jpg" }],
+                variants: [],
+              },
+            ]),
+          }),
+        }),
+      } as any);
+
+      const xml = await FeedService.generateGoogleMerchantFeed("https://www.store4riders.com");
+      expect(xml).toContain("<g:gender>female</g:gender>");
+      expect(xml).toContain("<g:age_group>adult</g:age_group>");
+      expect(xml).toContain("<g:identifier_exists>false</g:identifier_exists>");
     });
   });
 
@@ -206,7 +243,7 @@ describe("Google Merchant Feed & Product Taxonomy", () => {
       const lines = csv.split("\n");
 
       expect(lines[0]).toBe(
-        "id,item_group_id,title,description,availability,condition,price,sale_price,link,image_link,additional_image_link,brand,mpn,google_product_category,color,size"
+        "id,item_group_id,title,description,availability,condition,price,sale_price,link,image_link,additional_image_link,brand,mpn,google_product_category,gender,age_group,color,size"
       );
       expect(lines).toHaveLength(4);
       expect(lines[1]).toContain("AX-APEX-BLK-L,AX-APEX,");
