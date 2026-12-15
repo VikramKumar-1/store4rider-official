@@ -259,8 +259,11 @@ export async function sendOrderShippedWhatsApp(
 
   const { customerName, firstName, phone, orderNumber } = resolveOrderWhatsAppContext(order, user);
   const frontendBase = (process.env.FRONTEND_URL || "https://store4riders.com").replace(/\/$/, "");
+  const normalizedShipmentUrl = shipment.trackingUrl
+    ? shipment.trackingUrl.replace(/^https?:\/\/(www\.)?shiprocket\.co\/tracking\//i, "https://store4riders.shiprocket.co/tracking/")
+    : undefined;
   const trackingUrl =
-    shipment.trackingUrl ||
+    normalizedShipmentUrl ||
     `${frontendBase}/track-order${orderNumber ? `?order=${encodeURIComponent(orderNumber)}` : ""}`;
 
   return sendWhatsAppTemplate({

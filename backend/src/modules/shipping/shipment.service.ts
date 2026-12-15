@@ -289,11 +289,8 @@ export class ShipmentService {
     await order.save();
 
     if (result.awb) {
-      this.notifyWhatsAppDispatchAndInvoice(order, {
-        courierName: result.courierName || "Shiprocket",
-        awb: result.awb,
-        trackingUrl: shipment.trackingUrl || this.resolveProviderTrackingUrl("shiprocket", result.awb),
-      });
+      // Do not send AiSensy "Order Shipped" tracking link on AWB assignment alone;
+      // dispatch notifications fire once the courier actually picks up the parcel (PICKED_UP / IN_TRANSIT).
       this.notifySnapmintTrackingIfEligible(shipment, order);
     }
 
@@ -462,10 +459,8 @@ export class ShipmentService {
     await ensureShipmentPartialIndexes?.();
     await shipment.save();
 
-    // Transition Order to shipped if AWB assigned
-    if (result.awb) {
-      order.status = "shipped";
-    } else {
+    // Mark order as packed when shipment is created; it transitions to "shipped" on actual courier pickup
+    if (["pending", "confirmed", "processing"].includes(String(order.status || "").toLowerCase())) {
       order.status = "packed";
     }
     order.warehouseId = warehouseId;
@@ -480,11 +475,7 @@ export class ShipmentService {
     await order.save();
 
     if (result.awb) {
-      this.notifyWhatsAppDispatchAndInvoice(order, {
-        courierName: provider.toUpperCase(),
-        awb: result.awb,
-        trackingUrl: shipment.trackingUrl || this.resolveProviderTrackingUrl(provider, result.awb),
-      });
+      // Dispatch WhatsApp/Email fires on actual pickup/in-transit scan, not at pre-pickup AWB generation
       this.notifySnapmintTrackingIfEligible(shipment, order);
     }
 
@@ -1364,8 +1355,24 @@ export class ShipmentService {
     }
 
     if (mappedStatus === "PICKED_UP" || mappedStatus === "IN_TRANSIT" || mappedStatus === "OUT_FOR_DELIVERY") {
-      if (order && !["shipped", "delivered", "cancelled", "refunded"].includes(String(order.status || "").toLowerCase())) {
+      const currentOrdStatus = String(order?.status || "").toLowerCase();
+      const wasPrePickup = !["PICKED_UP", "IN_TRANSIT", "OUT_FOR_DELIVERY", "DELIVERED"].includes(existingUpperStatus);
+      const shouldNotifyDispatch =
+        Boolean(order) &&
+        wasPrePickup &&
+        !["shipped", "delivered", "cancelled", "refunded"].includes(currentOrdStatus) &&
+        Boolean(shipment.awb);
+
+      if (order && !["shipped", "delivered", "cancelled", "refunded"].includes(currentOrdStatus)) {
         await OrderModel.findByIdAndUpdate(targetOrderId, { status: "shipped" });
+      }
+
+      if (shouldNotifyDispatch) {
+        this.notifyWhatsAppDispatchAndInvoice(order, {
+          courierName: shipment.courierName || providerKey.toUpperCase(),
+          awb: shipment.awb,
+          trackingUrl: shipment.trackingUrl || this.resolveProviderTrackingUrl(providerKey, shipment.awb),
+        });
       }
       return;
     }
@@ -1876,13 +1883,7 @@ export class ShipmentService {
             timestamp: new Date(),
           });
           await order.save();
-          if (!isReverse && !isExchangeFwd) {
-            this.notifyWhatsAppDispatchAndInvoice(order, {
-              courierName: shipment.courierName || providerDisplay,
-              awb: foundAwb,
-              trackingUrl: shipment.trackingUrl,
-            });
-          } else if (isExchangeFwd) {
+          if (isExchangeFwd) {
             void this.notifyExchangeMilestone(order, {
               subject: EmailSubjects.exchangeDispatched(order.orderNumber, foundAwb),
               title: "Replacement Gear Dispatched",
@@ -2626,11 +2627,6 @@ export class ShipmentService {
               },
             });
           }
-          this.notifyWhatsAppDispatchAndInvoice(order, {
-            courierName: assignedCourier,
-            awb: assignedAwb,
-            trackingUrl: shipment.trackingUrl,
-          });
         }
       }
 

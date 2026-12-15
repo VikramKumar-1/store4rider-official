@@ -1701,7 +1701,7 @@ describe("ShipmentService - Deep Edge Case & Robustness Suite", () => {
 
         expect(res.success).toBe(true);
         expect(mockOrder.warehouseId).toBe("wh_kolkata");
-        expect(mockOrder.status).toBe("shipped");
+        expect(mockOrder.status).toBe("packed");
         expect(createSpy).toHaveBeenCalledWith(
           expect.objectContaining({
             warehouseId: "wh_kolkata",
@@ -1748,6 +1748,80 @@ describe("ShipmentService - Deep Edge Case & Robustness Suite", () => {
           warehouseId: "wh_pune",
         })
       ).rejects.toThrow(/already exists.*Cancel it first/i);
+    });
+
+    it("does NOT send AiSensy shipped tracking WhatsApp on AWB assignment, and sends it only on PICKED_UP / IN_TRANSIT", async () => {
+      const whatsappMod = await import("../../../core/notifications/whatsapp");
+      const waShipSpy = vi.spyOn(whatsappMod, "sendOrderShippedWhatsApp").mockResolvedValue({ sent: true });
+
+      try {
+        const mockOrder: any = {
+          _id: "ord_wa_pickup_1",
+          orderNumber: "OD-WA-PU-1",
+          status: "confirmed",
+          notes: [],
+          shippingAddress: { fullName: "Shehzad", phone: "9876543210" },
+          save: vi.fn().mockResolvedValue(true),
+        };
+        const mockShipment: any = {
+          _id: "ship_wa_pickup_1",
+          orderId: "ord_wa_pickup_1",
+          provider: "shiprocket",
+          shipmentType: "forward",
+          status: "SHIPMENT_CREATED",
+          awb: undefined,
+          save: vi.fn().mockResolvedValue(true),
+        };
+        (OrderModel.findOne as any).mockResolvedValue(mockOrder);
+        (ShipmentModel.findOne as any).mockResolvedValue(mockShipment);
+        (OrderModel.findByIdAndUpdate as any).mockResolvedValue({});
+
+        // 1. AWB Assigned webhook (parcel NOT picked up yet) -> MUST NOT send WhatsApp tracking link
+        await ShipmentService.handleWebhook(
+          "shiprocket",
+          {
+            awb: "1504879453996",
+            order_id: "OD-WA-PU-1",
+            courier_name: "Delhivery",
+            current_status: "AWB Assigned",
+          },
+          {}
+        );
+        expect(mockShipment.status).toBe("AWB_ASSIGNED");
+        expect(waShipSpy).not.toHaveBeenCalled();
+
+        // 2. Actual Picked Up webhook -> MUST send WhatsApp tracking link once
+        mockOrder.status = "packed";
+        await ShipmentService.handleWebhook(
+          "shiprocket",
+          {
+            awb: "1504879453996",
+            order_id: "OD-WA-PU-1",
+            courier_name: "Delhivery",
+            current_status: "Picked Up",
+          },
+          {}
+        );
+        expect(mockShipment.status).toBe("PICKED_UP");
+        expect(waShipSpy).toHaveBeenCalledTimes(1);
+
+        // 3. Subsequent In Transit scan -> MUST NOT duplicate WhatsApp tracking link
+        mockOrder.status = "shipped";
+        await ShipmentService.handleWebhook(
+          "shiprocket",
+          {
+            awb: "1504879453996",
+            order_id: "OD-WA-PU-1",
+            courier_name: "Delhivery",
+            current_status: "In Transit",
+          },
+          {}
+        );
+        expect(mockShipment.status).toBe("IN_TRANSIT");
+        expect(waShipSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        waShipSpy.mockRestore();
+      }
     });
   });
 });
