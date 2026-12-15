@@ -41,3 +41,129 @@ export const validateIndianMobile = (phone: string): { isValid: boolean; error?:
   }
   return { isValid: true };
 };
+
+const ALLOWED_BIO_TAGS = new Set([
+  "p",
+  "br",
+  "strong",
+  "b",
+  "em",
+  "i",
+  "u",
+  "ul",
+  "ol",
+  "li",
+  "h2",
+  "h3",
+  "h4",
+  "span",
+  "blockquote",
+  "a",
+]);
+
+function isSafeBioHref(rawHref: string): boolean {
+  const trimmed = rawHref.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
+  if (trimmed.startsWith("#")) return false;
+  return /^(?:https?:\/\/|mailto:)/i.test(trimmed);
+}
+
+/**
+ * Sanitizes author bio HTML so safe formatting and hyperlinks (<a href="...">)
+ * render cleanly while stripping scripts, styles, full-document wrappers, and
+ * unsafe attributes/protocols. Plain-text bios pass through unchanged.
+ */
+export const sanitizeAuthorBioHtml = (rawBio: string): string => {
+  if (!rawBio || typeof rawBio !== "string") return "";
+  let working = rawBio.trim();
+  if (!working) return "";
+
+  // If a full HTML document was pasted (e.g. <!DOCTYPE html>...<body>...</body>), extract body content
+  const bodyMatch = working.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i);
+  if (bodyMatch && typeof bodyMatch[1] === "string") {
+    working = bodyMatch[1].trim();
+  }
+
+  // Remove dangerous/non-content blocks completely
+  working = working.replace(
+    /<(script|style|iframe|object|embed|applet|noscript|svg|form|head|title)\b[\s\S]*?<\/\1>/gi,
+    ""
+  );
+  working = working.replace(
+    /<!DOCTYPE[^>]*>|<(script|style|iframe|object|embed|applet|base|meta|link)\b[^>]*\/?>/gi,
+    ""
+  );
+
+  // Strip HTML comments
+  working = working.replace(/<!--[\s\S]*?-->/g, "");
+
+  // Normalize <h1> to <h2> so it fits author card hierarchy
+  working = working.replace(/<(\/?)h1\b[^>]*>/gi, "<$1h2>");
+
+  // Sanitize <a>...</a> pairs first so unsafe links unwrap cleanly without stray </a>
+  working = working.replace(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi, (_full, attrs: string, inner: string) => {
+    const hrefMatch = attrs.match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+    const rawHref = hrefMatch ? (hrefMatch[1] ?? hrefMatch[2] ?? hrefMatch[3] ?? "") : "";
+    if (!isSafeBioHref(rawHref)) {
+      return inner;
+    }
+    const escapedHref = rawHref.trim().replace(/"/g, "&quot;");
+    const isExternal = /^https?:\/\//i.test(rawHref.trim());
+    return isExternal
+      ? `<a href="${escapedHref}" target="_blank" rel="noopener noreferrer">${inner}</a>`
+      : `<a href="${escapedHref}">${inner}</a>`;
+  });
+
+  // Filter tags against allowlist and sanitize attributes
+  working = working.replace(/<(\/?)([a-zA-Z0-9]+)\b([^>]*)>/g, (_full, slash: string, rawTag: string, attrs: string) => {
+    const tag = rawTag.toLowerCase();
+    if (!ALLOWED_BIO_TAGS.has(tag)) {
+      return "";
+    }
+    if (slash) {
+      return tag === "br" ? "" : `</${tag}>`;
+    }
+    if (tag === "br") {
+      return "<br />";
+    }
+    if (tag === "a") {
+      const hrefMatch = attrs.match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+      const rawHref = hrefMatch ? (hrefMatch[1] ?? hrefMatch[2] ?? hrefMatch[3] ?? "") : "";
+      if (!isSafeBioHref(rawHref)) {
+        return "";
+      }
+      const escapedHref = rawHref.trim().replace(/"/g, "&quot;");
+      const isExternal = /^https?:\/\//i.test(rawHref.trim());
+      if (isExternal) {
+        return `<a href="${escapedHref}" target="_blank" rel="noopener noreferrer">`;
+      }
+      return `<a href="${escapedHref}">`;
+    }
+    // Strip all attributes from other allowed tags (removes inline styles, onclick, etc.)
+    return `<${tag}>`;
+  });
+
+  return working.trim();
+};
+
+/**
+ * Strips HTML tags and decodes common entities into clean plain text
+ * (useful for meta descriptions, JSON-LD, and compact admin previews).
+ */
+export const stripHtmlTags = (html: string): string => {
+  if (!html || typeof html !== "string") return "";
+  const bodyMatch = html.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i);
+  const source = bodyMatch && typeof bodyMatch[1] === "string" ? bodyMatch[1] : html;
+  return source
+    .replace(/<(script|style|head|title)\b[\s\S]*?<\/\1>/gi, "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#039;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/\s+/g, " ")
+    .trim();
+};

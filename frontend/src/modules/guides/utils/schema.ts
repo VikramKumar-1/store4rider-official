@@ -57,7 +57,7 @@ export function buildAuthorSchema(
     url: authorUrl,
     jobTitle: author?.jobTitle || "Motorcycle Gear Specialist",
     description:
-      author?.bio ||
+      stripHtmlToText(author?.bio || "") ||
       "Senior motorcycle gear specialist and technical contributor at Store4Riders India.",
     worksFor: {
       "@type": "Organization",

@@ -33,7 +33,7 @@ import { IBlogAuthorProfile } from "@store4riders/shared-types";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { createBlogAuthorSchema } from "@store4riders/shared-validation";
-import { slugify } from "@store4riders/shared-utils";
+import { slugify, stripHtmlTags } from "@store4riders/shared-utils";
 import { compressImageToWebP, uploadImageToS3 } from "@/core/utils/imageCompressor";
 
 type AuthorFormValues = {
@@ -306,7 +306,7 @@ export function AdminBlogAuthors() {
 
                       {author.bio && (
                         <p className="text-xs text-slate-500 mt-1 line-clamp-2 max-w-2xl">
-                          {author.bio}
+                          {stripHtmlTags(author.bio)}
                         </p>
                       )}
 
@@ -449,10 +449,13 @@ export function AdminBlogAuthors() {
             </label>
             <textarea
               {...register("bio")}
-              rows={3}
-              placeholder="Write a short bio describing the writer's riding background, gear testing experience, and expertise..."
+              rows={5}
+              placeholder="Write a bio describing the writer's riding background, gear testing experience, and expertise. HTML with <a href='...'>links</a> is supported."
               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand"
             />
+            <p className="text-[10px] text-slate-400 mt-1">
+              Supports plain text or HTML (including &lt;p&gt;, &lt;strong&gt;, and &lt;a href=&quot;https://...&quot;&gt;hyperlinks&lt;/a&gt;).
+            </p>
           </div>
 
           {/* Social Links */}

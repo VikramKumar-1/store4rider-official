@@ -4,7 +4,7 @@ import React from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { IGuideAuthor } from "@store4riders/shared-types";
-import { slugify } from "@store4riders/shared-utils";
+import { slugify, sanitizeAuthorBioHtml } from "@store4riders/shared-utils";
 import { Instagram, Facebook, Youtube, ExternalLink, PenTool, Award, Shield } from "lucide-react";
 
 interface GuideAuthorCardProps {
@@ -49,6 +49,8 @@ export const GuideAuthorCard: React.FC<GuideAuthorCardProps> = ({
       ? "The Store4Riders Editorial Team brings together veteran motorcyclists, gear technicians, and long-distance touring specialists dedicated to verified rider safety, unbiased gear reviews, and authentic riding advice across India."
       : `${author?.name || "This contributor"} is a dedicated motorcycle gear specialist and rider for Store4Riders, providing hands-on insights on protective equipment, track standards, and maintenance.`);
 
+  const sanitizedBio = sanitizeAuthorBioHtml(bioText);
+  const hasHtmlBio = /<[a-z][\s\S]*>/i.test(sanitizedBio);
   const jobTitle = author?.jobTitle || (isTeam ? "Editorial & Technical Gear Desk" : "Motorcycle Gear Specialist");
   const socialLinks = Array.isArray(author?.sameAs) ? author.sameAs.filter(Boolean) : [];
   const authorHref = `/guides/author/${slugify(author?.name || "store4riders-team")}`;
@@ -114,9 +116,16 @@ export const GuideAuthorCard: React.FC<GuideAuthorCardProps> = ({
           </p>
 
           {/* Author Bio */}
-          <p className="text-xs sm:text-sm text-slate-600 leading-relaxed max-w-2xl">
-            {bioText}
-          </p>
+          {hasHtmlBio ? (
+            <div
+              className="text-xs sm:text-sm text-slate-600 leading-relaxed max-w-2xl space-y-2 [&_h2]:text-sm [&_h2]:font-bold [&_h2]:text-slate-900 [&_h2]:mt-1 [&_h2]:mb-1 [&_h3]:text-xs [&_h3]:sm:text-sm [&_h3]:font-bold [&_h3]:text-slate-900 [&_p]:leading-relaxed [&_strong]:font-semibold [&_strong]:text-slate-800 [&_a]:text-blue-600 hover:[&_a]:text-blue-800 [&_a]:underline [&_a]:font-medium [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
+              dangerouslySetInnerHTML={{ __html: sanitizedBio }}
+            />
+          ) : (
+            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed max-w-2xl">
+              {bioText}
+            </p>
+          )}
 
           {/* Dynamic Social Profiles — Only rendered if author actually has profiles */}
           {socialLinks.length > 0 && (

@@ -18,7 +18,7 @@ export const blogAuthorSchema = z.object({
   url: z.string().optional().or(z.literal("")),
   jobTitle: z.string().max(100).optional().or(z.literal("")),
   avatar: z.string().optional().or(z.literal("")),
-  bio: z.string().max(500).optional().or(z.literal("")),
+  bio: z.string().max(10000).optional().or(z.literal("")),
   sameAs: z.array(z.string()).optional().default([]),
 });
 
@@ -27,7 +27,7 @@ export const createBlogAuthorSchema = z.object({
   slug: z.string().trim().min(2).max(120).optional().or(z.literal("")),
   jobTitle: z.string().trim().max(100).optional().or(z.literal("")),
   avatar: z.string().trim().optional().or(z.literal("")),
-  bio: z.string().trim().max(1000).optional().or(z.literal("")),
+  bio: z.string().trim().max(10000).optional().or(z.literal("")),
   sameAs: z.array(z.string().trim()).optional().default([]),
   isActive: z.boolean().optional().default(true),
 });

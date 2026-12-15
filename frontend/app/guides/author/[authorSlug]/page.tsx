@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getRobotsMetadata, getSiteUrl } from "@/core/utils/seo-schema";
+import { stripHtmlTags } from "@store4riders/shared-utils";
 import {
   GuidesAuthorModule,
   fetchPublicBlogPosts,
@@ -42,8 +43,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const author = centralAuthor || result.items[0]?.author;
   const authorName = author?.name || formatAuthorFallbackName(cleanSlug);
   const title = `${authorName} — Motorcycle Gear Guides | Store4Riders`;
+  const plainBio = stripHtmlTags(author?.bio || "");
   const description =
-    author?.bio?.trim() ||
+    plainBio.slice(0, 300) ||
     `Read expert motorcycle gear guides, reviews, and riding maintenance tips written by ${authorName} at Store4Riders.`;
   const canonical = `${getSiteUrl()}/guides/author/${cleanSlug}`;
 

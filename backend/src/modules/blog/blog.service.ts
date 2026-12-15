@@ -8,7 +8,7 @@ import {
   IBlogAuthorProfile,
 } from "@store4riders/shared-types";
 import { NotFoundError, ConflictError, ValidationError } from "../../core/errors/AppError";
-import { slugify } from "@store4riders/shared-utils";
+import { slugify, sanitizeAuthorBioHtml } from "@store4riders/shared-utils";
 import { FilterQuery } from "mongoose";
 import { getCache, setCache, clearBlogCaches } from "../../core/cache/redis";
 
@@ -36,7 +36,7 @@ function buildAuthorSnapshot(profile: IBlogAuthorProfile): IBlogAuthor {
     url: `/guides/author/${profile.slug}`,
     jobTitle: profile.jobTitle || "",
     avatar: profile.avatar || "",
-    bio: profile.bio || "",
+    bio: profile.bio ? sanitizeAuthorBioHtml(profile.bio) : "",
     sameAs: Array.isArray(profile.sameAs) ? profile.sameAs.filter(Boolean) : [],
   };
 }
@@ -247,6 +247,11 @@ export class BlogService {
         authorId = String(authorProfile._id || authorId);
         author = buildAuthorSnapshot(authorProfile);
       }
+    } else if (author && author.bio !== undefined) {
+      author = {
+        ...author,
+        bio: author.bio ? sanitizeAuthorBioHtml(author.bio) : "",
+      };
     }
 
     const postData: Partial<IBlogPost> = {
@@ -328,6 +333,12 @@ export class BlogService {
         authorId = String(authorProfile._id || data.authorId);
         author = buildAuthorSnapshot(authorProfile);
       }
+    } else if (data.author && data.author.bio !== undefined) {
+      author = {
+        ...(author || { name: "Store4Riders Team" }),
+        ...data.author,
+        bio: data.author.bio ? sanitizeAuthorBioHtml(data.author.bio) : "",
+      };
     }
 
     // Published date management
@@ -739,6 +750,7 @@ export class BlogService {
     const created = await BlogRepository.createAuthor({
       ...data,
       slug,
+      bio: data.bio ? sanitizeAuthorBioHtml(data.bio) : "",
       sameAs: Array.isArray(data.sameAs) ? data.sameAs.filter(Boolean) : [],
     });
 
@@ -768,6 +780,7 @@ export class BlogService {
     const updated = await BlogRepository.updateAuthor(existing._id?.toString() || id, {
       ...data,
       slug,
+      ...(data.bio !== undefined ? { bio: sanitizeAuthorBioHtml(data.bio) } : {}),
       ...(data.sameAs !== undefined
         ? { sameAs: Array.isArray(data.sameAs) ? data.sameAs.filter(Boolean) : [] }
         : {}),

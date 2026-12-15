@@ -1461,10 +1461,13 @@ export function AdminBlogEditor({ id }: AdminBlogEditorProps) {
                 </label>
                 <textarea
                   {...register("author.bio")}
-                  rows={2}
-                  placeholder="e.g. 15+ years riding experience, touring across Himalayas, tested 100+ helmets and certified CE protective gear..."
+                  rows={4}
+                  placeholder="e.g. 15+ years riding experience, touring across Himalayas. HTML with <a href='...'>links</a> is supported."
                   className="w-full text-xs p-2.5 border border-slate-300 rounded-lg focus:outline-hidden focus:border-brand"
                 />
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Supports plain text or HTML (including &lt;p&gt;, &lt;strong&gt;, and &lt;a href=&quot;https://...&quot;&gt;hyperlinks&lt;/a&gt;).
+                </p>
               </div>
             </div>
 

@@ -6151,7 +6151,14 @@ export class OrderService {
 
     const lowerReply = replyText.toLowerCase();
     let nextWaStatus = matchingOrder.whatsappVerificationStatus || "replied";
-    if (lowerReply.includes("yes, confirm") || lowerReply === "confirm" || lowerReply === "yes") {
+    if (
+      lowerReply.includes("yes, confirm") ||
+      lowerReply.includes("yes. confirm") ||
+      lowerReply.includes("yes. order confirm") ||
+      lowerReply.includes("order confirmed") ||
+      lowerReply === "confirm" ||
+      lowerReply === "yes"
+    ) {
       nextWaStatus = "confirmed";
     } else if (lowerReply.includes("cancel")) {
       nextWaStatus = "cancelled";
