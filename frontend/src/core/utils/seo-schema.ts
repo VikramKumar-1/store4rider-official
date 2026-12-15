@@ -222,7 +222,62 @@ export function buildBreadcrumbSchema(
 }
 
 /**
- * Builds 100% Google Rich Results compliant Schema.org Product JSON-LD.
+ * Resolves effective pricing and stock availability for both simple and configurable products.
+ */
+export function resolveProductSeoPricingAndStock(product: any): {
+  basePrice: number;
+  specialPrice: number | null;
+  effectivePrice: number;
+  isInStock: boolean;
+} {
+  let basePrice = Number(product?.basePrice) || 0;
+  const variants = Array.isArray(product?.variants) ? product.variants : [];
+
+  if (basePrice <= 0 && variants.length > 0) {
+    const variantPrices = variants
+      .map((v: any) => Number(v?.price) || 0)
+      .filter((p: number) => p > 0);
+    if (variantPrices.length > 0) {
+      basePrice = Math.min(...variantPrices);
+    }
+  }
+
+  let specialPrice: number | null = null;
+  const rawSpecial = Number(product?.specialPrice) || 0;
+  if (rawSpecial > 0 && (basePrice <= 0 || rawSpecial < basePrice)) {
+    specialPrice = rawSpecial;
+  } else if (variants.length > 0) {
+    const variantSpecials = variants
+      .map((v: any) => Number(v?.specialPrice) || 0)
+      .filter((p: number) => p > 0 && (basePrice <= 0 || p < basePrice));
+    if (variantSpecials.length > 0) {
+      specialPrice = Math.min(...variantSpecials);
+    }
+  }
+
+  const effectivePrice = specialPrice && specialPrice > 0 ? specialPrice : basePrice;
+
+  const hasVariantStock = variants.some(
+    (v: any) => v && v.status !== "disabled" && Number(v.stock) > 0
+  );
+  const isInStock =
+    product?.allowBackorders === true ||
+    product?.stockStatus === 1 ||
+    product?.stockStatus === true ||
+    (typeof product?.stockQuantity === "number" && product.stockQuantity > 0) ||
+    (typeof product?.qty === "number" && product.qty > 0) ||
+    hasVariantStock;
+
+  return {
+    basePrice: Number(basePrice.toFixed(2)),
+    specialPrice: specialPrice ? Number(specialPrice.toFixed(2)) : null,
+    effectivePrice: Number(effectivePrice.toFixed(2)),
+    isInStock,
+  };
+}
+
+/**
+ * Builds 100% Google Rich Results & Meta Microdata compliant Schema.org Product JSON-LD.
  * Includes complete offers, seller, return policy, and shipping details.
  */
 export function buildProductSchema(
@@ -250,13 +305,7 @@ export function buildProductSchema(
   }
 
   const sku = product.sku || product._id || product.slug;
-  const rawPrice = product.specialPrice || product.basePrice || 0;
-  const price = Number(Number(rawPrice).toFixed(2));
-  const isInStock =
-    product.stockStatus === 1 ||
-    product.stockStatus === true ||
-    (typeof product.stockQuantity === "number" && product.stockQuantity > 0) ||
-    (typeof product.qty === "number" && product.qty > 0);
+  const { effectivePrice: price, isInStock } = resolveProductSeoPricingAndStock(product);
 
   // Price valid until: next year same date for standard catalog
   const priceValidUntil = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000)
@@ -274,6 +323,7 @@ export function buildProductSchema(
     image: images.length > 0 ? images : [`${normalizedSiteUrl}/Store4riders-Logo.jpg`],
     description: cleanText(product.metaDescription || product.shortDescription || product.description || product.name),
     sku: sku,
+    productID: sku,
     mpn: product.hsnCode || sku,
     brand: {
       "@type": "Brand",
@@ -484,7 +534,7 @@ export function buildSocialMetadata(params: {
   url?: string;
   imageUrl?: string;
   imageAlt?: string;
-  type?: "website" | "article";
+  type?: "website" | "article" | "product";
 }) {
   const image = (params.imageUrl || "").trim() || DEFAULT_OG_IMAGE;
   const alt = (params.imageAlt || params.title || "Store4Riders").trim();
@@ -494,7 +544,7 @@ export function buildSocialMetadata(params: {
       title: params.title,
       description: params.description,
       ...(params.url ? { url: params.url } : {}),
-      type: params.type || "website",
+      type: (params.type || "website") as any,
       siteName: "Store4Riders",
       locale: "en_IN",
       images: [{ url: image, alt }],
@@ -506,5 +556,47 @@ export function buildSocialMetadata(params: {
       images: [image],
     },
   };
+}
+
+/**
+ * Generates Meta / Instagram OpenGraph product meta tag pairs (`property` + `content`)
+ * required by `facebookexternalhit` and Meta Commerce Manager link scrapers.
+ */
+export function buildProductOpenGraphTags(
+  product: any
+): Array<{ property: string; content: string }> {
+  if (!product) return [];
+
+  const { basePrice, specialPrice, effectivePrice, isInStock } =
+    resolveProductSeoPricingAndStock(product);
+  const sku = String(product.sku || product._id || product.slug || "").trim();
+  const brand = String(product.brand || "Store4Riders").trim();
+  const tags: Array<{ property: string; content: string }> = [
+    { property: "product:brand", content: brand },
+    { property: "product:availability", content: isInStock ? "in stock" : "out of stock" },
+    { property: "product:condition", content: "new" },
+  ];
+
+  if (sku) {
+    tags.push({ property: "product:retailer_item_id", content: sku });
+  }
+
+  if (effectivePrice > 0) {
+    const regularAmount = (basePrice > 0 ? basePrice : effectivePrice).toFixed(2);
+    tags.push(
+      { property: "product:price:amount", content: regularAmount },
+      { property: "product:price:currency", content: "INR" },
+      { property: "og:price:amount", content: effectivePrice.toFixed(2) },
+      { property: "og:price:currency", content: "INR" }
+    );
+    if (specialPrice && specialPrice > 0 && specialPrice < basePrice) {
+      tags.push(
+        { property: "product:sale_price:amount", content: specialPrice.toFixed(2) },
+        { property: "product:sale_price:currency", content: "INR" }
+      );
+    }
+  }
+
+  return tags;
 }
 

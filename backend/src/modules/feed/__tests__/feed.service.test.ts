@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { FeedService, resolveGoogleProductCategory, escapeCsv } from "../feed.service";
+import { FeedService, resolveGoogleProductCategory, escapeCsv, escapeXml } from "../feed.service";
 import { CategoryModel } from "../../category/category.model";
 import { ProductModel } from "../../product/product.model";
 
@@ -217,6 +217,12 @@ describe("Google Merchant Feed & Product Taxonomy", () => {
       expect(lines[2]).toContain(",out of stock,new,5500.00 INR,4950.00 INR,");
       expect(lines[3]).toContain("MOTUL-C2,,Motul C2 Chain Lube,");
       expect(lines[3]).toContain(",in stock,new,250.00 INR,,");
+    });
+  });
+
+  describe("XML sanitization", () => {
+    it("strips invalid XML 1.0 control characters while preserving normal text", () => {
+      expect(escapeXml("Hello\u0000\u000B\u001F & <World>")).toBe("Hello &amp; &lt;World&gt;");
     });
   });
 });

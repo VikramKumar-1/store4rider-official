@@ -5,6 +5,8 @@ import {
   buildOrganizationSchema,
   buildBreadcrumbSchema,
   buildProductSchema,
+  buildProductOpenGraphTags,
+  buildSocialMetadata,
   buildCollectionSchema,
   buildFAQSchema,
 } from "../seo-schema";
@@ -146,6 +148,64 @@ describe("SEO Schema Utilities", () => {
       expect(schema!.offers.availability).toBe("https://schema.org/OutOfStock");
       expect(schema!.offers.hasMerchantReturnPolicy).toBeUndefined();
       expect(schema!.image).toEqual(["https://store4riders.com/Store4riders-Logo.jpg"]);
+    });
+
+    it("should resolve price and stock from variants when configurable parent basePrice is 0", () => {
+      const product = {
+        name: "Forma Adventure Dry Boots High",
+        slug: "forma-adventure-dry-boots-high",
+        sku: "FORMA-ADV-HIGH",
+        basePrice: 0,
+        stockStatus: 0,
+        brand: "Forma",
+        variants: [
+          { sku: "FORMA-ADV-42", price: 24999, stock: 3, status: "enabled" },
+          { sku: "FORMA-ADV-43", price: 25999, stock: 0, status: "enabled" },
+        ],
+      };
+
+      const schema = buildProductSchema(product as any, "https://www.store4riders.com");
+      expect(schema).not.toBeNull();
+      expect(schema!.productID).toBe("FORMA-ADV-HIGH");
+      expect(schema!.offers.price).toBe(24999);
+      expect(schema!.offers.availability).toBe("https://schema.org/InStock");
+    });
+  });
+
+  describe("buildProductOpenGraphTags & buildSocialMetadata", () => {
+    it("should emit og:type product in buildSocialMetadata", () => {
+      const social = buildSocialMetadata({
+        title: "Axor Diva Womens Riding Jacket | Store4Riders",
+        description: "Certified riding jacket",
+        url: "/axor-diva-womens-riding-jacket",
+        imageUrl: "https://cdn.store4riders.com/axor-diva.jpg",
+        type: "product",
+      });
+
+      expect(social.openGraph.type).toBe("product");
+    });
+
+    it("should generate Meta OpenGraph product tags including sale price and retailer_item_id", () => {
+      const tags = buildProductOpenGraphTags({
+        name: "Axor Diva Womens Riding Jacket",
+        slug: "axor-diva-womens-riding-jacket",
+        sku: "AXOR-DIVA-01",
+        brand: "Axor",
+        basePrice: 6500,
+        specialPrice: 5999,
+        stockStatus: 1,
+      });
+
+      const byProp = Object.fromEntries(tags.map((t) => [t.property, t.content]));
+      expect(byProp["product:brand"]).toBe("Axor");
+      expect(byProp["product:availability"]).toBe("in stock");
+      expect(byProp["product:condition"]).toBe("new");
+      expect(byProp["product:retailer_item_id"]).toBe("AXOR-DIVA-01");
+      expect(byProp["product:price:amount"]).toBe("6500.00");
+      expect(byProp["product:price:currency"]).toBe("INR");
+      expect(byProp["product:sale_price:amount"]).toBe("5999.00");
+      expect(byProp["product:sale_price:currency"]).toBe("INR");
+      expect(byProp["og:price:amount"]).toBe("5999.00");
     });
   });
 

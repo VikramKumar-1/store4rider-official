@@ -38,6 +38,25 @@ export default function robots(): MetadataRoute.Robots {
         ],
       },
       {
+        // Explicitly allow Meta / Instagram / Facebook product scrapers and link previewers
+        userAgent: [
+          "facebookexternalhit",
+          "Facebot",
+          "Instagram",
+        ],
+        allow: "/",
+        disallow: [
+          "/admin",
+          "/admin/*",
+          "/account",
+          "/account/*",
+          "/cart",
+          "/checkout",
+          "/checkout/*",
+          "/api/*",
+        ],
+      },
+      {
         // Explicitly allow leading AI search engines and LLM crawlers
         userAgent: [
           "GPTBot",

@@ -9,6 +9,7 @@ import ProductsLoading from "../products/loading";
 import ProductDetailLoading from "../products/[slug]/loading";
 import {
   buildProductSchema,
+  buildProductOpenGraphTags,
   buildBreadcrumbSchema,
   buildCollectionSchema,
   buildFAQSchema,
@@ -265,8 +266,14 @@ function buildProductMetadata(product: any, candidateSlug: string): Metadata {
         .map((k: string) => k.trim())
         .filter(Boolean)
     : ["riding gear", "motorcycle", "store4riders", product.name];
-  const imageUrl = product.images?.[0]?.url;
+  const resolvedThumb = getProductThumbnailUrl(product);
+  const imageUrl =
+    product.images?.[0]?.url ||
+    (resolvedThumb && resolvedThumb !== "/no-image.svg" ? resolvedThumb : "");
   const canonicalPath = `/${candidateSlug.toLowerCase().trim()}`;
+
+  const productOgTags = buildProductOpenGraphTags(product);
+  const otherMeta = Object.fromEntries(productOgTags.map((t) => [t.property, t.content]));
 
   return {
     title: {
@@ -284,7 +291,9 @@ function buildProductMetadata(product: any, candidateSlug: string): Metadata {
       url: canonicalPath,
       imageUrl: imageUrl || DEFAULT_OG_IMAGE,
       imageAlt: product.name,
+      type: "product",
     }),
+    other: otherMeta,
   };
 }
 
@@ -439,8 +448,13 @@ async function renderProductPage(
   const rawSize = resolvedSearchParams?.size;
   const initialSizeQuery = Array.isArray(rawSize) ? rawSize[0] : rawSize;
 
+  const productOgTags = buildProductOpenGraphTags(product);
+
   return (
     <>
+      {productOgTags.map((tag) => (
+        <meta key={tag.property} property={tag.property} content={tag.content} />
+      ))}
       {productSchema && (
         <script
           type="application/ld+json"
