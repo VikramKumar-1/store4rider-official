@@ -78,12 +78,15 @@ describe("snapmintCsvParser", () => {
     expect(rows[0]!.orderValue).toBe(9251);
   });
 
-  it("parses Authorized Date in M/D/YYYY, DD/MM/YYYY, and ISO formats", () => {
+  it("parses Authorized Date in M/D/YYYY, DD/MM/YYYY, YYYY-MM-DD HH:mm:ss (IST), and ISO formats", () => {
     expect(parseSnapmintAuthorizedDate("11/28/2026")?.toISOString()).toBe(
       new Date("2026-11-28T12:00:00+05:30").toISOString()
     );
     expect(parseSnapmintAuthorizedDate("28/11/2026")?.toISOString()).toBe(
       new Date("2026-11-28T12:00:00+05:30").toISOString()
+    );
+    expect(parseSnapmintAuthorizedDate("2026-11-28 00:22:27")?.toISOString()).toBe(
+      new Date("2026-11-28T00:22:27+05:30").toISOString()
     );
     expect(parseSnapmintAuthorizedDate("2026-11-28T00:00:00.000Z")?.toISOString()).toBe(
       "2026-11-28T00:00:00.000Z"

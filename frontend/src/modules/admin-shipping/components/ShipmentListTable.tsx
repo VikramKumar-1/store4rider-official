@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { format } from "date-fns";
+import { formatISTDayMonthTime } from "@/core/utils/istDate";
 import { toast } from "sonner";
 import { 
   Search, 
@@ -358,7 +358,7 @@ export const ShipmentListTable = () => {
 
                       {/* Dispatch Date */}
                       <td className="py-2.5 px-3 align-top text-xs text-slate-600 font-medium">
-                        {shipment.createdAt ? format(new Date(shipment.createdAt), "dd MMM, hh:mm a") : "-"}
+                        {formatISTDayMonthTime(shipment.createdAt)}
                       </td>
 
                       {/* Actions */}

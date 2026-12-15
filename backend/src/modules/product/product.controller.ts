@@ -242,6 +242,11 @@ export class ProductController {
     );
   }
 
+  static async getSitemap(_req: NextRequest) {
+    const entries = await ProductService.getSitemapEntries();
+    return ApiResponse.success(entries, "Product sitemap entries fetched successfully");
+  }
+
   static async export(req: NextRequest) {
     try {
       const url = new URL(req.url);

@@ -27,6 +27,14 @@ import { UserService } from "../user/user.service";
  *             schema:
  *               type: string
  *
+ * /api/v1/products/sitemap:
+ *   get:
+ *     summary: Get lightweight product slugs and timestamps for sitemap generation
+ *     tags: [Products]
+ *     responses:
+ *       200:
+ *         description: List of published product slugs and updatedAt timestamps
+ *
  * /api/v1/products/browse-riding-gear:
  *   get:
  *     summary: Pick one random in-stock non-helmet riding gear product from each hot category
@@ -55,6 +63,10 @@ export async function productRouter(req: NextRequest, routePath: string[]): Prom
     return await ProductController.list(req);
   }
 
+
+  if (method === "GET" && pathLen === 1 && routePath[0] === "sitemap") {
+    return await ProductController.getSitemap(req);
+  }
 
   if (method === "GET" && pathLen === 1 && routePath[0] === "browse-riding-gear") {
     return await ProductController.getBrowseRidingGear(req);

@@ -6,8 +6,31 @@ import { LEGACY_DISCONTINUED_SLUG_REDIRECTS } from "@/core/utils/urlRedirects";
 const isTestSlug = (slug: string) =>
   /^(?:test(?:[-_]|$)|root[-_]test)|[-_]test(?:[-_]|$)/i.test(slug);
 
+const safeDate = (value: unknown, fallback: Date): Date => {
+  if (!value) return fallback;
+  const parsed = value instanceof Date ? value : new Date(String(value));
+  return Number.isNaN(parsed.getTime()) ? fallback : parsed;
+};
+
+async function fetchJson(url: string, timeoutMs = 8000): Promise<any | null> {
+  try {
+    const res = await fetch(url, {
+      next: { revalidate: 3600 },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://www.store4riders.com";
+  const rawBaseUrl =
+    process.env.NEXT_PUBLIC_SITE_URL ||
+    process.env.NEXT_PUBLIC_APP_URL ||
+    "https://www.store4riders.com";
+  const baseUrl = rawBaseUrl.replace(/\/+$/, "");
   const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api/v1";
   const normalizedApi = apiBase.includes("/v1")
     ? apiBase
@@ -105,158 +128,121 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     },
   ];
 
+  const [catJson, brandJson, prodSitemapJson, blogPostsJson, blogCatsJson] = await Promise.all([
+    fetchJson(`${normalizedApi}/categories/tree?mode=nav`),
+    fetchJson(`${normalizedApi}/brands`),
+    fetchJson(`${normalizedApi}/products/sitemap`),
+    fetchJson(`${normalizedApi}/blog/posts?limit=100`),
+    fetchJson(`${normalizedApi}/blog/categories`),
+  ]);
+
+  // Graceful fallback if frontend is deployed before backend /products/sitemap is live
+  const prodJson = prodSitemapJson ?? (await fetchJson(`${normalizedApi}/products?limit=100`));
+
   // 2. Dynamic Categories
   const categoryRoutes: MetadataRoute.Sitemap = [];
-  try {
-    const catRes = await fetch(`${normalizedApi}/categories/tree?mode=nav`, {
-      next: { revalidate: 3600 },
-      signal: AbortSignal.timeout(3000),
-    });
-    if (catRes.ok) {
-      const catJson = await catRes.json();
-      const nodes = catJson?.data || [];
+  const nodes = catJson?.data || [];
+  if (Array.isArray(nodes) && nodes.length > 0) {
+    const seenPaths = new Set<string>();
+    const seenSlugs: string[] = [];
 
-      const seenPaths = new Set<string>();
-      const seenSlugs: string[] = [];
-
-      const traverse = (items: any[], parentPath = "") => {
-        for (const item of items) {
-          const slug = String(item?.slug || "").trim().toLowerCase();
-          const name = String(item?.name || "").trim();
-          if (!slug || !name || isTestSlug(slug) || isLegacyNonMenuCategory(slug)) {
-            continue;
-          }
-
-          const currentPath = parentPath ? `${parentPath}/${slug}` : `/${slug}`;
-          if (LEGACY_DISCONTINUED_SLUG_REDIRECTS[currentPath]) {
-            continue;
-          }
-          const isDupSlug = seenSlugs.some(
-            (existing) => existing === slug || areCategorySlugsEquivalent(existing, slug)
-          );
-
-          if (!seenPaths.has(currentPath) && !isDupSlug) {
-            seenPaths.add(currentPath);
-            seenSlugs.push(slug);
-            categoryRoutes.push({
-              url: `${baseUrl}${currentPath}`,
-              lastModified: item.updatedAt ? new Date(item.updatedAt) : now,
-              changeFrequency: "weekly",
-              priority: parentPath ? 0.8 : 0.85,
-            });
-          }
-          if (item.children && Array.isArray(item.children)) {
-            traverse(item.children, currentPath);
-          }
+    const traverse = (items: any[], parentPath = "") => {
+      for (const item of items) {
+        const slug = String(item?.slug || "").trim().toLowerCase();
+        const name = String(item?.name || "").trim();
+        if (!slug || !name || isTestSlug(slug) || isLegacyNonMenuCategory(slug)) {
+          continue;
         }
-      };
 
-      traverse(nodes);
-    }
-  } catch (err) {
-    // Fail gracefully with static routes
+        const currentPath = parentPath ? `${parentPath}/${slug}` : `/${slug}`;
+        if (LEGACY_DISCONTINUED_SLUG_REDIRECTS[currentPath]) {
+          continue;
+        }
+        const isDupSlug = seenSlugs.some(
+          (existing) => existing === slug || areCategorySlugsEquivalent(existing, slug)
+        );
+
+        if (!seenPaths.has(currentPath) && !isDupSlug) {
+          seenPaths.add(currentPath);
+          seenSlugs.push(slug);
+          categoryRoutes.push({
+            url: `${baseUrl}${currentPath}`,
+            lastModified: safeDate(item.updatedAt, now),
+            changeFrequency: "weekly",
+            priority: parentPath ? 0.8 : 0.85,
+          });
+        }
+        if (item.children && Array.isArray(item.children)) {
+          traverse(item.children, currentPath);
+        }
+      }
+    };
+
+    traverse(nodes);
   }
 
   // 3. Dynamic Brands
   const brandRoutes: MetadataRoute.Sitemap = [];
-  try {
-    const brandRes = await fetch(`${normalizedApi}/brands`, {
-      next: { revalidate: 3600 },
-      signal: AbortSignal.timeout(3000),
-    });
-    if (brandRes.ok) {
-      const brandJson = await brandRes.json();
-      const brands = brandJson?.data || [];
-      for (const b of brands) {
-        if (b.slug && b.isActive !== false && b.status !== false && b.status !== "inactive") {
-          brandRoutes.push({
-            url: `${baseUrl}/brands/${b.slug}`,
-            lastModified: b.updatedAt ? new Date(b.updatedAt) : now,
-            changeFrequency: "weekly",
-            priority: 0.8,
-          });
-        }
+  const brands = brandJson?.data || [];
+  if (Array.isArray(brands)) {
+    for (const b of brands) {
+      if (b.slug && b.isActive !== false && b.status !== false && b.status !== "inactive") {
+        brandRoutes.push({
+          url: `${baseUrl}/brands/${b.slug}`,
+          lastModified: safeDate(b.updatedAt, now),
+          changeFrequency: "weekly",
+          priority: 0.8,
+        });
       }
     }
-  } catch (err) {
-    // Fail gracefully
   }
 
   // 4. Dynamic Products
   const productRoutes: MetadataRoute.Sitemap = [];
-  try {
-    const prodRes = await fetch(`${normalizedApi}/products?limit=2000`, {
-      next: { revalidate: 3600 },
-      signal: AbortSignal.timeout(3000),
-    });
-    if (prodRes.ok) {
-      const prodJson = await prodRes.json();
-      const products = prodJson?.data?.items || prodJson?.data || [];
-
-      for (const p of products) {
-        const slug = String(p?.slug || "").trim();
-        const status = typeof p?.status === "string" ? p.status.trim().toLowerCase() : "";
-        if (slug && !isTestSlug(slug) && status !== "draft" && status !== "archived") {
-          productRoutes.push({
-            url: `${baseUrl}/${slug}`,
-            lastModified: p.updatedAt ? new Date(p.updatedAt) : now,
-            changeFrequency: "daily",
-            priority: 0.7,
-          });
-        }
+  const products = prodJson?.data?.items || prodJson?.data || [];
+  if (Array.isArray(products)) {
+    for (const p of products) {
+      const slug = String(p?.slug || "").trim();
+      const status = typeof p?.status === "string" ? p.status.trim().toLowerCase() : "";
+      if (slug && !isTestSlug(slug) && status !== "draft" && status !== "archived") {
+        productRoutes.push({
+          url: `${baseUrl}/${slug}`,
+          lastModified: safeDate(p.updatedAt, now),
+          changeFrequency: "daily",
+          priority: 0.7,
+        });
       }
     }
-  } catch (err) {
-    // Fail gracefully
   }
 
   // 5. Dynamic Guides & Blog Posts
   const guideRoutes: MetadataRoute.Sitemap = [];
-  try {
-    const blogPostsRes = await fetch(`${normalizedApi}/blog/posts?limit=100`, {
-      next: { revalidate: 3600 },
-      signal: AbortSignal.timeout(3000),
-    });
-    const blogCatsRes = await fetch(`${normalizedApi}/blog/categories`, {
-      next: { revalidate: 3600 },
-      signal: AbortSignal.timeout(3000),
-    });
-
-    if (blogCatsRes.ok) {
-      const catJson = await blogCatsRes.json();
-      const cats = catJson?.data || [];
-      if (cats.length > 0) {
-        for (const c of cats) {
-          if (c.slug) {
-            guideRoutes.push({
-              url: `${baseUrl}/guides/category/${c.slug}`,
-              lastModified: c.updatedAt ? new Date(c.updatedAt) : now,
-              changeFrequency: "weekly",
-              priority: 0.8,
-            });
-          }
-        }
+  const cats = blogCatsJson?.data || [];
+  if (Array.isArray(cats) && cats.length > 0) {
+    for (const c of cats) {
+      if (c.slug) {
+        guideRoutes.push({
+          url: `${baseUrl}/guides/category/${c.slug}`,
+          lastModified: safeDate(c.updatedAt, now),
+          changeFrequency: "weekly",
+          priority: 0.8,
+        });
       }
     }
+  }
 
-    if (blogPostsRes.ok) {
-      const postJson = await blogPostsRes.json();
-      const posts = postJson?.data?.items || postJson?.data || [];
-      if (posts.length > 0) {
-        for (const p of posts) {
-          if (p.slug) {
-            guideRoutes.push({
-              url: `${baseUrl}/guides/post/${p.slug}`,
-              lastModified: p.updatedAt ? new Date(p.updatedAt) : (p.publishedDate ? new Date(p.publishedDate) : now),
-              changeFrequency: "monthly",
-              priority: 0.75,
-            });
-          }
-        }
+  const posts = blogPostsJson?.data?.items || blogPostsJson?.data || [];
+  if (Array.isArray(posts) && posts.length > 0) {
+    for (const p of posts) {
+      if (p.slug) {
+        guideRoutes.push({
+          url: `${baseUrl}/guides/post/${p.slug}`,
+          lastModified: safeDate(p.updatedAt || p.publishedDate, now),
+          changeFrequency: "monthly",
+          priority: 0.75,
+        });
       }
     }
-  } catch (err) {
-    // Fail gracefully
   }
 
   // Fallback to static guide lists if dynamic guide routes are empty
@@ -270,12 +256,25 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       })),
       ...GUIDE_POSTS.map((p) => ({
         url: `${baseUrl}/guides/post/${p.slug}`,
-        lastModified: p.publishedDate ? new Date(p.publishedDate) : now,
+        lastModified: safeDate(p.publishedDate, now),
         changeFrequency: "monthly" as const,
         priority: 0.75,
       }))
     );
   }
 
-  return [...staticRoutes, ...categoryRoutes, ...brandRoutes, ...productRoutes, ...guideRoutes];
+  // Deduplicate URLs across all sections
+  const seenUrls = new Set<string>();
+  const combined = [
+    ...staticRoutes,
+    ...categoryRoutes,
+    ...brandRoutes,
+    ...productRoutes,
+    ...guideRoutes,
+  ];
+  return combined.filter((entry) => {
+    if (seenUrls.has(entry.url)) return false;
+    seenUrls.add(entry.url);
+    return true;
+  });
 }

@@ -3202,4 +3202,19 @@ export class ProductService {
     await onProgress?.(85);
     return [allHeaders.join(","), ...rows].join("\n");
   }
+
+  /**
+   * Returns lightweight, Redis-cached product slugs and updatedAt timestamps for sitemap.xml.
+   */
+  static async getSitemapEntries(): Promise<Array<{ slug: string; updatedAt?: Date | string }>> {
+    const cacheKey = "products_sitemap_entries";
+    const cached = await getCache<Array<{ slug: string; updatedAt?: Date | string }>>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    const entries = await ProductRepository.findSitemapEntries();
+    await setCache(cacheKey, entries, 3600);
+    return entries;
+  }
 }

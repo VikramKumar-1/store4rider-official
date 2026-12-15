@@ -25,8 +25,26 @@ export function parseSnapmintAuthorizedDate(raw?: string): Date | undefined {
   const s = String(raw || "").trim();
   if (!s) return undefined;
 
-  // 1. ISO date/datetime (e.g. from ExcelJS Date.toISOString() or YYYY-MM-DD)
+  // 1. ISO / YYYY-MM-DD date or datetime
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+    // If it already has an explicit timezone (Z or +HH:MM / -HH:MM), parse directly
+    if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
+      const d = new Date(s);
+      return Number.isNaN(d.getTime()) ? undefined : d;
+    }
+    // Date + time without timezone (e.g. "2026-11-28 00:22:27"): treat as IST (+05:30)
+    const dtMatch = s.match(/^(\d{4}-\d{2}-\d{2})[T\s](\d{1,2}):(\d{2})(?::(\d{2}))?/);
+    if (dtMatch) {
+      const [, datePart, hh, mm, ss = "00"] = dtMatch;
+      const d = new Date(`${datePart}T${hh!.padStart(2, "0")}:${mm}:${ss}+05:30`);
+      return Number.isNaN(d.getTime()) ? undefined : d;
+    }
+    // Date-only "YYYY-MM-DD": treat as 12:00:00 IST
+    const dateOnlyMatch = s.match(/^(\d{4}-\d{2}-\d{2})$/);
+    if (dateOnlyMatch) {
+      const d = new Date(`${dateOnlyMatch[1]}T12:00:00+05:30`);
+      return Number.isNaN(d.getTime()) ? undefined : d;
+    }
     const d = new Date(s);
     return Number.isNaN(d.getTime()) ? undefined : d;
   }

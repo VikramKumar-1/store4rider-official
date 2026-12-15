@@ -19,7 +19,7 @@ import {
   MagnifyingGlassIcon,
   CheckIcon
 } from "@heroicons/react/24/outline";
-import { format } from "date-fns";
+import { formatISTDayMonthTime } from "@/core/utils/istDate";
 import { toast } from "sonner";
 import {
   formatPrice,
@@ -375,7 +375,7 @@ export const OrderFulfillmentPanel: React.FC<OrderFulfillmentPanelProps> = ({ or
                 </h3>
                 <p className="text-slate-500 mt-1 text-xs max-w-sm mx-auto">
                   {createdShipment.awb
-                    ? `Package registered at ${format(new Date(createdShipment.packedAt || Date.now()), "dd MMM, hh:mm a")}. Handover scheduled via ${createdShipment.courierName || "Courier Partner"}.`
+                    ? `Package registered at ${formatISTDayMonthTime(createdShipment.packedAt || Date.now())}. Handover scheduled via ${createdShipment.courierName || "Courier Partner"}.`
                     : `Order created in your Shiprocket account (Shipment ID: #${createdShipment.providerShipmentId || createdShipment.shipmentId}). You can now open Shiprocket Dashboard, verify specs, and manually select your courier partner.`}
                 </p>
               </div>

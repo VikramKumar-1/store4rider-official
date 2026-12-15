@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
-import { format } from "date-fns";
+import { formatISTDayMonthTime } from "@/core/utils/istDate";
 import { toast } from "sonner";
 import {
   Package,
@@ -450,7 +450,7 @@ export function AdminLogisticsDashboard() {
                               </button>
                             </div>
                             <span className="text-[10px] text-slate-400 mt-0.5">
-                              {order.createdAt ? format(new Date(order.createdAt), "dd MMM, hh:mm a") : "-"}
+                              {formatISTDayMonthTime(order.createdAt)}
                             </span>
                             {order.slaBreached && (
                               <span className="mt-1 inline-flex items-center gap-0.5 text-[9px] font-bold text-red-600 bg-red-50 border border-red-200 px-1 py-0.5 rounded w-fit">

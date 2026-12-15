@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { format } from "date-fns";
+import { formatISTDate, formatISTTime } from "@/core/utils/istDate";
 import { ArrowLeftIcon, DocumentTextIcon, ArrowPathIcon, CheckCircleIcon, TruckIcon, XCircleIcon } from "@heroicons/react/24/outline";
 import { toast } from "sonner";
 import { useAdminShipmentById, useSyncTracking, useCancelShipment } from "@/core/hooks/useAdminShipments";
@@ -82,7 +82,7 @@ export function ShipmentDetailView({ shipmentId }: Props) {
               </span>
             </h1>
             <p className="text-slate-500 text-sm mt-1">
-              Order #{shipment.orderId} • Created on {shipment.createdAt ? format(new Date(shipment.createdAt), "MMM d, yyyy") : "N/A"}
+              Order #{shipment.orderId} • Created on {formatISTDate(shipment.createdAt, "N/A")}
             </p>
           </div>
         </div>
@@ -176,7 +176,7 @@ export function ShipmentDetailView({ shipmentId }: Props) {
                               {ev.status.replace(/_/g, " ")}
                             </h3>
                             <span className="text-[10px] text-slate-400 font-medium">
-                              {format(new Date(ev.timestamp), "MMM d, yyyy • h:mm a")}
+                              {formatISTDate(ev.timestamp)} • {formatISTTime(ev.timestamp)}
                             </span>
                           </div>
                           {ev.location && (
@@ -231,7 +231,7 @@ export function ShipmentDetailView({ shipmentId }: Props) {
               <div>
                 <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">Est. Delivery</span>
                 <span className="text-sm font-medium text-slate-900">
-                  {shipment.estimatedDeliveryDate ? format(new Date(shipment.estimatedDeliveryDate), "MMM d, yyyy") : 'Not Available'}
+                  {formatISTDate(shipment.estimatedDeliveryDate, "Not Available")}
                 </span>
               </div>
             </div>

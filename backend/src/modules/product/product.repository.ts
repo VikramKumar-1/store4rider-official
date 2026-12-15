@@ -574,6 +574,44 @@ export class ProductRepository {
   }
 
   /**
+   * Fetches lightweight product slugs and timestamps for XML sitemap generation.
+   */
+  static async findSitemapEntries(): Promise<Array<{ slug: string; updatedAt?: Date }>> {
+    return ProductModel.find({
+      status: { $nin: ["draft", "archived"] },
+      visibility: { $nin: ["1", "Not Visible Individually"] },
+      $and: [
+        { slug: { $exists: true, $ne: "" } },
+        { slug: { $not: /^(?:test(?:[-_]|$)|root[-_]test)/i } },
+        {
+          $or: [
+            { basePrice: { $gt: 0 } },
+            { specialPrice: { $gt: 0 } },
+            { "variants.price": { $gt: 0 } },
+          ],
+        },
+        {
+          $or: [
+            { allowBackorders: true },
+            { "variants.stock": { $gt: 0 } },
+            {
+              $and: [
+                { "variants.0": { $exists: false } },
+                { stockStatus: { $ne: 0 } },
+                { qty: { $gt: 0 } },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+      .select("slug updatedAt")
+      .sort({ updatedAt: -1, _id: -1 })
+      .lean()
+      .exec() as unknown as Array<{ slug: string; updatedAt?: Date }>;
+  }
+
+  /**
    * Deletes a product.
    */
   static async delete(id: string): Promise<void> {

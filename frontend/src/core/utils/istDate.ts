@@ -80,3 +80,19 @@ export function formatISTShortDateTime(value: Date | string | number | null | un
   }).format(date);
   return `${datePart}, ${formatISTTime(date)}`;
 }
+
+/**
+ * Formats day, month, and time in IST ("14 Dec, 10:56 PM").
+ */
+export function formatISTDayMonthTime(value: Date | string | number | null | undefined, fallback = "-"): string {
+  const date = toValidDate(value);
+  if (!date) return fallback;
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: IST_TIMEZONE,
+    day: "2-digit",
+    month: "short",
+  }).formatToParts(date);
+  const day = parts.find((p) => p.type === "day")?.value ?? "";
+  const month = parts.find((p) => p.type === "month")?.value ?? "";
+  return `${day} ${month}, ${formatISTTime(date)}`;
+}
