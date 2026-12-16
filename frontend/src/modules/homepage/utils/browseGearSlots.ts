@@ -1,4 +1,5 @@
 import { IBackendProduct } from "@/core/hooks/useProducts";
+import { resolveActiveSpecialPrice } from "@store4riders/shared-utils";
 import { getPreferredInStockColor, getProductThumbnailUrl } from "@/core/utils/mediaUrlHelper";
 import { BrowseProductData } from "../types/homepage.types";
 
@@ -55,10 +56,16 @@ export function mapBackendProductToBrowseCard(p: any, idx: number): BrowseProduc
     const vp = p.variants.map((v: any) => v.price).filter((pr: number) => pr > 0);
     if (vp.length > 0) effectivePrice = Math.min(...vp);
   }
-  if (effectivePrice === 0 && p.specialPrice && p.specialPrice > 0) effectivePrice = p.specialPrice;
+  const activeSpecial = resolveActiveSpecialPrice({
+    basePrice: effectivePrice > 0 ? effectivePrice : undefined,
+    specialPrice: p.specialPrice,
+    specialPriceFromDate: p.specialPriceFromDate,
+    specialPriceToDate: p.specialPriceToDate,
+  });
+  if (effectivePrice === 0 && activeSpecial && activeSpecial > 0) effectivePrice = activeSpecial;
   const displayPrice =
-    p.specialPrice && p.specialPrice > 0 && effectivePrice > 0 && p.specialPrice < effectivePrice
-      ? p.specialPrice
+    activeSpecial && activeSpecial > 0 && effectivePrice > 0 && activeSpecial < effectivePrice
+      ? activeSpecial
       : effectivePrice;
 
   const imageUrl = getProductThumbnailUrl(p);

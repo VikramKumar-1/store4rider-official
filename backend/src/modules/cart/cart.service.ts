@@ -2,7 +2,7 @@ import { CartRepository } from "./cart.repository";
 import { ProductRepository } from "../product/product.repository";
 import { SettingRepository } from "../settings/setting.repository";
 import { ICart, ICartItem } from "@store4riders/shared-types";
-import { calculateTax, calculateInclusiveTax, getTaxRateFromClass, resolveOrderQuantityBounds } from "@store4riders/shared-utils";
+import { calculateTax, calculateInclusiveTax, getTaxRateFromClass, resolveOrderQuantityBounds, findMatchingEmbeddedVariant, resolveActiveSpecialPrice } from "@store4riders/shared-utils";
 import { ValidationError } from "@/core/errors/AppError";
 
 /**
@@ -15,6 +15,29 @@ import { ValidationError } from "@/core/errors/AppError";
  */
 export class CartService {
 
+  private static async resolveItemVariantOrChild(
+    product: any,
+    variantId?: string | null
+  ): Promise<{ matchedVariant: any | undefined; linkedChild: any | null }> {
+    const cleanVariantId = variantId ? String(variantId).trim() : "";
+    if (!cleanVariantId) {
+      return { matchedVariant: undefined, linkedChild: null };
+    }
+
+    const embeddedMatch = findMatchingEmbeddedVariant(product.variants, cleanVariantId);
+    if (embeddedMatch) {
+      return { matchedVariant: embeddedMatch.variant, linkedChild: null };
+    }
+
+    const hasEmbeddedVariants = Array.isArray(product.variants) && product.variants.length > 0;
+    const linkedChild =
+      !hasEmbeddedVariants && typeof ProductRepository.findLinkedChildProduct === "function"
+        ? await ProductRepository.findLinkedChildProduct(product, cleanVariantId)
+        : null;
+
+    return { matchedVariant: undefined, linkedChild };
+  }
+
   private static async validateItemQuantityBounds(
     productId: string,
     variantId: string | null | undefined,
@@ -24,28 +47,27 @@ export class CartService {
     const product = await ProductRepository.findById(productId);
     if (!product) return;
 
-    const normVariant = (variantId || "").trim().toLowerCase();
-    const matchedVariant = normVariant
-      ? product.variants?.find(
-          (v: any) =>
-            String(v.id || "").trim().toLowerCase() === normVariant ||
-            String(v.sku || "").trim().toLowerCase() === normVariant
-        )
-      : undefined;
+    const { matchedVariant, linkedChild } = await this.resolveItemVariantOrChild(product, variantId);
 
     const stock = matchedVariant
       ? Number(matchedVariant.stock)
-      : typeof (product as any).qty === "number"
-        ? Number((product as any).qty)
-        : product.stockStatus === 0
-          ? 0
-          : null;
+      : linkedChild
+        ? typeof linkedChild.qty === "number"
+          ? Number(linkedChild.qty)
+          : linkedChild.stockStatus === 0
+            ? 0
+            : null
+        : typeof (product as any).qty === "number"
+          ? Number((product as any).qty)
+          : product.stockStatus === 0
+            ? 0
+            : null;
 
     const bounds = resolveOrderQuantityBounds({
       stock,
       minCartQty: (product as any).minCartQty,
       maxCartQty: (product as any).maxCartQty,
-      allowBackorders: product.allowBackorders,
+      allowBackorders: linkedChild ? Boolean(linkedChild.allowBackorders || product.allowBackorders) : product.allowBackorders,
     });
 
     if (bounds.maxQty !== null && targetQuantity > bounds.maxQty) {
@@ -99,15 +121,26 @@ export class CartService {
         return iColor === itemColor && iSize === itemSize;
       }
 
-      // 2. Otherwise match by variantId
+      // 2. Otherwise match by variantId (treating legacy simple variantId===productId as empty)
       const iVariant = String(i.variantId || "").trim().toLowerCase();
-      return iVariant === normVariantId;
+      const prodIdLower = (iProdId || itemProdId).toLowerCase();
+      const normStoredVar = !(iColor || iSize) && prodIdLower && iVariant === prodIdLower ? "" : iVariant;
+      const normIncomingVar = !(itemColor || itemSize) && prodIdLower && normVariantId === prodIdLower ? "" : normVariantId;
+      return normStoredVar === normIncomingVar;
     });
 
     if (existingIndex > -1) {
       const nextQuantity = cart.items[existingIndex].quantity + item.quantity;
-      await this.validateItemQuantityBounds(itemProdId || cart.items[existingIndex].productId, item.variantId || cart.items[existingIndex].variantId, nextQuantity);
+      const existingVar = cart.items[existingIndex].variantId;
+      const effectiveVar =
+        !item.variantId && existingVar && itemProdId && String(existingVar).trim().toLowerCase() === itemProdId.toLowerCase()
+          ? undefined
+          : item.variantId || existingVar;
+      await this.validateItemQuantityBounds(itemProdId || cart.items[existingIndex].productId, effectiveVar, nextQuantity);
       cart.items[existingIndex].quantity = nextQuantity;
+      if (!item.variantId && existingVar && itemProdId && String(existingVar).trim().toLowerCase() === itemProdId.toLowerCase()) {
+        cart.items[existingIndex].variantId = undefined;
+      }
       if (item.product) {
         cart.items[existingIndex].product = {
           ...(cart.items[existingIndex].product || {}),
@@ -260,41 +293,53 @@ export class CartService {
     for (const item of cart.items) {
       const product = await ProductRepository.findById(item.productId);
       if (product) {
-        let price = product.basePrice;
-        if (product.specialPrice) {
-          const now = new Date();
-          const fromDate = product.specialPriceFromDate ? new Date(product.specialPriceFromDate) : null;
-          const toDate = product.specialPriceToDate ? new Date(product.specialPriceToDate) : null;
-          
-          const isStarted = fromDate ? now >= fromDate : true;
-          const isNotExpired = toDate ? now <= toDate : true;
-          
-          if (isStarted && isNotExpired) {
-            price = product.specialPrice;
-          }
-        }
+        const now = new Date();
+        const parentDates = {
+          specialPriceFromDate: product.specialPriceFromDate,
+          specialPriceToDate: product.specialPriceToDate,
+        };
+        const activeRootSpecial = resolveActiveSpecialPrice(product, now);
+        let price = activeRootSpecial ?? product.basePrice;
         let matchedVariantStock: number | undefined;
         let resolvedBasePrice = product.basePrice;
-        let resolvedSpecialPrice = product.specialPrice;
-        if (item.variantId && product.variants?.length) {
-          const normVar = String(item.variantId).trim().toLowerCase();
-          const variant = product.variants.find(
-            (v) =>
-              String(v.id || "").trim().toLowerCase() === normVar ||
-              String(v.sku || "").trim().toLowerCase() === normVar
+        let resolvedSpecialPrice: number | undefined = activeRootSpecial;
+        const { matchedVariant: variant, linkedChild } = await this.resolveItemVariantOrChild(
+          product,
+          item.variantId
+        );
+        if (variant) {
+          if (typeof variant.stock === "number") matchedVariantStock = variant.stock;
+          if (variant.price && variant.price > 0) {
+            resolvedBasePrice = variant.price;
+          }
+          const activeVariantSpecial = resolveActiveSpecialPrice(
+            {
+              basePrice: resolvedBasePrice,
+              specialPrice: variant.specialPrice,
+              specialPriceFromDate: variant.specialPriceFromDate,
+              specialPriceToDate: variant.specialPriceToDate,
+            },
+            now,
+            parentDates
           );
-          if (variant) {
-            if (typeof variant.stock === "number") matchedVariantStock = variant.stock;
-            if (variant.price && variant.price > 0) {
-              resolvedBasePrice = variant.price;
-            }
-            if (variant.specialPrice && variant.specialPrice > 0) {
-              resolvedSpecialPrice = variant.specialPrice;
-              price = variant.specialPrice;
-            } else if (variant.price && variant.price > 0) {
-              resolvedSpecialPrice = undefined;
-              price = variant.price;
-            }
+          if (activeVariantSpecial !== undefined) {
+            resolvedSpecialPrice = activeVariantSpecial;
+            price = activeVariantSpecial;
+          } else if (variant.price && variant.price > 0) {
+            resolvedSpecialPrice = undefined;
+            price = variant.price;
+          }
+        } else if (linkedChild) {
+          if (typeof linkedChild.qty === "number") matchedVariantStock = linkedChild.qty;
+          const childBase = Number(linkedChild.basePrice || 0);
+          const activeChildSpecial = resolveActiveSpecialPrice(linkedChild, now, parentDates);
+          if (childBase > 0) resolvedBasePrice = childBase;
+          if (activeChildSpecial !== undefined) {
+            resolvedSpecialPrice = activeChildSpecial;
+            price = activeChildSpecial;
+          } else if (childBase > 0) {
+            resolvedSpecialPrice = undefined;
+            price = childBase;
           }
         }
         (item as any).price = price;

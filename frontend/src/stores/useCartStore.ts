@@ -202,16 +202,29 @@ export const useCartStore = create<CartState>((set, get) => ({
         return iColor === itemColor && iSize === itemSize;
       }
 
-      // 4. Match by variantId
+      // 4. Match by variantId (treating legacy simple variantId===productId as empty)
       const iVariant = String(i.variantId || "").trim().toLowerCase();
-      return iVariant === normVariantId;
+      const prodIdLower = (iProdId || itemProdId).toLowerCase();
+      const normStoredVar = !(iColor || iSize) && prodIdLower && iVariant === prodIdLower ? "" : iVariant;
+      const normIncomingVar = !(itemColor || itemSize) && prodIdLower && normVariantId === prodIdLower ? "" : normVariantId;
+      return normStoredVar === normIncomingVar;
     });
 
     let updated: LocalCartItem[];
     if (existingIndex > -1) {
-      updated = items.map((i, idx) =>
-        idx === existingIndex ? { ...i, quantity: i.quantity + item.quantity } : i
-      );
+      updated = items.map((i, idx) => {
+        if (idx !== existingIndex) return i;
+        const shouldClearLegacyVar =
+          !item.variantId &&
+          Boolean(i.variantId) &&
+          Boolean(itemProdId) &&
+          String(i.variantId).trim().toLowerCase() === itemProdId.toLowerCase();
+        return {
+          ...i,
+          ...(shouldClearLegacyVar ? { variantId: undefined } : {}),
+          quantity: i.quantity + item.quantity,
+        };
+      });
     } else {
       updated = [...items, { ...item, id: item.id || crypto.randomUUID() }];
     }

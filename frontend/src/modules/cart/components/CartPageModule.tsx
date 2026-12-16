@@ -7,7 +7,7 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useCartStore } from "@/stores/useCartStore";
 import { useAuthStore } from "@/stores/useAuthStore";
-import { formatPrice, resolveOrderQuantityBounds, resolveCartItemUnitPrice, buildCouponItemsPayload, formatCouponScopeLabel, checkCouponCartScopeEligibility } from "@store4riders/shared-utils";
+import { formatPrice, resolveOrderQuantityBounds, resolveCartItemUnitPrice, resolveActiveSpecialPrice, buildCouponItemsPayload, formatCouponScopeLabel, checkCouponCartScopeEligibility } from "@store4riders/shared-utils";
 import TopBanner from "@/modules/homepage/components/TopBanner";
 import Navbar from "@/modules/homepage/components/Navbar";
 import Footer from "@/modules/homepage/components/Footer";
@@ -101,19 +101,39 @@ export const CartPageModule = () => {
     const storedPrice = resolveCartItemUnitPrice(item);
     const p = (item.product || {}) as any;
 
+    const parentDates = liveProd
+      ? {
+          specialPriceFromDate: liveProd.specialPriceFromDate,
+          specialPriceToDate: liveProd.specialPriceToDate,
+        }
+      : undefined;
+
     let unitPrice = storedPrice;
     if (matchedVariant) {
-      const vSpecial = Number(matchedVariant.specialPrice || 0);
       const vPrice = Number(matchedVariant.price || 0);
-      if (vSpecial > 0 && (vPrice <= 0 || vSpecial < vPrice)) {
+      const vSpecial = resolveActiveSpecialPrice(
+        {
+          basePrice: vPrice,
+          specialPrice: matchedVariant.specialPrice,
+          specialPriceFromDate: matchedVariant.specialPriceFromDate,
+          specialPriceToDate: matchedVariant.specialPriceToDate,
+        },
+        undefined,
+        parentDates
+      );
+      if (vSpecial !== undefined) {
         unitPrice = vSpecial;
       } else if (vPrice > 0) {
         unitPrice = vPrice;
       }
     } else if (liveProd) {
-      const pSpecial = Number(liveProd.specialPrice || 0);
       const pBase = Number(liveProd.basePrice || 0);
-      if (pSpecial > 0 && (pBase <= 0 || pSpecial < pBase)) {
+      const pSpecial = resolveActiveSpecialPrice({
+        basePrice: pBase,
+        specialPrice: liveProd.specialPrice,
+        ...parentDates,
+      });
+      if (pSpecial !== undefined) {
         unitPrice = pSpecial;
       } else if (pBase > 0) {
         unitPrice = pBase;
@@ -629,7 +649,7 @@ export const CartPageModule = () => {
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {crosssellProducts.map((rec) => {
-                      const price = rec.specialPrice || rec.basePrice || 0;
+                      const price = resolveActiveSpecialPrice(rec) ?? rec.basePrice ?? 0;
                       const img = rec.images?.[0]?.url || FALLBACK_IMAGE;
                       return (
                         <div

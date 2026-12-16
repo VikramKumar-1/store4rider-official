@@ -6,6 +6,7 @@
 import mongoose, { ClientSession } from "mongoose";
 import { OrderModel, OrderCounterModel, IOrderCounter } from "./order.model";
 import { IOrder } from "@store4riders/shared-types";
+import { findMatchingEmbeddedVariant } from "@store4riders/shared-utils";
 
 export class OrderRepository {
   static async create(data: Partial<IOrder>, session?: ClientSession): Promise<IOrder> {
@@ -44,8 +45,9 @@ export class OrderRepository {
           if (!item.image || !item.slug || !item.name) {
             if (item.productId && mongoose.Types.ObjectId.isValid(item.productId)) {
               missingProductIds.add(String(item.productId));
-            } else if (item.sku) {
-              missingSkus.add(String(item.sku));
+            }
+            if (item.sku) {
+              missingSkus.add(String(item.sku).trim());
             }
           }
         }
@@ -65,7 +67,7 @@ export class OrderRepository {
       }
 
       const products = await ProductModel.find({ $or: orClauses })
-        .select("name images slug thumbnail image variants sku")
+        .select("name images slug thumbnail image colorImages variants sku")
         .lean()
         .exec();
 
@@ -73,17 +75,46 @@ export class OrderRepository {
       const skuMap = new Map<string, any>();
       for (const p of products) {
         productMap.set(String(p._id), p);
-        if (p.sku) skuMap.set(String(p.sku), p);
+        if (p.sku) skuMap.set(String(p.sku).trim().toLowerCase(), p);
       }
+
+      const resolveProductImage = (p: any, variantId?: string): string => {
+        if (!p) return "";
+        const variantObj = variantId
+          ? findMatchingEmbeddedVariant(p.variants, variantId)?.variant
+          : null;
+        const firstColorImg =
+          p.colorImages && typeof p.colorImages === "object"
+            ? Object.values(
+                p.colorImages instanceof Map
+                  ? Object.fromEntries(p.colorImages)
+                  : p.colorImages
+              ).find((v): v is string => typeof v === "string" && Boolean(v.trim()))
+            : "";
+        return (
+          (variantObj as any)?.imageUrl ||
+          (variantObj as any)?.image ||
+          (variantObj as any)?.images?.[0]?.url ||
+          p.images?.[0]?.url ||
+          p.thumbnail ||
+          p.image ||
+          firstColorImg ||
+          p.variants?.[0]?.imageUrl ||
+          ""
+        );
+      };
 
       for (const order of orders) {
         if (order && order.items && Array.isArray(order.items)) {
           for (const item of order.items) {
             if (!item.image || !item.slug || !item.name) {
-              const p = (item.productId ? productMap.get(String(item.productId)) : null) || (item.sku ? skuMap.get(String(item.sku)) : null);
+              const byId = item.productId ? productMap.get(String(item.productId)) : null;
+              const bySku = item.sku ? skuMap.get(String(item.sku).trim().toLowerCase()) : null;
+              const p = byId || bySku;
               if (p) {
-                const variantObj = item.variantId ? p.variants?.find((v: any) => v.id === item.variantId || v.sku === item.variantId) : null;
-                if (!item.image) item.image = variantObj?.image || p.images?.[0]?.url || p.thumbnail || p.image || "";
+                if (!item.image) {
+                  item.image = resolveProductImage(byId, item.variantId) || resolveProductImage(bySku, item.variantId);
+                }
                 if (!item.slug) item.slug = p.slug || "";
                 if (!item.name && p.name) item.name = p.name;
               }

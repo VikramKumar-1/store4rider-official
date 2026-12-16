@@ -2,6 +2,7 @@ import { ProductModel } from "../product/product.model";
 import { CategoryModel } from "../category/category.model";
 import { getCache, setCache } from "../../core/cache/redis";
 import { isProductInStock } from "../../core/search/meilisearch";
+import { resolveActiveSpecialPrice } from "@store4riders/shared-utils";
 
 const FEED_CACHE_KEY = "google_merchant_feed_v1";
 const FACEBOOK_FEED_CACHE_KEY = "facebook_catalog_feed_v1";
@@ -187,7 +188,7 @@ export class FeedService {
         visibility: { $nin: ["1", "Not Visible Individually"] },
       })
         .select(
-          "name slug sku description shortDescription basePrice specialPrice stockStatus qty allowBackorders brand gender images variants categoryId categorySlugs magentoCategories googleProductCategory"
+          "name slug sku description shortDescription basePrice specialPrice specialPriceFromDate specialPriceToDate stockStatus qty allowBackorders brand gender images variants categoryId categorySlugs magentoCategories googleProductCategory"
         )
         .lean()
         .exec(),
@@ -235,12 +236,26 @@ export class FeedService {
           const basePrice = Number(variant.price) || Number(product.basePrice) || 0;
           if (basePrice <= 0) continue;
 
-          const specialPrice =
-            variant.specialPrice && Number(variant.specialPrice) > 0 && Number(variant.specialPrice) < basePrice
-              ? Number(variant.specialPrice)
-              : product.specialPrice && Number(product.specialPrice) > 0 && Number(product.specialPrice) < basePrice
-              ? Number(product.specialPrice)
-              : null;
+          const parentDates = {
+            specialPriceFromDate: product.specialPriceFromDate,
+            specialPriceToDate: product.specialPriceToDate,
+          };
+          const activeVariantSpecial = resolveActiveSpecialPrice(
+            {
+              basePrice,
+              specialPrice: variant.specialPrice,
+              specialPriceFromDate: variant.specialPriceFromDate,
+              specialPriceToDate: variant.specialPriceToDate,
+            },
+            undefined,
+            parentDates
+          );
+          const activeRootSpecial = resolveActiveSpecialPrice({
+            basePrice,
+            specialPrice: product.specialPrice,
+            ...parentDates,
+          });
+          const specialPrice = activeVariantSpecial ?? activeRootSpecial ?? null;
 
           const inStock = product.allowBackorders === true || Number(variant.stock) > 0;
           const color = getAttrValue(variant.attributes, ["color", "colour"]);
@@ -274,9 +289,12 @@ export class FeedService {
         const basePrice = Number(product.basePrice) || 0;
         if (basePrice <= 0) continue;
         const specialPrice =
-          product.specialPrice && Number(product.specialPrice) > 0 && Number(product.specialPrice) < basePrice
-            ? Number(product.specialPrice)
-            : null;
+          resolveActiveSpecialPrice({
+            basePrice,
+            specialPrice: product.specialPrice,
+            specialPriceFromDate: product.specialPriceFromDate,
+            specialPriceToDate: product.specialPriceToDate,
+          }) ?? null;
         const inStock = isProductInStock(product);
         const sku = String(product.sku || product._id);
 

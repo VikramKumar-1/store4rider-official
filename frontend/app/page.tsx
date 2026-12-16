@@ -4,6 +4,7 @@ import HomepageModule from "@/modules/homepage";
 import { buildOrganizationSchema } from "@/core/utils/seo-schema";
 import { getCachedHomepageServerData } from "@/core/utils/serverHomepageCache";
 import { getProductThumbnailUrl } from "@/core/utils/mediaUrlHelper";
+import { resolveActiveSpecialPrice } from "@store4riders/shared-utils";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +24,12 @@ function slimHomepageProduct(p: any) {
     slug: p.slug,
     brand: p.brand,
     basePrice: effectiveBase,
-    specialPrice: p.specialPrice,
+    specialPrice: resolveActiveSpecialPrice({
+      basePrice: effectiveBase > 0 ? effectiveBase : undefined,
+      specialPrice: p.specialPrice,
+      specialPriceFromDate: p.specialPriceFromDate,
+      specialPriceToDate: p.specialPriceToDate,
+    }),
     thumbnail: validThumb || p.thumbnail,
     magentoCategories: p.magentoCategories,
     displayCategory: p.displayCategory,

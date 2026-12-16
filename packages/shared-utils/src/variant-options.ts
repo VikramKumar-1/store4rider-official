@@ -388,3 +388,69 @@ export function extractVariantSecondaryOption(
   // 3. Any remaining recognized secondary option key
   return pickByKey((lk) => isVariantSecondaryOptionKey(lk, labelMap));
 }
+
+export interface EmbeddedVariantLike {
+  id?: string | null;
+  sku?: string | null;
+}
+
+/**
+ * Finds an embedded variant by trimmed, case-insensitive id or sku,
+ * returning both the matched variant and exact stored key/value for atomic DB updates.
+ */
+export function findMatchingEmbeddedVariant<T extends EmbeddedVariantLike>(
+  variants?: readonly T[] | null,
+  variantId?: string | null
+): { variant: T; matchKey: "sku" | "id"; matchValue: string; canonicalId: string } | undefined {
+  if (!variantId || !Array.isArray(variants) || variants.length === 0) {
+    return undefined;
+  }
+  const norm = String(variantId).trim().toLowerCase();
+  if (!norm) return undefined;
+
+  for (const v of variants) {
+    if (!v) continue;
+    const rawSku = v.sku !== undefined && v.sku !== null ? String(v.sku) : "";
+    const rawId = v.id !== undefined && v.id !== null ? String(v.id) : "";
+    if (rawSku && rawSku.trim().toLowerCase() === norm) {
+      return {
+        variant: v,
+        matchKey: "sku",
+        matchValue: rawSku,
+        canonicalId: rawSku.trim(),
+      };
+    }
+    if (rawId && rawId.trim().toLowerCase() === norm) {
+      return {
+        variant: v,
+        matchKey: "id",
+        matchValue: rawId,
+        canonicalId: rawId.trim(),
+      };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Extracts child SKUs declared inside a legacy Magento `configurableVariations` string.
+ */
+export function extractChildSkusFromConfigurableVariations(
+  configurableVariations?: string | null
+): string[] {
+  if (!configurableVariations || typeof configurableVariations !== "string") return [];
+  const skus: string[] = [];
+  for (const entry of configurableVariations.split("|")) {
+    for (const attr of entry.split(",")) {
+      const eqIdx = attr.indexOf("=");
+      if (eqIdx === -1) continue;
+      const key = attr.slice(0, eqIdx).trim().toLowerCase();
+      const val = attr.slice(eqIdx + 1).trim();
+      if (key === "sku" && val) {
+        skus.push(val);
+        break;
+      }
+    }
+  }
+  return skus;
+}

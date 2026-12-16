@@ -1,3 +1,4 @@
+import { resolveActiveSpecialPrice } from "@store4riders/shared-utils";
 import {
   areCategorySlugsEquivalent,
   getStoreNavbarCategoryTree,
@@ -117,6 +118,10 @@ export function slimCatalogProductForClient(p: any): any {
   if (!p || typeof p !== "object") return p;
 
   const seenColorImageUrls = new Set<string>();
+  const parentDates = {
+    specialPriceFromDate: p.specialPriceFromDate,
+    specialPriceToDate: p.specialPriceToDate,
+  };
   const slimVariants = Array.isArray(p.variants)
     ? p.variants.map((v: any) => {
         const attrs =
@@ -139,7 +144,18 @@ export function slimCatalogProductForClient(p: any): any {
           id: v?.id,
           sku: v?.sku,
           price: v?.price,
-          specialPrice: v?.specialPrice,
+          specialPrice: resolveActiveSpecialPrice(
+            {
+              basePrice: Number(v?.price) > 0 ? v.price : p.basePrice,
+              specialPrice: v?.specialPrice,
+              specialPriceFromDate: v?.specialPriceFromDate,
+              specialPriceToDate: v?.specialPriceToDate,
+            },
+            undefined,
+            parentDates
+          ),
+          ...(v?.specialPriceFromDate ? { specialPriceFromDate: v.specialPriceFromDate } : {}),
+          ...(v?.specialPriceToDate ? { specialPriceToDate: v.specialPriceToDate } : {}),
           stock: v?.stock,
           ...(variantImageUrl ? { imageUrl: variantImageUrl } : {}),
           attributes: v?.attributes,
@@ -161,7 +177,9 @@ export function slimCatalogProductForClient(p: any): any {
     categorySlugs: p.categorySlugs,
     magentoCategories: p.magentoCategories,
     basePrice: p.basePrice,
-    specialPrice: p.specialPrice,
+    specialPrice: resolveActiveSpecialPrice(p),
+    ...(p.specialPriceFromDate ? { specialPriceFromDate: p.specialPriceFromDate } : {}),
+    ...(p.specialPriceToDate ? { specialPriceToDate: p.specialPriceToDate } : {}),
     stockStatus: p.stockStatus,
     qty: p.qty,
     minCartQty: p.minCartQty,

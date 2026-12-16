@@ -10,6 +10,7 @@ import {
   isMeaningfulVariantValue,
   isVariantColorKey,
   parseConfigurableVariationLabels,
+  resolveActiveSpecialPrice,
   resolveProductSpecificationsFromTree,
   sortSizes,
 } from "@store4riders/shared-utils";
@@ -162,9 +163,15 @@ const mapToKitProduct = (p: IBackendProduct): KitProduct => {
     const vp = p.variants.map((v: any) => v.price).filter((pr: number) => pr > 0);
     if (vp.length > 0) effectivePrice = Math.min(...vp);
   }
-  if (effectivePrice === 0 && p.specialPrice && p.specialPrice > 0) effectivePrice = p.specialPrice;
-  const price = (p.specialPrice && p.specialPrice > 0 && effectivePrice > 0 && p.specialPrice < effectivePrice)
-    ? p.specialPrice : effectivePrice;
+  const activeSpecial = resolveActiveSpecialPrice({
+    basePrice: effectivePrice > 0 ? effectivePrice : undefined,
+    specialPrice: p.specialPrice,
+    specialPriceFromDate: p.specialPriceFromDate,
+    specialPriceToDate: p.specialPriceToDate,
+  });
+  if (effectivePrice === 0 && activeSpecial && activeSpecial > 0) effectivePrice = activeSpecial;
+  const price = (activeSpecial && activeSpecial > 0 && effectivePrice > 0 && activeSpecial < effectivePrice)
+    ? activeSpecial : effectivePrice;
   const imageUrl = getProductThumbnailUrl(p);
   const productUrl = `/${p.slug}`;
 
@@ -187,6 +194,8 @@ const parseVariationsToRawVariants = (variationsStr?: string, parentStockStatus:
     let sku = "";
     let price = 0;
     let specialPrice = undefined;
+    let specialPriceFromDate = undefined;
+    let specialPriceToDate = undefined;
     let stock = parentStockStatus === 0 ? 0 : 1;
     const attributes: Record<string, string> = {};
     
@@ -202,6 +211,10 @@ const parseVariationsToRawVariants = (variationsStr?: string, parentStockStatus:
         price = parseFloat(v) || 0;
       } else if (k === "special_price" || k === "specialprice") {
         specialPrice = parseFloat(v) || undefined;
+      } else if (k === "special_price_from_date" || k === "special_from_date") {
+        specialPriceFromDate = v;
+      } else if (k === "special_price_to_date" || k === "special_to_date") {
+        specialPriceToDate = v;
       } else if (k === "qty" || k === "quantity" || k === "stock") {
         stock = parseInt(v, 10) || 0;
       } else if (k.includes("color") || k.includes("colour")) {
@@ -217,6 +230,8 @@ const parseVariationsToRawVariants = (variationsStr?: string, parentStockStatus:
         attributes,
         price,
         specialPrice,
+        ...(specialPriceFromDate ? { specialPriceFromDate } : {}),
+        ...(specialPriceToDate ? { specialPriceToDate } : {}),
         stock,
       });
     }
@@ -254,6 +269,8 @@ export const mapProductToPDP = (
     sku: v.sku,
     price: v.price,
     specialPrice: v.specialPrice,
+    specialPriceFromDate: v.specialPriceFromDate,
+    specialPriceToDate: v.specialPriceToDate,
     stock: v.stock,
     ...(v.status ? { status: v.status } : {}),
     attributes: v.attributes instanceof Map ? Object.fromEntries(v.attributes) : (v.attributes || {}),
@@ -322,8 +339,16 @@ export const mapProductToPDP = (
     });
   }
 
+  const parentDates = {
+    specialPriceFromDate: product.specialPriceFromDate,
+    specialPriceToDate: product.specialPriceToDate,
+  };
   let base = product.basePrice;
-  let special = product.specialPrice;
+  let special = resolveActiveSpecialPrice({
+    basePrice: base > 0 ? base : undefined,
+    specialPrice: product.specialPrice,
+    ...parentDates,
+  });
 
   // Fallback 1: If base is 0, get lowest price from rawVariants
   if (!base && rawVariants && rawVariants.length > 0) {
@@ -335,13 +360,28 @@ export const mapProductToPDP = (
     }
   }
 
-  // Fallback 1b: If parent has no specialPrice, check variant specialPrices
+  if (special !== undefined && base > 0 && special >= base) {
+    special = undefined;
+  }
+
+  // Fallback 1b: If parent has no active specialPrice, check variant specialPrices
   if (!special && rawVariants && rawVariants.length > 0) {
     const variantSpecials = rawVariants
-      .map((v: any) => v.specialPrice)
-      .filter((p: number | undefined) => p && p > 0);
+      .map((v: any) =>
+        resolveActiveSpecialPrice(
+          {
+            basePrice: Number(v.price) > 0 ? v.price : base,
+            specialPrice: v.specialPrice,
+            specialPriceFromDate: v.specialPriceFromDate,
+            specialPriceToDate: v.specialPriceToDate,
+          },
+          undefined,
+          parentDates
+        )
+      )
+      .filter((p: number | undefined): p is number => Boolean(p && p > 0));
     if (variantSpecials.length > 0) {
-      special = Math.min(...(variantSpecials as number[]));
+      special = Math.min(...variantSpecials);
     }
   }
 
@@ -667,6 +707,8 @@ export const mapProductToPDP = (
     productType: product.productType,
     price: displayPrice,
     originalPrice: hasDiscount ? base : undefined,
+    specialPriceFromDate: product.specialPriceFromDate,
+    specialPriceToDate: product.specialPriceToDate,
     variantsByColor: (product as any).variantsByColor || {},
     rating: avgRating,
     reviewCount: reviews && reviews.length > 0 ? reviews.length : (Number(product.reviewCount) || 0),
@@ -805,16 +847,40 @@ export const ProductDetailPageModule = ({
       );
       if (!hasStock) return;
 
+      const parentDates = {
+        specialPriceFromDate: product.specialPriceFromDate,
+        specialPriceToDate: product.specialPriceToDate,
+      };
       let base = product.basePrice || 0;
-      let special = product.specialPrice;
+      let special = resolveActiveSpecialPrice({
+        basePrice: base > 0 ? base : undefined,
+        specialPrice: product.specialPrice,
+        ...parentDates,
+      });
 
       if (!base && product.variants && product.variants.length > 0) {
         const vp = product.variants.map((v: any) => v.price).filter((pr: number) => pr > 0);
         if (vp.length > 0) base = Math.min(...vp);
         if (!special) {
-          const vs = product.variants.map((v: any) => v.specialPrice).filter((p: any) => p && p > 0);
+          const vs = product.variants
+            .map((v: any) =>
+              resolveActiveSpecialPrice(
+                {
+                  basePrice: Number(v.price) > 0 ? v.price : base,
+                  specialPrice: v.specialPrice,
+                  specialPriceFromDate: (v as any).specialPriceFromDate,
+                  specialPriceToDate: (v as any).specialPriceToDate,
+                },
+                undefined,
+                parentDates
+              )
+            )
+            .filter((p: number | undefined): p is number => Boolean(p && p > 0));
           if (vs.length > 0) special = Math.min(...vs);
         }
+      }
+      if (special !== undefined && base > 0 && special >= base) {
+        special = undefined;
       }
       if (!base && special && special > 0) {
         base = special;

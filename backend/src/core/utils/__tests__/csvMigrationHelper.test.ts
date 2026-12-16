@@ -1192,4 +1192,32 @@ describe("csvMigrationHelper - Partial CSV Safety & L/B/H Parsing", () => {
     );
     expect(variantPatch["variants.$.hsnCode"]).toBe("65061090");
   });
+
+  it("parses Magento CSV datetime strings with timestamps and preserves variant specialPrice dates", () => {
+    const mapped = mapCsvRowToProductData(
+      {
+        sku: "RTBJ-DATETIME",
+        price: "7750",
+        special_price: "6122.5",
+        special_price_from_date: "19-06-2023 00:00:00",
+        special_price_to_date: "21-06-2023 23:59:59",
+      },
+      noopFormatImg
+    );
+    expect(mapped.specialPriceFromDate?.toISOString()).toBe("2023-06-19T00:00:00.000Z");
+    expect(mapped.specialPriceToDate?.toISOString()).toBe("2023-06-21T23:59:59.000Z");
+
+    const variantPatch = buildDirectVariantUpdateSet(
+      {
+        sku: "RTBJ-M",
+        special_price: "6122.5",
+        special_price_from_date: "19-06-2023 00:00:00",
+        special_price_to_date: "21-06-2023",
+      },
+      noopFormatImg
+    );
+    expect(variantPatch["variants.$.specialPrice"]).toBe(6122.5);
+    expect(variantPatch["variants.$.specialPriceFromDate"]).toBeInstanceOf(Date);
+    expect(variantPatch["variants.$.specialPriceToDate"]).toBeInstanceOf(Date);
+  });
 });

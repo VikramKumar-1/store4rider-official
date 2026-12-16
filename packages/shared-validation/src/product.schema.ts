@@ -12,6 +12,8 @@ export const productVariantSchema = z.object({
   sku: z.string().min(1),
   price: z.number().min(0),
   specialPrice: z.number().min(0).nullish(),
+  specialPriceFromDate: z.union([z.string(), z.date()]).nullish(),
+  specialPriceToDate: z.union([z.string(), z.date()]).nullish(),
   stock: z.number().int().min(0).default(0),
   attributes: z.record(z.any()).default({}),
   imageUrl: z.string().nullish(),

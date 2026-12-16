@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import Image from "next/image";
+import { CartItemImage } from "@/components/ui/CartItemImage";
 import { formatPrice } from "@store4riders/shared-utils";
 import { useAdminOrders } from "@/core/hooks/useAdminOrders";
 import { formatISTDayMonthYear, formatISTTime } from "@/core/utils/istDate";
@@ -249,10 +249,10 @@ export const FailedTransactionsModule = () => {
                             return (
                               <div key={idx} className="flex items-center gap-2">
                                 <div className="w-7 h-7 bg-slate-100 border border-slate-200 rounded shrink-0 relative overflow-hidden">
-                                  <Image
+                                  <CartItemImage
+                                    item={item}
                                     src={imgUrl}
                                     alt={item.name || "Product"}
-                                    fill
                                     className="object-contain p-0.5"
                                     sizes="28px"
                                   />

@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import Image from "next/image";
+import { CartItemImage } from "@/components/ui/CartItemImage";
 import {
   formatPrice,
   parseExchangeNote,
@@ -383,7 +383,7 @@ export const ExchangeRequestsModule = () => {
                             return (
                               <div key={idx} className="flex items-center gap-2">
                                 <div className="w-10 h-10 bg-neutral-100 border border-neutral-200 rounded-lg shrink-0 relative overflow-hidden p-0.5">
-                                  <Image src={imgUrl} alt={item.name || "Product"} fill className="object-contain" sizes="40px" />
+                                  <CartItemImage item={item} src={imgUrl} alt={item.name || "Product"} className="object-contain" sizes="40px" />
                                 </div>
                                 <div className="min-w-0 flex-1">
                                   <div className="font-semibold text-neutral-900 text-xs truncate" title={item.name}>
@@ -844,7 +844,7 @@ export const ExchangeRequestsModule = () => {
                       return (
                         <div key={idx} className="flex items-center gap-3 p-3 bg-white">
                           <div className="w-12 h-12 bg-neutral-100 border border-neutral-200 rounded-lg shrink-0 relative overflow-hidden p-1">
-                            <Image src={imgUrl} alt={item.name || "Product"} fill className="object-contain" sizes="48px" />
+                            <CartItemImage item={item} src={imgUrl} alt={item.name || "Product"} className="object-contain" sizes="48px" />
                           </div>
                           <div className="min-w-0 flex-1">
                             <p className="font-bold text-neutral-900 text-xs">{item.name}</p>

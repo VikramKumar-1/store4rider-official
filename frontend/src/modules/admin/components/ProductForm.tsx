@@ -76,7 +76,9 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
 
   // If edit mode, load product data
   const { data: existingProduct, isLoading: isLoadingProduct } = useProductBySlug(
-    mode === "edit" ? (initialSlugOrId || "") : ""
+    mode === "edit" ? (initialSlugOrId || "") : "",
+    undefined,
+    { scope: "admin" }
   );
 
   const [activeTab, setActiveTab] = useState<ProductFormTab>("basic");

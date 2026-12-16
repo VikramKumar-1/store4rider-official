@@ -56,6 +56,8 @@ export interface PDPData {
   name: string;
   price?: number;
   originalPrice?: number;
+  specialPriceFromDate?: Date | string | null;
+  specialPriceToDate?: Date | string | null;
   rating: number;
   reviewCount: number;
   originalPriceFormatted?: string;
@@ -83,6 +85,8 @@ export interface PDPData {
     sku: string;
     price: number;
     specialPrice?: number;
+    specialPriceFromDate?: Date | string | null;
+    specialPriceToDate?: Date | string | null;
     stock: number;
     status?: "enabled" | "disabled";
     attributes?: Record<string, string>;

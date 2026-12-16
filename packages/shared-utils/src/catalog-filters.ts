@@ -1,3 +1,5 @@
+import { resolveActiveSpecialPrice } from "./pricing";
+
 export interface CatalogPriceRange {
   id: string;
   label: string;
@@ -233,7 +235,12 @@ export function resolveProductPricingSummary(product: any): ResolvedProductPrici
   }
 
   let basePrice = Number(product.basePrice) || 0;
-  let specialPrice = Number(product.specialPrice) > 0 ? Number(product.specialPrice) : undefined;
+  let specialPrice = resolveActiveSpecialPrice({
+    basePrice: basePrice > 0 ? basePrice : undefined,
+    specialPrice: product.specialPrice,
+    specialPriceFromDate: product.specialPriceFromDate,
+    specialPriceToDate: product.specialPriceToDate,
+  });
 
   const variants = Array.isArray(product.variants)
     ? product.variants
@@ -255,13 +262,34 @@ export function resolveProductPricingSummary(product: any): ResolvedProductPrici
     }
 
     if (!specialPrice) {
+      const parentDates = {
+        specialPriceFromDate: product.specialPriceFromDate,
+        specialPriceToDate: product.specialPriceToDate,
+      };
       const vSpecials = priceSourceVariants
-        .map((v: any) => (typeof v === "object" ? Number(v.specialPrice) || 0 : 0))
+        .map((v: any) => {
+          if (typeof v !== "object") return 0;
+          const activeVarSp = resolveActiveSpecialPrice(
+            {
+              basePrice: Number(v.price) > 0 ? v.price : basePrice,
+              specialPrice: v.specialPrice,
+              specialPriceFromDate: v.specialPriceFromDate,
+              specialPriceToDate: v.specialPriceToDate,
+            },
+            undefined,
+            parentDates
+          );
+          return activeVarSp ?? 0;
+        })
         .filter((pr: number) => pr > 0);
       if (vSpecials.length > 0) {
         specialPrice = Math.min(...vSpecials);
       }
     }
+  }
+
+  if (specialPrice !== undefined && basePrice > 0 && specialPrice >= basePrice) {
+    specialPrice = undefined;
   }
 
   if (!basePrice && product.metaTitle && typeof product.metaTitle === "string") {
@@ -306,14 +334,33 @@ export function getProductInStockPriceCandidates(product: any): number[] {
   }
 
   const rootBase = Number(product?.basePrice) || 0;
-  const rootSpecial = Number(product?.specialPrice) > 0 ? Number(product.specialPrice) : 0;
+  const parentDates = {
+    specialPriceFromDate: product?.specialPriceFromDate,
+    specialPriceToDate: product?.specialPriceToDate,
+  };
+  const rootSpecial =
+    resolveActiveSpecialPrice({
+      basePrice: rootBase > 0 ? rootBase : undefined,
+      specialPrice: product?.specialPrice,
+      ...parentDates,
+    }) ?? 0;
   const hasRootDiscount = rootSpecial > 0 && (rootBase <= 0 || rootSpecial < rootBase);
 
   const variants = Array.isArray(product?.variants) ? product.variants : [];
   for (const v of variants) {
     if (!v || typeof v !== "object" || !isVariantInStock(product, v)) continue;
     const vBase = Number(v.price) || 0;
-    const vSpec = Number(v.specialPrice) || 0;
+    const vSpec =
+      resolveActiveSpecialPrice(
+        {
+          basePrice: vBase > 0 ? vBase : rootBase,
+          specialPrice: v.specialPrice,
+          specialPriceFromDate: v.specialPriceFromDate,
+          specialPriceToDate: v.specialPriceToDate,
+        },
+        undefined,
+        parentDates
+      ) ?? 0;
     let vEff: number;
     if (vSpec > 0 && (vBase <= 0 || vSpec < vBase)) {
       vEff = vSpec;

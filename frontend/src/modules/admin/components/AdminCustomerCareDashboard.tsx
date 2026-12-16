@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import Image from "next/image";
+import { CartItemImage } from "@/components/ui/CartItemImage";
 import { format } from "date-fns";
 import { formatPrice } from "@store4riders/shared-utils";
 import { SearchableSelect } from "@/components/ui/SearchableSelect";
@@ -956,7 +956,7 @@ export function AdminCustomerCareDashboard() {
                                         title={`Click to view ${it.name || "Product"} photos & specs`}
                                       >
                                         {itImg ? (
-                                          <Image src={itImg} alt={it.name || "Item"} fill unoptimized className="object-cover" />
+                                          <CartItemImage item={it} src={itImg} alt={it.name || "Item"} sizes="32px" className="object-cover" />
                                         ) : (
                                           <div className="w-full h-full flex items-center justify-center text-[10px] font-bold text-slate-400">
                                             {it.quantity}

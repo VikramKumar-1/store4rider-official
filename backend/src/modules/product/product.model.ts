@@ -80,6 +80,8 @@ const productSchema = new Schema<IProduct>(
         sku: { type: String, required: true },
         price: { type: Number, required: true },
         specialPrice: { type: Number },
+        specialPriceFromDate: { type: Date },
+        specialPriceToDate: { type: Date },
         stock: { type: Number, default: 0 },
         attributes: { type: Map, of: String },
         imageUrl: { type: String }, // Legacy compatibility

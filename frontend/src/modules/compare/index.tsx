@@ -15,6 +15,7 @@ import {
   MAX_COMPARE_ITEMS,
 } from "@/stores/useCompareStore";
 import { getProductThumbnailUrl } from "@/core/utils/mediaUrlHelper";
+import { resolveActiveSpecialPrice } from "@store4riders/shared-utils";
 import { CartItemImage } from "@/components/ui/CartItemImage";
 
 interface ResolvedCompareProduct extends CompareProductItem {
@@ -76,7 +77,7 @@ export function CompareModule() {
       const isFreeShipping = shippingFee > 0 ? false : Boolean(live.isFreeShipping ?? item.isFreeShipping);
 
       const base = Number(live.basePrice) || 0;
-      const special = Number(live.specialPrice) || 0;
+      const special = resolveActiveSpecialPrice(live) ?? 0;
       const activePrice = special > 0 && special < base ? special : base;
       const priceFormatted =
         activePrice > 0

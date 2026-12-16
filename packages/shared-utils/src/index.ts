@@ -13,5 +13,6 @@ export * from "./instagram";
 export * from "./quantity";
 export * from "./catalog-filters";
 export * from "./variant-options";
+export * from "./pricing";
 
 

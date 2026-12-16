@@ -8,6 +8,8 @@
  * All three consumers import from here.
  */
 
+import { getIstTodayUtcMidnight } from "@store4riders/shared-utils";
+
 // ──────────────────────────────────────────────────────────────
 // CATEGORY ALIAS MAP — Maps every known category slug variant
 // to an array of alternative slugs that should also match.
@@ -1710,6 +1712,57 @@ export function parsePriceSeoCategory(slug?: string): ParsedPriceSeoCategory | n
   };
 }
 
+function buildRootSpecialPriceDateAnd(todayUtcMidnight: Date): Record<string, unknown>[] {
+  return [
+    {
+      $or: [
+        { specialPriceFromDate: null },
+        { specialPriceFromDate: { $exists: false } },
+        { specialPriceFromDate: { $lte: todayUtcMidnight } },
+      ],
+    },
+    {
+      $or: [
+        { specialPriceToDate: null },
+        { specialPriceToDate: { $exists: false } },
+        { specialPriceToDate: { $gte: todayUtcMidnight } },
+      ],
+    },
+    {
+      $or: [
+        { specialPriceFromDate: null },
+        { specialPriceFromDate: { $exists: false } },
+        { specialPriceToDate: null },
+        { specialPriceToDate: { $exists: false } },
+        { $expr: { $lte: ["$specialPriceFromDate", "$specialPriceToDate"] } },
+      ],
+    },
+  ];
+}
+
+function buildVariantActiveDatesExpr(todayUtcMidnight: Date): Record<string, unknown> {
+  const effFrom = {
+    $ifNull: ["$$v.specialPriceFromDate", { $ifNull: ["$specialPriceFromDate", null] }],
+  };
+  const effTo = {
+    $ifNull: ["$$v.specialPriceToDate", { $ifNull: ["$specialPriceToDate", null] }],
+  };
+
+  return {
+    $and: [
+      { $or: [{ $eq: [effFrom, null] }, { $lte: [effFrom, todayUtcMidnight] }] },
+      { $or: [{ $eq: [effTo, null] }, { $gte: [effTo, todayUtcMidnight] }] },
+      {
+        $or: [
+          { $eq: [effFrom, null] },
+          { $eq: [effTo, null] },
+          { $lte: [effFrom, effTo] },
+        ],
+      },
+    ],
+  };
+}
+
 /**
  * Builds the MongoDB effective-price range filter shared by query price params and SEO price categories.
  */
@@ -1718,15 +1771,35 @@ export function buildPriceRangeFilterCondition(
   maxPrice?: number,
   isAdmin = false
 ): Record<string, unknown> {
+  const todayUtcMidnight = getIstTodayUtcMidnight();
   const baseCond: Record<string, number> = {};
   const variantCond: Record<string, number> = {};
+  const variantExprPriceBounds: Record<string, unknown>[] = [];
   if (minPrice !== undefined && Number.isFinite(minPrice)) {
     baseCond.$gte = minPrice;
     variantCond.$gte = minPrice;
+    variantExprPriceBounds.push({ $gte: ["$$v.price", minPrice] });
   }
   if (maxPrice !== undefined && Number.isFinite(maxPrice)) {
     baseCond.$lte = maxPrice;
     variantCond.$lte = maxPrice;
+    variantExprPriceBounds.push({ $lte: ["$$v.price", maxPrice] });
+  }
+
+  const variantExprSpecialBounds: Record<string, unknown>[] = [
+    { $gt: [{ $ifNull: ["$$v.specialPrice", 0] }, 0] },
+    {
+      $or: [
+        { $lte: [{ $ifNull: ["$$v.price", 0] }, 0] },
+        { $lt: ["$$v.specialPrice", "$$v.price"] },
+      ],
+    },
+  ];
+  if (minPrice !== undefined && Number.isFinite(minPrice)) {
+    variantExprSpecialBounds.push({ $gte: ["$$v.specialPrice", minPrice] });
+  }
+  if (maxPrice !== undefined && Number.isFinite(maxPrice)) {
+    variantExprSpecialBounds.push({ $lte: ["$$v.specialPrice", maxPrice] });
   }
 
   const noActiveLowerSpecialPrice = {
@@ -1740,16 +1813,76 @@ export function buildPriceRangeFilterCondition(
           { $expr: { $gte: ["$specialPrice", "$basePrice"] } },
         ],
       },
+      { specialPriceFromDate: { $gt: todayUtcMidnight } },
+      { specialPriceToDate: { $lt: todayUtcMidnight } },
+      {
+        $and: [
+          { specialPriceFromDate: { $ne: null } },
+          { specialPriceToDate: { $ne: null } },
+          { $expr: { $gt: ["$specialPriceFromDate", "$specialPriceToDate"] } },
+        ],
+      },
     ],
   };
 
-  const noVariantSpecialPrice = {
-    $or: [
-      { specialPrice: { $exists: false } },
-      { specialPrice: null },
-      { specialPrice: { $lte: 0 } },
+  const variantHasActiveSpecialExpr = {
+    $and: [
+      { $gt: [{ $ifNull: ["$$v.specialPrice", 0] }, 0] },
+      {
+        $or: [
+          { $lte: [{ $ifNull: ["$$v.price", 0] }, 0] },
+          { $lt: ["$$v.specialPrice", "$$v.price"] },
+        ],
+      },
+      buildVariantActiveDatesExpr(todayUtcMidnight),
     ],
   };
+
+  const buildVariantSpecialMatchGuard = (requireInStock: boolean) => ({
+    $expr: {
+      $gt: [
+        {
+          $size: {
+            $filter: {
+              input: { $ifNull: ["$variants", []] },
+              as: "v",
+              cond: {
+                $and: [
+                  ...(requireInStock ? [{ $gt: [{ $ifNull: ["$$v.stock", 0] }, 0] }] : []),
+                  ...variantExprSpecialBounds,
+                  buildVariantActiveDatesExpr(todayUtcMidnight),
+                ],
+              },
+            },
+          },
+        },
+        0,
+      ],
+    },
+  });
+
+  const buildVariantPriceWithoutActiveSpecialGuard = (requireInStock: boolean) => ({
+    $expr: {
+      $gt: [
+        {
+          $size: {
+            $filter: {
+              input: { $ifNull: ["$variants", []] },
+              as: "v",
+              cond: {
+                $and: [
+                  ...(requireInStock ? [{ $gt: [{ $ifNull: ["$$v.stock", 0] }, 0] }] : []),
+                  ...variantExprPriceBounds,
+                  { $not: [variantHasActiveSpecialExpr] },
+                ],
+              },
+            },
+          },
+        },
+        0,
+      ],
+    },
+  });
 
   const variantBranches: any[] = !isAdmin
     ? [
@@ -1760,6 +1893,7 @@ export function buildPriceRangeFilterCondition(
               specialPrice: { ...variantCond, $gt: 0 },
             },
           },
+          ...buildVariantSpecialMatchGuard(true),
         },
         {
           ...noActiveLowerSpecialPrice,
@@ -1767,9 +1901,9 @@ export function buildPriceRangeFilterCondition(
             $elemMatch: {
               stock: { $gt: 0 },
               price: variantCond,
-              ...noVariantSpecialPrice,
             },
           },
+          ...buildVariantPriceWithoutActiveSpecialGuard(true),
         },
         {
           allowBackorders: true,
@@ -1778,6 +1912,7 @@ export function buildPriceRangeFilterCondition(
               specialPrice: { ...variantCond, $gt: 0 },
             },
           },
+          ...buildVariantSpecialMatchGuard(false),
         },
         {
           allowBackorders: true,
@@ -1785,9 +1920,9 @@ export function buildPriceRangeFilterCondition(
           variants: {
             $elemMatch: {
               price: variantCond,
-              ...noVariantSpecialPrice,
             },
           },
+          ...buildVariantPriceWithoutActiveSpecialGuard(false),
         },
       ]
     : [
@@ -1805,6 +1940,7 @@ export function buildPriceRangeFilterCondition(
           { basePrice: { $lte: 0 } },
           { $expr: { $lt: ["$specialPrice", "$basePrice"] } },
         ],
+        $and: buildRootSpecialPriceDateAnd(todayUtcMidnight),
       },
       { basePrice: { ...baseCond, $gt: 0 }, ...noActiveLowerSpecialPrice },
       ...variantBranches,
@@ -1814,9 +1950,11 @@ export function buildPriceRangeFilterCondition(
 
 /**
  * Matches products with a genuine active discount (specialPrice < basePrice)
- * on either the top-level product or at least one variant.
+ * within active date bounds on either the top-level product or at least one variant.
  */
 export function buildOnSaleFilterCondition(): Record<string, unknown> {
+  const todayUtcMidnight = getIstTodayUtcMidnight();
+
   return {
     $or: [
       {
@@ -1827,6 +1965,7 @@ export function buildOnSaleFilterCondition(): Record<string, unknown> {
           { basePrice: { $lte: 0 } },
           { $expr: { $lt: ["$specialPrice", "$basePrice"] } },
         ],
+        $and: buildRootSpecialPriceDateAnd(todayUtcMidnight),
       },
       {
         $expr: {
@@ -1845,6 +1984,7 @@ export function buildOnSaleFilterCondition(): Record<string, unknown> {
                           { $lt: ["$$v.specialPrice", "$$v.price"] },
                         ],
                       },
+                      buildVariantActiveDatesExpr(todayUtcMidnight),
                     ],
                   },
                 },

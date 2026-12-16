@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import Image from "next/image";
+import { CartItemImage } from "@/components/ui/CartItemImage";
 import { formatISTDateTime } from "@/core/utils/istDate";
 import { formatPrice } from "@store4riders/shared-utils";
 import { 
@@ -382,10 +382,10 @@ export const OrderQuickViewModal: React.FC<OrderQuickViewModalProps> = ({ order,
                         {/* Thumbnail & Product Description */}
                         <div className="flex items-start sm:items-center gap-3.5 min-w-0 flex-1">
                           <div className="relative w-16 h-16 bg-white border border-slate-200 rounded-xl p-1 shrink-0 overflow-hidden shadow-sm group-hover:border-brand transition-colors">
-                            <Image
+                            <CartItemImage
+                              item={item}
                               src={imgUrl}
                               alt={item.name || "Product"}
-                              fill
                               className="object-contain p-0.5 group-hover:scale-105 transition-transform"
                               sizes="64px"
                             />

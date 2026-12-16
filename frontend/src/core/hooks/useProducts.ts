@@ -75,6 +75,8 @@ export interface IBackendProduct {
     sku: string;
     price: number;
     specialPrice?: number;
+    specialPriceFromDate?: Date | string | null;
+    specialPriceToDate?: Date | string | null;
     stock: number;
     status?: "enabled" | "disabled";
     attributes?: Record<string, string>;
@@ -288,15 +290,18 @@ export function useAdminProducts(params?: UseProductsParams) {
 export function useProductBySlug(
   slug: string,
   initialData?: IBackendProduct,
-  options?: { placeholderOnly?: boolean }
+  options?: { placeholderOnly?: boolean; scope?: "admin" }
 ) {
   const usePlaceholderOnly = Boolean(options?.placeholderOnly && initialData);
+  const scope = options?.scope;
   return useQuery({
-    queryKey: ["product", slug],
+    queryKey: scope ? ["product", slug, scope] : ["product", slug],
     initialData: usePlaceholderOnly ? undefined : initialData,
     placeholderData: usePlaceholderOnly ? initialData : undefined,
     queryFn: async () => {
-      const response = await apiClient.get<{ data: IBackendProduct }>(`/products/${slug}`);
+      const response = await apiClient.get<{ data: IBackendProduct }>(
+        scope ? `/products/${slug}?scope=${scope}` : `/products/${slug}`
+      );
       return response.data.data;
     },
     enabled: !!slug,

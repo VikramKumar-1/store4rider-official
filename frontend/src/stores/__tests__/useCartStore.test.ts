@@ -112,4 +112,29 @@ describe("useCartStore — Persistence, Refresh & Delete Integrity", () => {
     expect(useCartStore.getState().items).toHaveLength(0);
     expect(JSON.parse(localStorage.getItem("s4r_cart_user_user-1") || "[]")).toHaveLength(0);
   });
+
+  it("merges an existing legacy simple-product row (variantId === productId) with a new undefined-variantId add", () => {
+    useCartStore.getState().switchUserCart(null);
+
+    useCartStore.getState().addItem({
+      id: "legacy-1",
+      productId: "6af181778ce2a255f3ce729f",
+      variantId: "6af181778ce2a255f3ce729f",
+      quantity: 1,
+      product: { id: "6af181778ce2a255f3ce729f", name: "NGK Spark Plug", price: 816 },
+    });
+
+    useCartStore.getState().addItem({
+      id: "new-2",
+      productId: "6af181778ce2a255f3ce729f",
+      variantId: undefined,
+      quantity: 3,
+      product: { id: "6af181778ce2a255f3ce729f", name: "NGK Spark Plug", price: 816 },
+    });
+
+    const items = useCartStore.getState().items;
+    expect(items).toHaveLength(1);
+    expect(items[0].quantity).toBe(4);
+    expect(items[0].variantId).toBeUndefined();
+  });
 });

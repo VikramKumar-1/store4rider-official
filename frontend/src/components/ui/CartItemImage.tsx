@@ -16,10 +16,11 @@ interface CartItemImageProps {
   alt: string;
   sizes: string;
   className?: string;
+  priority?: boolean;
 }
 
 /**
- * Renders a cart/checkout/compare product thumbnail with `no-referrer` protection
+ * Renders a cart/checkout/admin/compare product thumbnail with `no-referrer` protection
  * and automatic fallback across variant/product gallery candidates before `/no-image.svg`.
  */
 export const CartItemImage: React.FC<CartItemImageProps> = ({
@@ -29,13 +30,33 @@ export const CartItemImage: React.FC<CartItemImageProps> = ({
   alt,
   sizes,
   className = "object-contain p-1",
+  priority = false,
 }) => {
   const candidates = useMemo(() => {
     const primary = item ? getCartItemImage(item, FALLBACK_IMAGE) : src;
     const productImages = Array.isArray(item?.product?.images)
       ? item.product.images.map((img: any) => (typeof img === "string" ? img : img?.url))
       : [];
-    return buildImageFallbackCandidates([primary, ...fallbackUrls, ...productImages], FALLBACK_IMAGE);
+    const colorMapValues =
+      item?.product?.colorImages && typeof item.product.colorImages === "object"
+        ? Object.values(
+            item.product.colorImages instanceof Map
+              ? Object.fromEntries(item.product.colorImages)
+              : item.product.colorImages
+          ).filter((v): v is string => typeof v === "string")
+        : [];
+    return buildImageFallbackCandidates(
+      [
+        primary,
+        item?.imageUrl,
+        item?.thumbnail,
+        item?.product?.thumbnail,
+        ...fallbackUrls,
+        ...productImages,
+        ...colorMapValues,
+      ],
+      FALLBACK_IMAGE
+    );
   }, [item, src, fallbackUrls]);
 
   const [candidateIdx, setCandidateIdx] = useState(0);
@@ -53,6 +74,7 @@ export const CartItemImage: React.FC<CartItemImageProps> = ({
       alt={alt}
       fill
       unoptimized
+      {...(priority ? { priority: true } : {})}
       referrerPolicy="no-referrer"
       sizes={sizes}
       className={className}

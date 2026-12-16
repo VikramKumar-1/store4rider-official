@@ -19,6 +19,8 @@ import {
   isJunkVariantValue,
   isJunkColorValue,
   normalizeColorCompareKey,
+  maskExpiredProductPricing,
+  resolveActiveSpecialPrice,
 } from "@store4riders/shared-utils";
 import {
   resolveFuzzySearchTerms,
@@ -366,11 +368,12 @@ export class ProductService {
     const isDefaultFeaturedSort = sort && sort.createdAt === -1 && Object.keys(sort).length <= 2;
     const useSeoAdminPriority = Boolean(seoPrioritySlug && isDefaultFeaturedSort);
     const cacheKey = `products_v24_${page}_${limit}_${filterKey}_${serializeFilter(sort)}_${useSeoAdminPriority ? seoPrioritySlug : ""}`;
-    const cached = await getCache(cacheKey);
+    const cached = await getCache<{ items: IProduct[]; totalCount: number }>(cacheKey);
     if (cached) {
+      const flaggedItems = await this.applyBestSellerFlags(cached.items || []);
       return {
         ...cached,
-        items: await this.applyBestSellerFlags(cached.items || []),
+        items: flaggedItems.map((item) => maskExpiredProductPricing(item)),
       };
     }
 
@@ -460,13 +463,17 @@ export class ProductService {
     }
 
     await setCache(cacheKey, result, PRODUCT_LIST_TTL);
-    return result;
+    return {
+      ...result,
+      items: enrichedItems.map((item) => maskExpiredProductPricing(item)),
+    };
   }
 
-  static async getProductBySlug(slug: string): Promise<IProduct> {
+  static async getProductBySlug(slug: string, options: { isAdmin?: boolean } = {}): Promise<IProduct> {
+    const isAdmin = Boolean(options.isAdmin);
     const cacheKey = `product_slug_v7_${slug}`;
-    const cached = await getCache(cacheKey);
-    if (cached) return cached;
+    const cached = !isAdmin ? await getCache(cacheKey) : null;
+    if (cached) return maskExpiredProductPricing(cached);
 
     let product = await ProductRepository.findBySlug(slug);
     if (!product) {
@@ -536,15 +543,17 @@ export class ProductService {
           sku: c.sku,
           price: c.basePrice || c.specialPrice || 0,
           specialPrice: c.specialPrice,
+          specialPriceFromDate: c.specialPriceFromDate,
+          specialPriceToDate: c.specialPriceToDate,
           stock: c.stockStatus === 0 ? 0 : (typeof c.qty === 'number' ? c.qty : 10),
           attributes: skuToAttributes[c.sku] || {},
           imageUrl: c.images?.[0]?.url
         }));
 
         if (!product.basePrice || product.basePrice === 0) {
-          const validPrices = children.map(c => c.basePrice || c.specialPrice).filter(p => p && p > 0);
+          const validPrices = children.map(c => c.basePrice || resolveActiveSpecialPrice(c)).filter(p => p && p > 0);
           if (validPrices.length > 0) {
-            product.basePrice = Math.min(...validPrices);
+            product.basePrice = Math.min(...(validPrices as number[]));
           }
         }
       }
@@ -1030,7 +1039,10 @@ export class ProductService {
       customSpecs: (product as any).customSpecs,
     });
 
-    await setCache(cacheKey, product, PRODUCT_DETAIL_TTL);
+    if (!isAdmin) {
+      await setCache(cacheKey, product, PRODUCT_DETAIL_TTL);
+      return maskExpiredProductPricing(product);
+    }
     return product;
   }
 
@@ -1043,7 +1055,8 @@ export class ProductService {
       .map(s => s.trim())
       .filter(Boolean);
 
-    return await ProductRepository.findBySkus(cleanSkus, inStockOnly);
+    const docs = await ProductRepository.findBySkus(cleanSkus, inStockOnly);
+    return docs.map((doc) => maskExpiredProductPricing(doc));
   }
 
   /**
@@ -1055,7 +1068,7 @@ export class ProductService {
   static async getKitRecommendations(slugOrId: string): Promise<IProduct[]> {
     const cacheKey = `product_kit_v5_${slugOrId}`;
     const cached = await getCache(cacheKey);
-    if (cached) return cached;
+    if (cached) return (cached as IProduct[]).map((doc) => maskExpiredProductPricing(doc));
 
     let product: IProduct | null = (await getCache(`product_slug_v7_${slugOrId}`)) as IProduct | null;
     if (!product && slugOrId.match(/^[0-9a-fA-F]{24}$/)) {
@@ -1081,7 +1094,7 @@ export class ProductService {
     }
 
     await setCache(cacheKey, kitProducts, PRODUCT_DETAIL_TTL);
-    return kitProducts;
+    return kitProducts.map((doc) => maskExpiredProductPricing(doc));
   }
 
   /**
@@ -1149,7 +1162,9 @@ export class ProductService {
       }
     }
 
-    return pickRandomPerCategory(pools || [], limit, excludeIds, excludeSlugs);
+    return pickRandomPerCategory(pools || [], limit, excludeIds, excludeSlugs).map((item) =>
+      maskExpiredProductPricing(item)
+    );
   }
 
   /**
@@ -1160,7 +1175,7 @@ export class ProductService {
   static async getUpsellRecommendations(slugOrId: string): Promise<IProduct[]> {
     const cacheKey = `product_upsell_v5_${slugOrId}`;
     const cached = await getCache(cacheKey);
-    if (cached) return cached;
+    if (cached) return (cached as IProduct[]).map((doc) => maskExpiredProductPricing(doc));
 
     let product: IProduct | null = (await getCache(`product_slug_v7_${slugOrId}`)) as IProduct | null;
     if (!product && slugOrId.match(/^[0-9a-fA-F]{24}$/)) {
@@ -1186,7 +1201,7 @@ export class ProductService {
     }
 
     await setCache(cacheKey, upsellProducts, PRODUCT_DETAIL_TTL);
-    return upsellProducts;
+    return upsellProducts.map((doc) => maskExpiredProductPricing(doc));
   }
 
   /**
@@ -1197,7 +1212,7 @@ export class ProductService {
   static async getCrossSellRecommendations(slugOrId: string): Promise<IProduct[]> {
     const cacheKey = `product_crosssell_v4_${slugOrId}`;
     const cached = await getCache(cacheKey);
-    if (cached) return cached;
+    if (cached) return (cached as IProduct[]).map((doc) => maskExpiredProductPricing(doc));
 
     let product: IProduct | null = (await getCache(`product_slug_v7_${slugOrId}`)) as IProduct | null;
     if (!product && slugOrId.match(/^[0-9a-fA-F]{24}$/)) {
@@ -1223,7 +1238,7 @@ export class ProductService {
     }
 
     await setCache(cacheKey, crossSellProducts, PRODUCT_DETAIL_TTL);
-    return crossSellProducts;
+    return crossSellProducts.map((doc) => maskExpiredProductPricing(doc));
   }
 
   static async getAggregations(filters: Record<string, unknown> = {}, categorySlug?: string, rawActiveFilters?: any): Promise<any> {
@@ -1234,7 +1249,7 @@ export class ProductService {
       return Object.entries(obj).map(([k, v]) => `${k}:${serializeFilter(v)}`).sort().join(";");
     };
 
-    const cacheKey = `aggs_v47_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
+    const cacheKey = `aggs_v48_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
     const cached = await getCache(cacheKey);
     if (cached) return cached;
 
@@ -1375,7 +1390,7 @@ export class ProductService {
     }
 
     const products = await ProductModel.find(baseFilters)
-      .select("name brand brandId brandSlug gender categoryId categorySlugs hiddenCategorySlugs magentoCategories variants.attributes variants.stock variants.price variants.specialPrice configurableVariations colorImages stockStatus allowBackorders attributes basePrice specialPrice")
+      .select("name brand brandId brandSlug gender categoryId categorySlugs hiddenCategorySlugs magentoCategories variants.attributes variants.stock variants.price variants.specialPrice variants.specialPriceFromDate variants.specialPriceToDate configurableVariations colorImages stockStatus allowBackorders attributes basePrice specialPrice specialPriceFromDate specialPriceToDate")
       .lean()
       .exec();
 

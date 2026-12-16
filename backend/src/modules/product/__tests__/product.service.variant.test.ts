@@ -394,4 +394,40 @@ describe("ProductService Variant SpecialPrice, Cache & Relations (Isolated)", ()
     await ProductService.deleteProduct(String((created as any)._id));
     expect(productStore.some((p) => p.slug === testSlug)).toBe(false);
   });
+
+  it("masks expired specialPrice on storefront getProductBySlug while preserving raw values for admin", async () => {
+    const expiredSlug = "expired-2023-jacket";
+    const created = await ProductService.createProduct({
+      name: "Expired 2023 Jacket",
+      sku: "EXP-2023-JKT",
+      slug: expiredSlug,
+      description: "Test jacket",
+      basePrice: 7750,
+      specialPrice: 6122.5,
+      specialPriceFromDate: "2023-06-19T00:00:00.000Z" as any,
+      specialPriceToDate: "2023-06-21T00:00:00.000Z" as any,
+      productType: "configurable",
+      status: "published",
+      variants: [
+        {
+          id: "exp-var-m",
+          sku: "EXP-2023-JKT-M",
+          price: 7750,
+          specialPrice: 6122.5,
+          stock: 4,
+          attributes: { size: "M", color: "Black" },
+        },
+      ],
+    });
+
+    const storefrontView = await ProductService.getProductBySlug(expiredSlug);
+    expect(storefrontView.specialPrice).toBeUndefined();
+    expect(storefrontView.variants![0].specialPrice).toBeUndefined();
+
+    const adminView = await ProductService.getProductBySlug(expiredSlug, { isAdmin: true });
+    expect(adminView.specialPrice).toBe(6122.5);
+    expect(adminView.variants![0].specialPrice).toBe(6122.5);
+
+    await ProductService.deleteProduct(String((created as any)._id));
+  });
 });

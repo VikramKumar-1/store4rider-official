@@ -21,6 +21,7 @@ import { useProducts, useBrowseRidingGear } from "@/core/hooks/useProducts";
 import { getProductThumbnailUrl, getPreferredInStockColor } from "@/core/utils/mediaUrlHelper";
 import {
   normalizeHomepageLinkUrl,
+  resolveActiveSpecialPrice,
   resolveCategoryShowcaseDefaultUrl,
 } from "@store4riders/shared-utils";
 import {
@@ -86,9 +87,15 @@ export const HomepageModule: React.FC<{
           const vp = p.variants.map((v: any) => v.price).filter((pr: number) => pr > 0);
           if (vp.length > 0) effectivePrice = Math.min(...vp);
         }
-        if (effectivePrice === 0 && p.specialPrice && p.specialPrice > 0) effectivePrice = p.specialPrice;
-        const displayPrice = (p.specialPrice && p.specialPrice > 0 && effectivePrice > 0 && p.specialPrice < effectivePrice)
-          ? p.specialPrice : effectivePrice;
+        const activeSpecial = resolveActiveSpecialPrice({
+          basePrice: effectivePrice > 0 ? effectivePrice : undefined,
+          specialPrice: p.specialPrice,
+          specialPriceFromDate: p.specialPriceFromDate,
+          specialPriceToDate: p.specialPriceToDate,
+        });
+        if (effectivePrice === 0 && activeSpecial && activeSpecial > 0) effectivePrice = activeSpecial;
+        const displayPrice = (activeSpecial && activeSpecial > 0 && effectivePrice > 0 && activeSpecial < effectivePrice)
+          ? activeSpecial : effectivePrice;
 
         const imageUrl = getProductThumbnailUrl(p);
         const ctaUrl = `/${p.slug || p._id}`;
@@ -302,9 +309,15 @@ export const HomepageModule: React.FC<{
           const vp = p.variants.map((v: any) => v.price).filter((pr: number) => pr > 0);
           if (vp.length > 0) effectivePrice = Math.min(...vp);
         }
-        if (effectivePrice === 0 && p.specialPrice && p.specialPrice > 0) effectivePrice = p.specialPrice;
-        const displayPrice = (p.specialPrice && p.specialPrice > 0 && effectivePrice > 0 && p.specialPrice < effectivePrice)
-          ? p.specialPrice : effectivePrice;
+        const activeSpecial = resolveActiveSpecialPrice({
+          basePrice: effectivePrice > 0 ? effectivePrice : undefined,
+          specialPrice: p.specialPrice,
+          specialPriceFromDate: p.specialPriceFromDate,
+          specialPriceToDate: p.specialPriceToDate,
+        });
+        if (effectivePrice === 0 && activeSpecial && activeSpecial > 0) effectivePrice = activeSpecial;
+        const displayPrice = (activeSpecial && activeSpecial > 0 && effectivePrice > 0 && activeSpecial < effectivePrice)
+          ? activeSpecial : effectivePrice;
         const catParts = (p.magentoCategories || "").split(",")[0].split("/");
         const catName = catParts.filter((c: string) => !c.toLowerCase().includes("root")).pop()?.trim() || "TOURING GEAR";
         const imageUrl = getProductThumbnailUrl(p);
@@ -522,9 +535,15 @@ export const HomepageModule: React.FC<{
         const vp = p.variants.map((v: any) => v.price).filter((pr: number) => pr > 0);
         if (vp.length > 0) effectivePrice = Math.min(...vp);
       }
-      if (effectivePrice === 0 && p.specialPrice && p.specialPrice > 0) effectivePrice = p.specialPrice;
-      const displayPrice = (p.specialPrice && p.specialPrice > 0 && effectivePrice > 0 && p.specialPrice < effectivePrice)
-        ? p.specialPrice : effectivePrice;
+      const activeSpecial = resolveActiveSpecialPrice({
+        basePrice: effectivePrice > 0 ? effectivePrice : undefined,
+        specialPrice: p.specialPrice,
+        specialPriceFromDate: p.specialPriceFromDate,
+        specialPriceToDate: p.specialPriceToDate,
+      });
+      if (effectivePrice === 0 && activeSpecial && activeSpecial > 0) effectivePrice = activeSpecial;
+      const displayPrice = (activeSpecial && activeSpecial > 0 && effectivePrice > 0 && activeSpecial < effectivePrice)
+        ? activeSpecial : effectivePrice;
 
       const imageUrl = getProductThumbnailUrl(p);
       const productUrl = `/${p.slug || p._id}`;

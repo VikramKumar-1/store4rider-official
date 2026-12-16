@@ -61,4 +61,21 @@ describe("resolveActiveProductPricing", () => {
     expect(result.activeOriginalPriceFormatted).toBe("₹1,999");
     expect(result.activeDiscountBadge).toBe("18%");
   });
+
+  it("ignores expired parent-inherited variant specialPrice and shows base price", () => {
+    const result = resolveActiveProductPricing({
+      isSelectionComplete: true,
+      activeVariant: { price: 7750, specialPrice: 6122.5 },
+      parentDates: {
+        specialPriceFromDate: "2023-06-19T00:00:00.000Z",
+        specialPriceToDate: "2023-06-21T00:00:00.000Z",
+      },
+      parentPriceFormatted: "₹7,750",
+    });
+
+    expect(result.activePrice).toBe(7750);
+    expect(result.activePriceFormatted).toBe("₹7,750");
+    expect(result.activeOriginalPriceFormatted).toBeUndefined();
+    expect(result.activeDiscountBadge).toBeUndefined();
+  });
 });

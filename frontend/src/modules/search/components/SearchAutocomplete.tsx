@@ -18,6 +18,7 @@ import {
   SearchSuggestCategory,
   ScopedSuggestion,
 } from "@/core/hooks/useSearch";
+import { resolveActiveSpecialPrice } from "@store4riders/shared-utils";
 
 function normalizeRoutePath(slugOrUrl: string): string {
   const trimmed = (slugOrUrl || "").trim();
@@ -36,7 +37,7 @@ function buildSearchUrl(query: string, categorySlug?: string, brandName?: string
 
 function getProductPricing(product: SearchSuggestProduct) {
   const base = Number(product.basePrice) || 0;
-  const special = Number(product.specialPrice) || base;
+  const special = resolveActiveSpecialPrice(product as any) ?? base;
   const hasDiscount = special < base;
   const discountPercent = hasDiscount ? Math.round(((base - special) / base) * 100) : 0;
   const thumbnail = product.thumbnail || product.image || "";

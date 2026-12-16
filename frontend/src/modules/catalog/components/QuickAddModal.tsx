@@ -18,6 +18,7 @@ import {
   extractVariantColorFromAttributes,
   extractVariantSecondaryOption,
   formatPrice,
+  resolveActiveSpecialPrice,
   resolveOrderQuantityBounds,
   sortSizes,
 } from "@store4riders/shared-utils";
@@ -284,12 +285,32 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
 
   // 6. Pricing resolution
   const { effectivePrice, originalPrice, hasDiscount, discountPercent } = useMemo(() => {
+    const parentDates = {
+      specialPriceFromDate: activeProduct?.specialPriceFromDate,
+      specialPriceToDate: activeProduct?.specialPriceToDate,
+    };
     let base = activeProduct?.basePrice || activeProduct?.price || 0;
-    let special = activeProduct?.specialPrice || 0;
+    let special =
+      resolveActiveSpecialPrice({
+        basePrice: base,
+        specialPrice: activeProduct?.specialPrice,
+        ...parentDates,
+      }) ?? 0;
 
     if (activeVariant) {
+      const varBase = activeVariant.price && activeVariant.price > 0 ? activeVariant.price : base;
       if (activeVariant.price && activeVariant.price > 0) base = activeVariant.price;
-      if (activeVariant.specialPrice && activeVariant.specialPrice > 0) special = activeVariant.specialPrice;
+      special =
+        resolveActiveSpecialPrice(
+          {
+            basePrice: varBase,
+            specialPrice: activeVariant.specialPrice,
+            specialPriceFromDate: activeVariant.specialPriceFromDate,
+            specialPriceToDate: activeVariant.specialPriceToDate,
+          },
+          undefined,
+          parentDates
+        ) ?? 0;
     }
 
     if (base === 0 && product.priceFormatted) {
@@ -395,7 +416,10 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
 
     const hasColor = Boolean(colors.length > 0 && selectedColor);
     const hasSize = Boolean(sizes.length > 0 && selectedSize);
-    const variantId = activeVariant?.sku || (hasColor || hasSize ? `${selectedColor || ''}-${selectedSize || ''}` : product.id);
+    const variantId =
+      activeVariant?.sku?.trim() ||
+      (activeVariant as any)?.id?.trim() ||
+      (hasColor || hasSize ? `${selectedColor || ""}-${selectedSize || ""}` : undefined);
 
     const rawShipCost =
       activeProduct?.attributes instanceof Map

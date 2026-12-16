@@ -4,6 +4,8 @@
  * Adheres to Google Search Central & Schema.org specifications (2024-2026).
  */
 
+import { resolveActiveSpecialPrice } from "@store4riders/shared-utils";
+
 export interface SchemaBreadcrumbItem {
   name: string;
   url: string;
@@ -242,13 +244,32 @@ export function resolveProductSeoPricingAndStock(product: any): {
     }
   }
 
+  const parentDates = {
+    specialPriceFromDate: product?.specialPriceFromDate,
+    specialPriceToDate: product?.specialPriceToDate,
+  };
   let specialPrice: number | null = null;
-  const rawSpecial = Number(product?.specialPrice) || 0;
-  if (rawSpecial > 0 && (basePrice <= 0 || rawSpecial < basePrice)) {
+  const rawSpecial = resolveActiveSpecialPrice({
+    basePrice: basePrice > 0 ? basePrice : undefined,
+    specialPrice: product?.specialPrice,
+    ...parentDates,
+  });
+  if (rawSpecial !== undefined && (basePrice <= 0 || rawSpecial < basePrice)) {
     specialPrice = rawSpecial;
   } else if (variants.length > 0) {
     const variantSpecials = variants
-      .map((v: any) => Number(v?.specialPrice) || 0)
+      .map((v: any) =>
+        resolveActiveSpecialPrice(
+          {
+            basePrice: Number(v?.price) > 0 ? v.price : basePrice,
+            specialPrice: v?.specialPrice,
+            specialPriceFromDate: v?.specialPriceFromDate,
+            specialPriceToDate: v?.specialPriceToDate,
+          },
+          undefined,
+          parentDates
+        ) ?? 0
+      )
       .filter((p: number) => p > 0 && (basePrice <= 0 || p < basePrice));
     if (variantSpecials.length > 0) {
       specialPrice = Math.min(...variantSpecials);
@@ -434,7 +455,8 @@ export function buildCollectionSchema(params: {
       numberOfItems: params.products.length,
       itemListElement: params.products.map((p: any, idx: number) => {
         const pUrl = `${siteUrl}/${p.slug}`;
-        const pPrice = Number(Number(p.specialPrice || p.basePrice || 0).toFixed(2));
+        const activeSpecial = resolveActiveSpecialPrice(p);
+        const pPrice = Number(Number(activeSpecial || p.basePrice || 0).toFixed(2));
         const inStock = p.stockStatus === 1 || p.stockStatus === true;
 
         return {

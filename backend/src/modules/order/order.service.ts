@@ -10,7 +10,7 @@ import { CouponService } from "../coupon/coupon.service";
 import { SettingRepository } from "../settings/setting.repository";
 import { PaymentRepository } from "../payment/payment.repository";
 import { PaymentGatewayFactory } from "../../core/payments/PaymentGatewayFactory";
-import { IOrder, IPayment, IPaymentSummary, IExchangeDetails, IExchangeItem } from "@store4riders/shared-types";
+import { IOrder, IPayment, IPaymentSummary, IExchangeDetails, IExchangeItem, IProductVariant } from "@store4riders/shared-types";
 import { AppError, ConflictError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from "../../core/errors/AppError";
 import { signGuestOrderToken, verifyGuestOrderToken } from "../../core/utils/guestOrderToken";
 import { addEmailJob } from "../../core/queue/email.queue";
@@ -22,7 +22,7 @@ import {
 } from "../../core/notifications/whatsapp";
 import { logger } from "../../core/utils/logger";
 import { ENV } from "../../core/config/env";
-import { calculateTax, calculateInclusiveTax, getTaxRateFromClass, parseExchangeNote, findExchangeRequestNote, inferExchangeProgressFromNotes, getExchangeWindowStatus, resolveOrderQuantityBounds } from "@store4riders/shared-utils";
+import { calculateTax, calculateInclusiveTax, getTaxRateFromClass, parseExchangeNote, findExchangeRequestNote, inferExchangeProgressFromNotes, getExchangeWindowStatus, resolveOrderQuantityBounds, findMatchingEmbeddedVariant, resolveActiveSpecialPrice } from "@store4riders/shared-utils";
 import { normalizeIndianState } from "../../core/utils/invoiceGenerator";
 import { getCache, setCache, deleteCache } from "../../core/cache/redis";
 import { withTransactionSafe } from "../../core/database/transaction";
@@ -442,6 +442,7 @@ export class OrderService {
     let totalTax = 0;
     let discount = 0;
     const orderItems: any[] = [];
+    const cumulativeQtyByStockKey = new Map<string, number>();
 
     for (const item of cartItems) {
       const pidKey = String(item.productId);
@@ -450,30 +451,66 @@ export class OrderService {
         : await ProductRepository.findById(item.productId);
       if (!product) throw new AppError(`Product ${item.productId} not found`, 404);
 
-      const normVariant = item.variantId ? String(item.variantId).trim().toLowerCase() : "";
-      const matchedVariant = normVariant
-        ? product.variants?.find(
-            (v: any) =>
-              String(v.id || "").trim().toLowerCase() === normVariant ||
-              String(v.sku || "").trim().toLowerCase() === normVariant
-          )
-        : undefined;
+      const rawVariantId = item.variantId ? String(item.variantId).trim() : "";
+      const hasEmbeddedVariants = Array.isArray(product.variants) && product.variants.length > 0;
+      const embeddedMatch =
+        hasEmbeddedVariants && rawVariantId
+          ? findMatchingEmbeddedVariant<IProductVariant>(product.variants, rawVariantId)
+          : undefined;
+
+      if (hasEmbeddedVariants && rawVariantId && !embeddedMatch) {
+        throw new ValidationError(
+          `Selected option for ${product.name} is invalid or unavailable. Please re-select your option and try again.`
+        );
+      }
+
+      if (hasEmbeddedVariants && !rawVariantId && product.productType === "configurable") {
+        throw new ValidationError(`Please select a size/variant for ${product.name}`);
+      }
+
+      const linkedChild =
+        !hasEmbeddedVariants &&
+        rawVariantId &&
+        typeof ProductRepository.findLinkedChildProduct === "function"
+          ? await ProductRepository.findLinkedChildProduct(product, rawVariantId)
+          : null;
+
+      const matchedVariant = embeddedMatch?.variant;
 
       const availableStock = matchedVariant
         ? Number(matchedVariant.stock)
-        : typeof (product as any).qty === "number"
-          ? Number((product as any).qty)
-          : product.stockStatus === 0
-            ? 0
-            : null;
+        : linkedChild
+          ? typeof linkedChild.qty === "number"
+            ? Number(linkedChild.qty)
+            : linkedChild.stockStatus === 0
+              ? 0
+              : null
+          : typeof (product as any).qty === "number"
+            ? Number((product as any).qty)
+            : product.stockStatus === 0
+              ? 0
+              : null;
+
+      const effectiveAllowBackorders = linkedChild
+        ? Boolean(linkedChild.allowBackorders || product.allowBackorders)
+        : product.allowBackorders;
 
       const orderBounds = resolveOrderQuantityBounds({
         stock: availableStock,
         minCartQty: (product as any).minCartQty,
         maxCartQty: (product as any).maxCartQty,
-        allowBackorders: product.allowBackorders,
+        allowBackorders: effectiveAllowBackorders,
       });
-      if (orderBounds.maxQty !== null && item.quantity > orderBounds.maxQty) {
+
+      const stockKey = embeddedMatch
+        ? `${String(product._id)}::variant::${embeddedMatch.matchKey}:${embeddedMatch.matchValue}`
+        : linkedChild
+          ? `child::${String(linkedChild._id)}`
+          : `parent::${String(product._id)}`;
+      const cumulativeQty = (cumulativeQtyByStockKey.get(stockKey) || 0) + item.quantity;
+      cumulativeQtyByStockKey.set(stockKey, cumulativeQty);
+
+      if (orderBounds.maxQty !== null && cumulativeQty > orderBounds.maxQty) {
         const isOrderLimitCap =
           orderBounds.configuredMaxQty !== null &&
           (availableStock === null || orderBounds.configuredMaxQty <= availableStock);
@@ -491,23 +528,29 @@ export class OrderService {
         );
       }
 
-      let unitPrice = product.basePrice;
-      if (product.specialPrice) {
-        const now = new Date();
-        const fromDate = product.specialPriceFromDate ? new Date(product.specialPriceFromDate) : null;
-        const toDate = product.specialPriceToDate ? new Date(product.specialPriceToDate) : null;
-        
-        const isStarted = fromDate ? now >= fromDate : true;
-        const isNotExpired = toDate ? now <= toDate : true;
-        
-        if (isStarted && isNotExpired) {
-          unitPrice = product.specialPrice;
-        }
-      }
-      if (item.variantId) {
-        const variant = product.variants?.find((v: any) => v.id === item.variantId || v.sku === item.variantId);
-        if (variant) {
-          unitPrice = (variant.specialPrice && variant.specialPrice > 0) ? variant.specialPrice : variant.price;
+      const now = new Date();
+      const parentDates = {
+        specialPriceFromDate: product.specialPriceFromDate,
+        specialPriceToDate: product.specialPriceToDate,
+      };
+      let unitPrice = resolveActiveSpecialPrice(product, now) ?? product.basePrice;
+      if (matchedVariant) {
+        const activeVariantSpecial = resolveActiveSpecialPrice(
+          {
+            basePrice: matchedVariant.price,
+            specialPrice: matchedVariant.specialPrice,
+            specialPriceFromDate: matchedVariant.specialPriceFromDate,
+            specialPriceToDate: matchedVariant.specialPriceToDate,
+          },
+          now,
+          parentDates
+        );
+        unitPrice = activeVariantSpecial ?? matchedVariant.price;
+      } else if (linkedChild) {
+        const activeChildSpecial = resolveActiveSpecialPrice(linkedChild, now, parentDates);
+        const childPrice = activeChildSpecial ?? Number(linkedChild.basePrice || 0);
+        if (childPrice > 0) {
+          unitPrice = childPrice;
         }
       }
 
@@ -521,9 +564,9 @@ export class OrderService {
         : calculateTax(itemTotal, itemTaxRate);
       totalTax += itemTax;
 
-      const itemHsnCode = (item.variantId ? product.variants?.find((v: any) => v.id === item.variantId || v.sku === item.variantId)?.hsnCode : undefined) || product.hsnCode || "";
+      const itemHsnCode = matchedVariant?.hsnCode || linkedChild?.hsnCode || product.hsnCode || "";
 
-      const variantObj = item.variantId ? product.variants?.find((v: any) => v.id === item.variantId || v.sku === item.variantId) : null;
+      const variantObj = matchedVariant || linkedChild || null;
       let itemImage = (variantObj as any)?.imageUrl
         || (variantObj as any)?.image
         || (variantObj as any)?.images?.[0]?.url
@@ -540,9 +583,19 @@ export class OrderService {
       }
 
       if (!itemImage) {
+        const colorImgVal =
+          product.colorImages && typeof product.colorImages === "object"
+            ? Object.values(
+                product.colorImages instanceof Map
+                  ? Object.fromEntries(product.colorImages)
+                  : product.colorImages
+              ).find((v): v is string => typeof v === "string" && Boolean(v.trim()))
+            : "";
         itemImage = product.images?.[0]?.url
           || (product as any).thumbnail
           || (product as any).image
+          || colorImgVal
+          || product.variants?.[0]?.imageUrl
           || "";
       }
 
@@ -582,11 +635,28 @@ export class OrderService {
           : undefined;
       const itemDimensionUnit = (variantObj as any)?.dimensionUnit || product.dimensionUnit || "cm";
 
+      const isLegacyParentId =
+        !hasEmbeddedVariants &&
+        !linkedChild &&
+        Boolean(rawVariantId) &&
+        rawVariantId.toLowerCase() === String(product._id).trim().toLowerCase();
+      const canonicalVariantId = embeddedMatch
+        ? embeddedMatch.canonicalId
+        : linkedChild
+          ? String(linkedChild.sku || rawVariantId).trim()
+          : isLegacyParentId
+            ? undefined
+            : rawVariantId || undefined;
+
       orderItems.push({
         productId: String(product._id),
-        variantId: item.variantId,
+        variantId: canonicalVariantId,
         name: product.name,
-        sku: item.variantId ? (variantObj?.sku || product.sku) : product.sku,
+        sku: matchedVariant?.sku
+          ? String(matchedVariant.sku).trim()
+          : linkedChild?.sku
+            ? String(linkedChild.sku).trim()
+            : product.sku,
         quantity: item.quantity,
         unitPrice,
         taxRate: itemTaxRate,
@@ -4674,42 +4744,65 @@ export class OrderService {
       }
 
       const resolvedProductId = String(product._id || itemInput.productId);
-      let matchedVariant: any = null;
-      if (itemInput.variantId) {
-        matchedVariant = product.variants?.find(
-          (v: any) => v.id === itemInput.variantId || v.sku === itemInput.variantId
-        );
-        if (!matchedVariant) {
+      const hasEmbeddedVariants = Array.isArray(product.variants) && product.variants.length > 0;
+      const embeddedMatch = itemInput.variantId
+        ? findMatchingEmbeddedVariant(product.variants, itemInput.variantId)
+        : undefined;
+      let matchedVariant: any = embeddedMatch?.variant || null;
+      if (itemInput.variantId && !matchedVariant) {
+        const linkedChild =
+          !hasEmbeddedVariants && typeof ProductRepository.findLinkedChildProduct === "function"
+            ? await ProductRepository.findLinkedChildProduct(product, itemInput.variantId)
+            : null;
+        if (linkedChild) {
+          matchedVariant = {
+            sku: linkedChild.sku,
+            price: linkedChild.basePrice,
+            specialPrice: linkedChild.specialPrice,
+            specialPriceFromDate: linkedChild.specialPriceFromDate,
+            specialPriceToDate: linkedChild.specialPriceToDate,
+            hsnCode: linkedChild.hsnCode,
+            imageUrl: linkedChild.images?.[0]?.url,
+            weight: linkedChild.weight,
+            weightUnit: linkedChild.weightUnit,
+            length: linkedChild.length,
+            breadth: linkedChild.breadth,
+            height: linkedChild.height,
+            dimensionUnit: linkedChild.dimensionUnit,
+          };
+        } else if (hasEmbeddedVariants) {
           throw new ValidationError(
             `Selected variant "${itemInput.variantId}" does not exist for ${product.name}`
           );
         }
-      } else if (Array.isArray(product.variants) && product.variants.length > 0 && product.productType === "configurable") {
+      } else if (!itemInput.variantId && hasEmbeddedVariants && product.productType === "configurable") {
         throw new ValidationError(`Please select a size/variant for ${product.name}`);
       }
 
       const prevOrderItem = existingItemMap.get(key) || existingItemMap.get(`${resolvedProductId}::${itemInput.variantId || ""}`);
 
+      const now = new Date();
+      const parentDates = {
+        specialPriceFromDate: product.specialPriceFromDate,
+        specialPriceToDate: product.specialPriceToDate,
+      };
       let unitPrice: number;
       if (prevOrderItem && typeof prevOrderItem.unitPrice === "number" && prevOrderItem.unitPrice >= 0) {
         unitPrice = prevOrderItem.unitPrice;
       } else if (matchedVariant) {
-        unitPrice =
-          matchedVariant.specialPrice && matchedVariant.specialPrice > 0
-            ? Number(matchedVariant.specialPrice)
-            : Number(matchedVariant.price);
+        const activeVariantSpecial = resolveActiveSpecialPrice(
+          {
+            basePrice: matchedVariant.price,
+            specialPrice: matchedVariant.specialPrice,
+            specialPriceFromDate: matchedVariant.specialPriceFromDate,
+            specialPriceToDate: matchedVariant.specialPriceToDate,
+          },
+          now,
+          parentDates
+        );
+        unitPrice = activeVariantSpecial ?? Number(matchedVariant.price);
       } else {
-        unitPrice = Number(product.basePrice);
-        if (product.specialPrice) {
-          const now = new Date();
-          const fromDate = product.specialPriceFromDate ? new Date(product.specialPriceFromDate) : null;
-          const toDate = product.specialPriceToDate ? new Date(product.specialPriceToDate) : null;
-          const isStarted = fromDate ? now >= fromDate : true;
-          const isNotExpired = toDate ? now <= toDate : true;
-          if (isStarted && isNotExpired) {
-            unitPrice = Number(product.specialPrice);
-          }
-        }
+        unitPrice = resolveActiveSpecialPrice(product, now) ?? Number(product.basePrice);
       }
 
       const itemTotal = unitPrice * itemInput.quantity;
@@ -5789,7 +5882,7 @@ export class OrderService {
 
         const gstRate = getTaxRateFromClass(product.taxClassName || product.taxClass) || 18;
         const dbPrice = Number(
-          matchedVariant?.price || product.specialPrice || product.basePrice || row.orderValue
+          matchedVariant?.price || resolveActiveSpecialPrice(product) || product.basePrice || row.orderValue
         );
 
         resolvedItems.push({

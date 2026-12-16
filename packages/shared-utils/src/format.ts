@@ -1,3 +1,5 @@
+import { resolveActiveSpecialPrice } from "./pricing";
+
 /**
  * Formats a number to an Indian Rupee currency string.
  * @param amount - The amount to format
@@ -24,16 +26,27 @@ export const truncateText = (text: string, maxLength: number): string => {
 };
 
 /**
- * Resolves the active unit price for a cart item, prioritizing resolved sale/variant price over MRP basePrice.
+ * Resolves the active unit price for a cart item, prioritizing active sale/variant price over MRP basePrice.
  */
 export const resolveCartItemUnitPrice = (item: any): number => {
   const p = item?.product;
-  const raw =
-    item?.price ??
-    p?.price ??
-    (p?.specialPrice && Number(p.specialPrice) > 0 ? p.specialPrice : undefined) ??
-    p?.basePrice ??
-    0;
+  const activeProductSpecial = p ? resolveActiveSpecialPrice(p) : undefined;
+  const rawStored = item?.price ?? p?.price;
+
+  // Guard against stale guest cart snapshots that captured a now-expired specialPrice
+  if (
+    rawStored !== undefined &&
+    rawStored !== null &&
+    p &&
+    Number(p.specialPrice) > 0 &&
+    activeProductSpecial === undefined &&
+    Number(p.basePrice) > 0 &&
+    Number(rawStored) === Number(p.specialPrice)
+  ) {
+    return Number(p.basePrice) || 0;
+  }
+
+  const raw = rawStored ?? activeProductSpecial ?? p?.basePrice ?? 0;
   return Number(raw) || 0;
 };
 

@@ -10,7 +10,7 @@ import mongoose from "mongoose";
 import { CategoryModel } from "../../modules/category/category.model";
 import { BrandModel } from "../../modules/brand/brand.model";
 import { randomUUID } from "crypto";
-import { filterVariantOptionAttributes, parseAttributesString, slugify } from "@store4riders/shared-utils";
+import { filterVariantOptionAttributes, parseAttributesString, resolveActiveSpecialPrice, slugify } from "@store4riders/shared-utils";
 import {
   buildDirectVariantUpdateSet,
   buildExistingProductUpdateDoc,
@@ -451,6 +451,8 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
                   sku: childData.sku,
                   price: childPrice,
                   specialPrice: childData.specialPrice,
+                  ...(childData.specialPriceFromDate ? { specialPriceFromDate: childData.specialPriceFromDate } : {}),
+                  ...(childData.specialPriceToDate ? { specialPriceToDate: childData.specialPriceToDate } : {}),
                   stock: childData._present.hasQty ? childData.qty : childData.stockStatus,
                   attributes: filterVariantOptionAttributes(
                     childData.attributes,
@@ -541,6 +543,12 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
           sku: childData.sku,
           price: childPrice,
           specialPrice: childData.specialPrice ?? inlineVar?.specialPrice,
+          ...(childData.specialPriceFromDate ?? inlineVar?.specialPriceFromDate
+            ? { specialPriceFromDate: childData.specialPriceFromDate ?? inlineVar?.specialPriceFromDate }
+            : {}),
+          ...(childData.specialPriceToDate ?? inlineVar?.specialPriceToDate
+            ? { specialPriceToDate: childData.specialPriceToDate ?? inlineVar?.specialPriceToDate }
+            : {}),
           stock: childData._present.hasQty ? childData.qty : (inlineVar?._present?.hasQty ? inlineVar.stock : childData.stockStatus),
           attributes: mergedChildAttributes,
           imageUrl: resolvedChildImage,
@@ -597,9 +605,34 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
         parentProd.basePrice = Math.min(...validPrices);
       }
       if (!parentProd.specialPrice) {
-        const validSpecials = parentProd.variants.map((v: any) => v.specialPrice).filter((p: any) => p && p > 0);
-        if (validSpecials.length > 0) {
-          parentProd.specialPrice = Math.min(...validSpecials);
+        const activeVariantSpecials = parentProd.variants
+          .map((v: any) => ({
+            variant: v,
+            activeSpecial: resolveActiveSpecialPrice(
+              {
+                basePrice: Number(v.price) > 0 ? v.price : parentProd.basePrice,
+                specialPrice: v.specialPrice,
+                specialPriceFromDate: v.specialPriceFromDate,
+                specialPriceToDate: v.specialPriceToDate,
+              },
+              undefined,
+              {
+                specialPriceFromDate: parentProd.specialPriceFromDate,
+                specialPriceToDate: parentProd.specialPriceToDate,
+              }
+            ),
+          }))
+          .filter((entry: any) => typeof entry.activeSpecial === "number" && entry.activeSpecial > 0);
+        if (activeVariantSpecials.length > 0) {
+          activeVariantSpecials.sort((a: any, b: any) => a.activeSpecial - b.activeSpecial);
+          const lowest = activeVariantSpecials[0];
+          parentProd.specialPrice = lowest.activeSpecial;
+          if (!parentProd.specialPriceFromDate && lowest.variant.specialPriceFromDate) {
+            parentProd.specialPriceFromDate = lowest.variant.specialPriceFromDate;
+          }
+          if (!parentProd.specialPriceToDate && lowest.variant.specialPriceToDate) {
+            parentProd.specialPriceToDate = lowest.variant.specialPriceToDate;
+          }
         }
       }
     }
@@ -824,7 +857,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
 
         if (indexableSkus.length > 0) {
           const syncedDocs = await ProductModel.find({ sku: { $in: indexableSkus } })
-            .select("name slug sku description categoryId basePrice specialPrice categorySlugs brand status visibility stockStatus qty salesCount createdAt variants tags metaKeywords images attributes")
+            .select("name slug sku description categoryId basePrice specialPrice specialPriceFromDate specialPriceToDate categorySlugs brand status visibility stockStatus qty salesCount createdAt variants tags metaKeywords images attributes")
             .lean()
             .exec();
           if (syncedDocs.length > 0) {

@@ -380,6 +380,8 @@ export function parseConfigurableVariationsString(
     let sku = "";
     let price: number | undefined;
     let specialPrice: number | undefined;
+    let specialPriceFromDate: Date | undefined;
+    let specialPriceToDate: Date | undefined;
     let stock: number | undefined;
     let imageUrl: string | undefined;
     let altText: string | undefined;
@@ -397,6 +399,8 @@ export function parseConfigurableVariationsString(
       if (lk === "sku") sku = v;
       else if (lk === "price" || lk === "base_price") price = parseCsvNumber(v);
       else if (lk === "special_price") specialPrice = parseCsvNumber(v);
+      else if (lk === "special_price_from_date" || lk === "special_from_date") specialPriceFromDate = parseCsvDate(v);
+      else if (lk === "special_price_to_date" || lk === "special_to_date") specialPriceToDate = parseCsvDate(v);
       else if (lk === "qty" || lk === "stock") stock = parseCsvInt(v);
       else if (lk === "image") imageUrl = formatImageUrl(v) || undefined;
       else if (lk === "alttext") altText = v;
@@ -412,6 +416,8 @@ export function parseConfigurableVariationsString(
       sku,
       price: price !== undefined && price > 0 ? price : parentBasePrice,
       ...(specialPrice !== undefined && specialPrice > 0 ? { specialPrice } : {}),
+      ...(specialPriceFromDate ? { specialPriceFromDate } : {}),
+      ...(specialPriceToDate ? { specialPriceToDate } : {}),
       stock: stock !== undefined ? stock : 0,
       attributes: attrs,
       ...(imageUrl ? { imageUrl, images: [{ id: randomUUID(), url: imageUrl, altText: altText || sku }] } : { images: [] }),
@@ -540,11 +546,23 @@ export function parseCsvDate(val: unknown): Date | undefined {
   const trimmed = String(val).trim();
   if (!trimmed || trimmed.toLowerCase() === "#n/a") return undefined;
 
-  const ddmmyyyyMatch = trimmed.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})$/);
+  const ddmmyyyyMatch = trimmed.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
   if (ddmmyyyyMatch) {
-    const [, day, month, year] = ddmmyyyyMatch;
-    const d = new Date(`${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}T00:00:00.000Z`);
-    if (!isNaN(d.getTime())) return d;
+    const [, rawFirst, rawSecond, year, rawHour, rawMinute, rawSecondTime] = ddmmyyyyMatch;
+    const nFirst = Number(rawFirst);
+    const nSecond = Number(rawSecond);
+    // Support DD-MM-YYYY (default) and gracefully swap US MM/DD/YYYY when second segment > 12
+    const dayNum = nSecond > 12 && nFirst <= 12 ? nSecond : nFirst;
+    const monthNum = nSecond > 12 && nFirst <= 12 ? nFirst : nSecond;
+    if (monthNum >= 1 && monthNum <= 12 && dayNum >= 1 && dayNum <= 31) {
+      const hh = (rawHour || "00").padStart(2, "0");
+      const mm = (rawMinute || "00").padStart(2, "0");
+      const ss = (rawSecondTime || "00").padStart(2, "0");
+      const d = new Date(
+        `${year}-${String(monthNum).padStart(2, "0")}-${String(dayNum).padStart(2, "0")}T${hh}:${mm}:${ss}.000Z`
+      );
+      if (!isNaN(d.getTime())) return d;
+    }
   }
 
   const parsed = new Date(trimmed);
@@ -1195,6 +1213,12 @@ export function buildExistingProductUpdateDoc(
               ...(oldVar as object),
               ...(vPresent.hasBasePrice && updatedVar.price > 0 ? { price: updatedVar.price } : {}),
               ...(vPresent.hasSpecialPrice ? { specialPrice: updatedVar.specialPrice } : {}),
+              ...(vPresent.hasSpecialPriceFromDate && updatedVar.specialPriceFromDate
+                ? { specialPriceFromDate: updatedVar.specialPriceFromDate }
+                : {}),
+              ...(vPresent.hasSpecialPriceToDate && updatedVar.specialPriceToDate
+                ? { specialPriceToDate: updatedVar.specialPriceToDate }
+                : {}),
               ...(vPresent.hasQty ? { stock: updatedVar.stock } : {}),
               ...(vPresent.hasStatus ? { status: updatedVar.status } : {}),
               ...(vPresent.hasVisibility ? { visibility: updatedVar.visibility } : {}),
@@ -1270,6 +1294,20 @@ export function buildDirectVariantUpdateSet(
   const parsedSpecial = parseCsvNumber(getCsvColumnValue(row, ["special_price", "specialPrice"]));
   if (parsedSpecial !== undefined && parsedSpecial > 0) {
     updateVariantFields["variants.$.specialPrice"] = parsedSpecial;
+  }
+
+  const parsedSpecialFrom = parseCsvDate(
+    getCsvColumnValue(row, ["special_from_date", "special_price_from_date", "specialPriceFromDate"])
+  );
+  if (parsedSpecialFrom) {
+    updateVariantFields["variants.$.specialPriceFromDate"] = parsedSpecialFrom;
+  }
+
+  const parsedSpecialTo = parseCsvDate(
+    getCsvColumnValue(row, ["special_to_date", "special_price_to_date", "specialPriceToDate"])
+  );
+  if (parsedSpecialTo) {
+    updateVariantFields["variants.$.specialPriceToDate"] = parsedSpecialTo;
   }
 
   const parsedQty = parseCsvInt(getCsvColumnValue(row, ["qty", "stock", "quantity"]));

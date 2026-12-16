@@ -2,12 +2,12 @@
 
 import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
-import Image from "next/image";
-import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "@/core/api/client";
-import { formatPrice } from "@store4riders/shared-utils";
+import { findMatchingEmbeddedVariant, formatPrice } from "@store4riders/shared-utils";
 import { cleanRichContent } from "@/core/utils/cleanRichContent";
+import { CartItemImage } from "@/components/ui/CartItemImage";
+import { getProductCandidateImages, normalizeExternalImageUrl } from "@/core/utils/mediaUrlHelper";
 import { 
   XMarkIcon, 
   ArrowTopRightOnSquareIcon, 
@@ -52,10 +52,12 @@ export const OrderItemGalleryModal: React.FC<OrderItemGalleryModalProps> = ({
   const { data: product, isLoading } = useQuery({
     queryKey: ["order-item-product", item.sku, item.slug, item.productId],
     queryFn: async () => {
-      // 1. Try by SKU first (most specific for order items)
+      // 1. Try by SKU first (include out-of-stock products for historical orders)
       if (item.sku) {
         try {
-          const res = await apiClient.get(`/products/by-skus?skus=${encodeURIComponent(item.sku)}`);
+          const res = await apiClient.get(
+            `/products/by-skus?skus=${encodeURIComponent(item.sku)}&inStockOnly=false`
+          );
           if (res.data?.data && res.data.data.length > 0) {
             return res.data.data[0];
           }
@@ -93,31 +95,42 @@ export const OrderItemGalleryModal: React.FC<OrderItemGalleryModalProps> = ({
     staleTime: 1000 * 60 * 5,
   });
 
-  // Extract all gallery images
-  const fallbackImage = item.image || "/no-image.svg";
+  const matchedVariant: any = Array.isArray(product?.variants)
+    ? findMatchingEmbeddedVariant<any>(product.variants, item.variantId)?.variant ||
+      findMatchingEmbeddedVariant<any>(product.variants, item.sku)?.variant
+    : undefined;
+
+  // Extract all gallery images across live product, variant, colorImages, and order snapshot
   const productImages: string[] = [];
+  const addGalleryUrl = (rawUrl?: string | null) => {
+    if (!rawUrl || typeof rawUrl !== "string") return;
+    const normalized = normalizeExternalImageUrl(rawUrl);
+    if (!normalized || normalized === "/no-image.svg") return;
+    if (!productImages.includes(normalized)) {
+      productImages.push(normalized);
+    }
+  };
 
-  if (product?.images && Array.isArray(product.images)) {
-    product.images.forEach((img: any) => {
-      const url = typeof img === "string" ? img : img.url;
-      if (url && !productImages.includes(url)) {
-        productImages.push(url);
-      }
-    });
+  if (matchedVariant?.imageUrl) addGalleryUrl(matchedVariant.imageUrl);
+  if (Array.isArray(matchedVariant?.images)) {
+    matchedVariant.images.forEach((img: any) => addGalleryUrl(typeof img === "string" ? img : img?.url));
   }
-
-  // Ensure item image is in gallery
-  if (item.image && !productImages.includes(item.image)) {
-    productImages.unshift(item.image);
+  if (Array.isArray(product?.images)) {
+    product.images.forEach((img: any) => addGalleryUrl(typeof img === "string" ? img : img?.url));
   }
+  getProductCandidateImages(product).forEach(addGalleryUrl);
+  addGalleryUrl(item.image);
 
-  // If no images found, use fallback
   if (productImages.length === 0) {
-    productImages.push(fallbackImage);
+    productImages.push("/no-image.svg");
   }
 
   const [activeImageIndex, setActiveImageIndex] = useState(0);
-  const currentImage = productImages[activeImageIndex] || productImages[0] || fallbackImage;
+  useEffect(() => {
+    setActiveImageIndex(0);
+  }, [item.sku, item.productId, item.variantId]);
+
+  const currentImage = productImages[activeImageIndex] || productImages[0] || "/no-image.svg";
 
   const nextImage = () => {
     setActiveImageIndex((prev) => (prev + 1) % productImages.length);
@@ -128,13 +141,6 @@ export const OrderItemGalleryModal: React.FC<OrderItemGalleryModalProps> = ({
   };
 
   const brandName = product?.brand || "Store4Riders Genuine";
-  const matchedVariant = Array.isArray(product?.variants)
-    ? product.variants.find(
-        (v: any) =>
-          (item.variantId && (v.id === item.variantId || v.sku === item.variantId)) ||
-          (item.sku && v.sku === item.sku)
-      )
-    : undefined;
   const stockQty =
     matchedVariant && typeof matchedVariant.stock === "number"
       ? matchedVariant.stock
@@ -192,13 +198,13 @@ export const OrderItemGalleryModal: React.FC<OrderItemGalleryModalProps> = ({
             
             {/* Hero Main Image with Next/Prev Controls */}
             <div className="relative w-full aspect-square bg-neutral-50 border border-neutral-200 rounded-2xl overflow-hidden p-4 flex items-center justify-center group shadow-inner">
-              <Image
+              <CartItemImage
                 src={currentImage}
+                fallbackUrls={productImages}
                 alt={item.name}
-                fill
+                priority
                 className="object-contain p-2 transition-transform duration-200 hover:scale-105"
                 sizes="(max-width: 768px) 100vw, 500px"
-                priority
               />
 
               {/* Prev/Next arrows if multiple images */}
@@ -245,10 +251,9 @@ export const OrderItemGalleryModal: React.FC<OrderItemGalleryModalProps> = ({
                         : "border-neutral-200 hover:border-neutral-400 opacity-70 hover:opacity-100"
                     }`}
                   >
-                    <Image
+                    <CartItemImage
                       src={imgUrl}
                       alt={`Thumbnail ${idx + 1}`}
-                      fill
                       className="object-contain p-0.5"
                       sizes="64px"
                     />

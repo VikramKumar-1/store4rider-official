@@ -15,6 +15,8 @@ import { NotFoundError } from "../../core/errors/AppError";
 import { getCache, setCache } from "../../core/cache/redis";
 import { logger } from "../../core/utils/logger";
 
+import { resolveActiveSpecialPrice } from "@store4riders/shared-utils";
+
 const TRENDING_SEARCH_CACHE_KEY = "search_trending_v1";
 const TRENDING_SEARCH_TTL = 900; // 15 minutes
 const SUGGEST_CACHE_TTL = 120; // 2 minutes
@@ -22,7 +24,7 @@ const VOCAB_CACHE_KEY = "catalog_search_vocab_v1";
 const VOCAB_CACHE_TTL = 3600; // 1 hour
 let lastVocabWarmAt = 0;
 const PRODUCT_SUGGEST_SELECT =
-  "name slug sku brand images image colorImages thumbnail basePrice specialPrice variants stockStatus salesCount productType qty allowBackorders categorySlugs categoryId categoryHierarchy displayCategory";
+  "name slug sku brand images image colorImages thumbnail basePrice specialPrice specialPriceFromDate specialPriceToDate variants stockStatus salesCount productType qty allowBackorders categorySlugs categoryId categoryHierarchy displayCategory";
 
 function sanitizeSearchQuery(rawQuery: string): string {
   return (rawQuery || "")
@@ -270,10 +272,22 @@ export class SearchService {
 
     // Helper to format product hit from MongoDB doc
     const mapProductHit = (p: any) => {
-      let effectivePrice = p.specialPrice || p.basePrice || 0;
-      if (!effectivePrice && Array.isArray(p.variants) && p.variants.length > 0) {
-        effectivePrice = p.variants[0].price || 0;
+      let resolvedBasePrice = Number(p.basePrice) || 0;
+      if (resolvedBasePrice <= 0 && Array.isArray(p.variants) && p.variants.length > 0) {
+        const variantPrices = p.variants
+          .map((v: any) => Number(v?.price) || 0)
+          .filter((pr: number) => pr > 0);
+        if (variantPrices.length > 0) {
+          resolvedBasePrice = Math.min(...variantPrices);
+        }
       }
+      const activeSpecialPrice = resolveActiveSpecialPrice({
+        basePrice: resolvedBasePrice > 0 ? resolvedBasePrice : undefined,
+        specialPrice: p.specialPrice,
+        specialPriceFromDate: p.specialPriceFromDate,
+        specialPriceToDate: p.specialPriceToDate,
+      });
+      const effectivePrice = activeSpecialPrice ?? resolvedBasePrice;
 
       let imgUrl = p.thumbnail || p.image || "";
       if (!imgUrl && p.images && Array.isArray(p.images) && p.images.length > 0) {
@@ -309,8 +323,8 @@ export class SearchService {
         ...(matchedSku ? { matchedSku } : {}),
         brand: p.brand || "",
         thumbnail: imgUrl,
-        basePrice: p.basePrice || effectivePrice,
-        specialPrice: p.specialPrice && p.specialPrice < (p.basePrice || 0) ? p.specialPrice : (p.basePrice || effectivePrice),
+        basePrice: resolvedBasePrice || effectivePrice,
+        specialPrice: activeSpecialPrice ?? (resolvedBasePrice || effectivePrice),
         inStock: Boolean(hasStock),
       };
     };

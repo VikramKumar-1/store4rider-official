@@ -210,4 +210,45 @@ describe("CartService", () => {
     expect(updatedCart.items[0].product?.basePrice).toBe(5000);
     expect(updatedCart.items[0].product?.specialPrice).toBe(3899);
   });
+
+  it("ignores expired 2023 parent/variant specialPrice and avoids leaking expired specialPrice onto cart snapshot", async () => {
+    vi.mocked(ProductRepository.findById).mockResolvedValue({
+      _id: "prod-expired-var",
+      id: "prod-expired-var",
+      name: "Raida TourBine Riding jacket",
+      basePrice: 7750,
+      specialPrice: 6122.5,
+      specialPriceFromDate: new Date("2023-06-19T00:00:00.000Z"),
+      specialPriceToDate: new Date("2023-06-21T00:00:00.000Z"),
+      qty: 10,
+      variants: [
+        {
+          id: "var-m",
+          sku: "RTBJ-M",
+          price: 7750,
+          specialPrice: 6122.5,
+          stock: 5,
+        },
+      ],
+    } as any);
+
+    const updatedCart = await CartService.recalculateSummary({
+      userId: "user-1",
+      items: [
+        {
+          id: "item-1",
+          productId: "prod-expired-var",
+          variantId: "rtbj-m",
+          quantity: 1,
+        } as any,
+      ],
+      summary: { subtotal: 0, tax: 0, shipping: 0, total: 0 },
+    } as any);
+
+    expect(updatedCart.summary.subtotal).toBe(7750);
+    expect((updatedCart.items[0] as any).price).toBe(7750);
+    expect(updatedCart.items[0].product?.price).toBe(7750);
+    expect(updatedCart.items[0].product?.basePrice).toBe(7750);
+    expect(updatedCart.items[0].product?.specialPrice).toBeUndefined();
+  });
 });

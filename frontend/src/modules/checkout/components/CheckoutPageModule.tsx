@@ -30,7 +30,7 @@ if (typeof window !== "undefined") {
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { useCartStore } from "@/stores/useCartStore";
-import { formatPrice, validateIndianMobile, buildCouponItemsPayload, checkCouponCartScopeEligibility, calculateCheckoutPricing, resolveCartItemUnitPrice } from "@store4riders/shared-utils";
+import { formatPrice, validateIndianMobile, buildCouponItemsPayload, checkCouponCartScopeEligibility, calculateCheckoutPricing, resolveCartItemUnitPrice, resolveActiveSpecialPrice } from "@store4riders/shared-utils";
 import TopBanner from "@/modules/homepage/components/TopBanner";
 import Navbar from "@/modules/homepage/components/Navbar";
 import Footer from "@/modules/homepage/components/Footer";
@@ -143,19 +143,39 @@ export const CheckoutPageModule = () => {
     const storedPrice = resolveCartItemUnitPrice(item);
     const p = (item.product || {}) as any;
 
+    const parentDates = liveProd
+      ? {
+          specialPriceFromDate: liveProd.specialPriceFromDate,
+          specialPriceToDate: liveProd.specialPriceToDate,
+        }
+      : undefined;
+
     let unitPrice = storedPrice;
     if (matchedVariant) {
-      const vSpecial = Number(matchedVariant.specialPrice || 0);
       const vPrice = Number(matchedVariant.price || 0);
-      if (vSpecial > 0 && (vPrice <= 0 || vSpecial < vPrice)) {
+      const vSpecial = resolveActiveSpecialPrice(
+        {
+          basePrice: vPrice,
+          specialPrice: matchedVariant.specialPrice,
+          specialPriceFromDate: matchedVariant.specialPriceFromDate,
+          specialPriceToDate: matchedVariant.specialPriceToDate,
+        },
+        undefined,
+        parentDates
+      );
+      if (vSpecial !== undefined) {
         unitPrice = vSpecial;
       } else if (vPrice > 0) {
         unitPrice = vPrice;
       }
     } else if (liveProd) {
-      const pSpecial = Number(liveProd.specialPrice || 0);
       const pBase = Number(liveProd.basePrice || 0);
-      if (pSpecial > 0 && (pBase <= 0 || pSpecial < pBase)) {
+      const pSpecial = resolveActiveSpecialPrice({
+        basePrice: pBase,
+        specialPrice: liveProd.specialPrice,
+        ...parentDates,
+      });
+      if (pSpecial !== undefined) {
         unitPrice = pSpecial;
       } else if (pBase > 0) {
         unitPrice = pBase;
@@ -176,10 +196,10 @@ export const CheckoutPageModule = () => {
   const { mutateAsync: updateAddressAsync, isPending: isUpdatingAddress } = useUpdateAddress();
   const { mutateAsync: deleteAddressAsync } = useDeleteAddress();
 
-  // Compute active cart subtotal with exact price resolution
+  // Compute active cart subtotal with exact live price resolution
   const subtotal = items.reduce((total, item) => {
-    const itemPrice = item.price ?? item.product?.price ?? item.product?.specialPrice ?? item.product?.basePrice ?? 0;
-    return total + itemPrice * item.quantity;
+    const { unitPrice } = resolveLiveItemPrices(item);
+    return total + unitPrice * item.quantity;
   }, 0);
 
   // Promo Coupon state
@@ -1542,7 +1562,7 @@ export const CheckoutPageModule = () => {
   } = React.useMemo(() => {
     const pricingItems = items.map((item) => {
       const p: any = item.product || {};
-      const itemPrice = item.price ?? p.price ?? p.specialPrice ?? p.basePrice ?? 0;
+      const { unitPrice: itemPrice } = resolveLiveItemPrices(item);
       const rawCost =
         p.shippingFee ??
         p.shippingCost ??
@@ -1605,7 +1625,7 @@ export const CheckoutPageModule = () => {
       const snapshotItems = items.map((item) => ({
         id: item.productId,
         name: item.product?.name || "Product",
-        price: item.price ?? item.product?.price ?? item.product?.specialPrice ?? item.product?.basePrice ?? 0,
+        price: resolveLiveItemPrices(item).unitPrice,
         quantity: item.quantity,
         image: getCartItemImage(item),
         selectedColor: (item.product as any)?.selectedColor,

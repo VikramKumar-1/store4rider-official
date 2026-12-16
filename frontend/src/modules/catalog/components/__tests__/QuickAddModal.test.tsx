@@ -125,4 +125,35 @@ describe("QuickAddModal Size Selection & Validation", () => {
       { placeholderOnly: true }
     );
   });
+
+  it("omits variantId when adding a simple product with no color, size, or variants", () => {
+    const simpleProduct: any = {
+      id: "simple-prod-48",
+      name: "Chain Lube Spray",
+      category: "Maintenance",
+      priceFormatted: "₹499",
+      imageUrl: "https://example.com/lube.jpg",
+      rating: 4.8,
+      productUrl: "/chain-lube-spray",
+      rawSlug: "chain-lube-spray",
+      colors: [],
+      rawProduct: {
+        _id: "simple-prod-48",
+        name: "Chain Lube Spray",
+        basePrice: 499,
+        qty: 48,
+        stockStatus: 1,
+        variants: [],
+      },
+    };
+
+    render(<QuickAddModal isOpen={true} onClose={vi.fn()} product={simpleProduct} />);
+
+    const addBtn = screen.getByRole("button", { name: /add to cart/i });
+    fireEvent.click(addBtn);
+
+    expect(mockAddItem).toHaveBeenCalledTimes(1);
+    expect(mockAddItem.mock.calls[0][0].productId).toBe("simple-prod-48");
+    expect(mockAddItem.mock.calls[0][0].variantId).toBeUndefined();
+  });
 });

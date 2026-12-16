@@ -78,7 +78,16 @@ export class ProductController {
   }
 
   static async getBySlug(req: NextRequest, slug: string) {
-    const product = await ProductService.getProductBySlug(slug);
+    const isAdmin = req.nextUrl.searchParams.get("scope") === "admin";
+    if (isAdmin) {
+      const { extractAdminFromAuth } = await import("../../core/middlewares/auth");
+      const { checkPermission } = await import("../../core/middlewares/permission");
+      const { PermissionAction } = await import("../../core/config/permissions");
+      const { UserService } = await import("../user/user.service");
+      const userId = extractAdminFromAuth(req);
+      await checkPermission(userId, PermissionAction.VIEW_DASHBOARD, UserService.getRole);
+    }
+    const product = await ProductService.getProductBySlug(slug, { isAdmin });
     return ApiResponse.success(product, "Product fetched successfully");
   }
 

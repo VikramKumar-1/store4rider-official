@@ -15,7 +15,11 @@
  * Keeps Mongoose specifics completely hidden from the Service layer.
  */
 import { ProductModel } from "./product.model";
-import { IProduct } from "@store4riders/shared-types";
+import { IProduct, IProductVariant } from "@store4riders/shared-types";
+import {
+  extractChildSkusFromConfigurableVariations,
+  findMatchingEmbeddedVariant,
+} from "@store4riders/shared-utils";
 import { deleteCache } from "../../core/cache/redis";
 
 const escapeRegex = (str: string) => (str || "").replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
@@ -243,7 +247,7 @@ export class ProductRepository {
           },
         ],
       })
-      .select("name slug sku basePrice specialPrice images magentoCategories brand")
+      .select("name slug sku basePrice specialPrice specialPriceFromDate specialPriceToDate images magentoCategories brand")
       .sort({ salesCount: -1, _id: -1 })
       .lean()
       .exec();
@@ -402,115 +406,243 @@ export class ProductRepository {
     }
   }
 
-  static async decrementStock(productId: string, variantId: string | undefined, quantity: number, session?: any): Promise<boolean> {
-    if (variantId) {
-      const product = await ProductModel.findOne({ _id: productId }).session(session || null).lean().exec() as any;
-      if (!product) return false;
+  /**
+   * Resolves a linked standalone child product document when a parent configurable product
+   * stores its variants as child documents (matching ProductService.getProductBySlug).
+   */
+  static async findLinkedChildProduct(
+    parent: any,
+    variantId?: string | null,
+    session?: any
+  ): Promise<any | null> {
+    if (!parent || !variantId) return null;
+    if (Array.isArray(parent.variants) && parent.variants.length > 0) return null;
 
-      const variant = product.variants?.find((v: any) => v.id === variantId || v.sku === variantId);
-      if (!variant) return false;
+    const cleanVariant = String(variantId).trim();
+    const normVariant = cleanVariant.toLowerCase();
+    if (!normVariant) return null;
 
-      if (variant.stock < quantity && !product.allowBackorders) return false;
+    const declaredSkus = extractChildSkusFromConfigurableVariations(parent.configurableVariations);
+    const matchedDeclaredSku = declaredSkus.find((s) => s.trim().toLowerCase() === normVariant);
 
-      const matchKey = variant.sku ? "sku" : "id";
-      const matchValue = variant.sku || variant.id;
+    const parentSkuLower = String(parent.sku || "").trim().toLowerCase();
+    const isPrefixMatch =
+      !matchedDeclaredSku &&
+      declaredSkus.length === 0 &&
+      parent.productType === "configurable" &&
+      Boolean(parentSkuLower) &&
+      (normVariant.startsWith(`${parentSkuLower}-`) || normVariant.startsWith(`${parentSkuLower}_`));
 
-      const elemMatchFilter: any = { [matchKey]: matchValue };
-      if (!product.allowBackorders) {
-        elemMatchFilter.stock = { $gte: quantity };
-      }
+    if (!matchedDeclaredSku && !isPrefixMatch) {
+      return null;
+    }
 
-      const result = await ProductModel.updateOne(
-        { 
-          _id: productId, 
-          variants: { $elemMatch: elemMatchFilter } 
-        },
-        { $inc: { "variants.$.stock": -quantity } }
-      ).session(session || null).exec();
+    const targetSku = matchedDeclaredSku || cleanVariant;
+    let child = (await ProductModel.findOne({ sku: targetSku })
+      .session(session || null)
+      .lean()
+      .exec()) as any;
 
-      if (result.modifiedCount > 0) {
-        if (!product.allowBackorders) {
-          const updatedProduct = await ProductModel.findOne({ _id: productId }).session(session || null).select("variants").lean().exec() as any;
-          const anyInStock = updatedProduct?.variants?.some((v: any) => (v.stock || 0) > 0);
-          if (!anyInStock) {
-            await ProductModel.updateOne({ _id: productId }, { $set: { stockStatus: 0 } }).session(session || null).exec();
-          }
-        }
-        this.invalidateSingleProductCache(productId, product.slug);
-        return true;
-      }
+    if (!child) {
+      child = (await ProductModel.findOne({
+        sku: new RegExp(`^${escapeRegex(targetSku)}$`, "i"),
+      })
+        .session(session || null)
+        .lean()
+        .exec()) as any;
+    }
+
+    if (!child || String(child._id) === String(parent._id)) {
+      return null;
+    }
+    return child;
+  }
+
+  private static async decrementSimpleProductStock(
+    product: any,
+    quantity: number,
+    session?: any
+  ): Promise<boolean> {
+    const targetId = String(product._id);
+    const currentQty =
+      typeof product.qty === "number" ? product.qty : product.stockStatus !== 0 ? 1 : 0;
+    if (!product.allowBackorders && currentQty < quantity) {
       return false;
-    } else {
-      const product = await ProductModel.findOne({ _id: productId }).session(session || null).lean().exec() as any;
-      if (!product) return false;
+    }
 
-      const currentQty = typeof product.qty === "number" ? product.qty : (product.stockStatus !== 0 ? 1 : 0);
-      if (!product.allowBackorders && currentQty < quantity) {
+    const filter: any = { _id: targetId };
+    if (!product.allowBackorders && typeof product.qty === "number" && product.qty > 0) {
+      filter.qty = { $gte: quantity };
+    }
+
+    const result = await ProductModel.updateOne(filter, { $inc: { qty: -quantity } })
+      .session(session || null)
+      .exec();
+
+    if (result.modifiedCount > 0) {
+      if (!product.allowBackorders) {
+        const updated = (await ProductModel.findOne({ _id: targetId })
+          .session(session || null)
+          .select("qty")
+          .lean()
+          .exec()) as any;
+        if (updated && typeof updated.qty === "number" && updated.qty <= 0) {
+          await ProductModel.updateOne({ _id: targetId }, { $set: { stockStatus: 0 } })
+            .session(session || null)
+            .exec();
+        }
+      }
+      this.invalidateSingleProductCache(targetId, product.slug);
+      return true;
+    }
+
+    // Only succeed without DB modification when qty is not numeric-tracked (or backorders allowed)
+    if (product.allowBackorders || (typeof product.qty !== "number" && product.stockStatus !== 0)) {
+      return true;
+    }
+    return false;
+  }
+
+  static async decrementStock(
+    productId: string,
+    variantId: string | undefined,
+    quantity: number,
+    session?: any
+  ): Promise<boolean> {
+    const product = (await ProductModel.findOne({ _id: productId })
+      .session(session || null)
+      .lean()
+      .exec()) as any;
+    if (!product) return false;
+
+    const cleanVariantId = variantId ? String(variantId).trim() : "";
+    const hasEmbeddedVariants = Array.isArray(product.variants) && product.variants.length > 0;
+
+    if (cleanVariantId) {
+      if (hasEmbeddedVariants) {
+        const matched = findMatchingEmbeddedVariant<IProductVariant>(product.variants, cleanVariantId);
+        if (!matched) return false;
+
+        const { variant, matchKey, matchValue } = matched;
+        if ((Number(variant.stock) || 0) < quantity && !product.allowBackorders) return false;
+
+        const elemMatchFilter: any = { [matchKey]: matchValue };
+        if (!product.allowBackorders) {
+          elemMatchFilter.stock = { $gte: quantity };
+        }
+
+        const result = await ProductModel.updateOne(
+          {
+            _id: productId,
+            variants: { $elemMatch: elemMatchFilter },
+          },
+          { $inc: { "variants.$.stock": -quantity } }
+        )
+          .session(session || null)
+          .exec();
+
+        if (result.modifiedCount > 0) {
+          if (!product.allowBackorders) {
+            const updatedProduct = (await ProductModel.findOne({ _id: productId })
+              .session(session || null)
+              .select("variants")
+              .lean()
+              .exec()) as any;
+            const anyInStock = updatedProduct?.variants?.some((v: any) => (v.stock || 0) > 0);
+            if (!anyInStock) {
+              await ProductModel.updateOne({ _id: productId }, { $set: { stockStatus: 0 } })
+                .session(session || null)
+                .exec();
+            }
+          }
+          this.invalidateSingleProductCache(productId, product.slug);
+          return true;
+        }
         return false;
       }
 
-      const filter: any = { _id: productId };
-      if (!product.allowBackorders && typeof product.qty === "number" && product.qty > 0) {
-        filter.qty = { $gte: quantity };
-      }
-
-      const result = await ProductModel.updateOne(
-        filter,
-        { $inc: { qty: -quantity } }
-      ).session(session || null).exec();
-
-      if (result.modifiedCount > 0) {
-        if (!product.allowBackorders) {
-          const updated = await ProductModel.findOne({ _id: productId }).session(session || null).select("qty").lean().exec() as any;
-          if (updated && typeof updated.qty === "number" && updated.qty <= 0) {
-            await ProductModel.updateOne({ _id: productId }, { $set: { stockStatus: 0 } }).session(session || null).exec();
-          }
+      const linkedChild = await this.findLinkedChildProduct(product, cleanVariantId, session);
+      if (linkedChild) {
+        const decremented = await this.decrementSimpleProductStock(linkedChild, quantity, session);
+        if (decremented) {
+          this.invalidateSingleProductCache(productId, product.slug);
         }
-        this.invalidateSingleProductCache(productId, product.slug);
-        return true;
+        return decremented;
       }
-
-      // If product had no qty field initialized but was in stock
-      if (product.stockStatus !== 0 || product.allowBackorders) {
-        return true;
-      }
-      return false;
+      // Parent has no embedded variants and no linked child doc (e.g. legacy cart item with
+      // variantId=product._id or colorImages-only option stored on parent qty).
     }
+
+    return this.decrementSimpleProductStock(product, quantity, session);
   }
 
-  static async incrementStock(productId: string, variantId: string | undefined, quantity: number, session?: any): Promise<void> {
-    if (variantId) {
-      const product = await ProductModel.findOne({ _id: productId }).session(session || null).lean().exec() as any;
+  static async incrementStock(
+    productId: string,
+    variantId: string | undefined,
+    quantity: number,
+    session?: any
+  ): Promise<void> {
+    const cleanVariantId = variantId ? String(variantId).trim() : "";
+
+    if (cleanVariantId) {
+      const product = (await ProductModel.findOne({ _id: productId })
+        .session(session || null)
+        .lean()
+        .exec()) as any;
       if (!product) return;
 
-      const variant = product.variants?.find((v: any) => v.id === variantId || v.sku === variantId);
-      if (!variant) return;
+      if (Array.isArray(product.variants) && product.variants.length > 0) {
+        const matched = findMatchingEmbeddedVariant(product.variants, cleanVariantId);
+        if (!matched) return;
 
-      const matchKey = variant.sku ? "sku" : "id";
-      const matchValue = variant.sku || variant.id;
+        const { matchKey, matchValue } = matched;
 
-      await ProductModel.updateOne(
-        { 
-          _id: productId, 
-          variants: { $elemMatch: { [matchKey]: matchValue } } 
-        },
-        { 
-          $inc: { "variants.$.stock": quantity },
-          $set: { stockStatus: 1 }
-        }
-      ).session(session || null).exec();
-      this.invalidateSingleProductCache(productId, product.slug);
-    } else {
-      const updated = await ProductModel.findOneAndUpdate(
-        { _id: productId },
-        { 
-          $inc: { qty: quantity },
-          $set: { stockStatus: 1 }
-        },
-        { new: true, session: session || null }
-      ).select("slug").lean().exec() as any;
-      this.invalidateSingleProductCache(productId, updated?.slug);
+        await ProductModel.updateOne(
+          {
+            _id: productId,
+            variants: { $elemMatch: { [matchKey]: matchValue } },
+          },
+          {
+            $inc: { "variants.$.stock": quantity },
+            $set: { stockStatus: 1 },
+          }
+        )
+          .session(session || null)
+          .exec();
+        this.invalidateSingleProductCache(productId, product.slug);
+        return;
+      }
+
+      const linkedChild = await this.findLinkedChildProduct(product, cleanVariantId, session);
+      if (linkedChild) {
+        const childId = String(linkedChild._id);
+        await ProductModel.updateOne(
+          { _id: childId },
+          {
+            $inc: { qty: quantity },
+            $set: { stockStatus: 1 },
+          }
+        )
+          .session(session || null)
+          .exec();
+        this.invalidateSingleProductCache(childId, linkedChild.slug);
+        this.invalidateSingleProductCache(productId, product.slug);
+        return;
+      }
     }
+
+    const updated = (await ProductModel.findOneAndUpdate(
+      { _id: productId },
+      {
+        $inc: { qty: quantity },
+        $set: { stockStatus: 1 },
+      },
+      { new: true, session: session || null }
+    )
+      .select("slug")
+      .lean()
+      .exec()) as any;
+    this.invalidateSingleProductCache(productId, updated?.slug);
   }
 
   static async incrementSalesCount(productId: string, quantity: number, session?: any): Promise<boolean> {

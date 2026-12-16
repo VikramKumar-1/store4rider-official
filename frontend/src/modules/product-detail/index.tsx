@@ -376,6 +376,10 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({
   } = resolveActiveProductPricing({
     isSelectionComplete,
     activeVariant,
+    parentDates: {
+      specialPriceFromDate: product.specialPriceFromDate,
+      specialPriceToDate: product.specialPriceToDate,
+    },
     parentPriceFormatted: product.priceFormatted,
     parentOriginalPriceFormatted: product.originalPriceFormatted,
     parentDiscountBadge: product.discountBadge,
@@ -448,7 +452,8 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({
   const getCartQuantityForSelection = (color: string, size: string, variantSku?: string): number => {
     const normColor = color.trim().toLowerCase();
     const normSize = size.trim().toLowerCase();
-    const normVar = (variantSku || (color || size ? `${color.trim()}-${size.trim()}` : product.id)).trim().toLowerCase();
+    const normVar = (variantSku || (color || size ? `${color.trim()}-${size.trim()}` : "")).trim().toLowerCase();
+    const prodIdLower = String(product.id || "").trim().toLowerCase();
     return cartItems.reduce((sum, item) => {
       const iProdId = String(item.productId || item.product?.id || item.product?._id || "").trim();
       if (iProdId !== String(product.id)) return sum;
@@ -460,12 +465,15 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({
         }
       }
       const iVar = String(item.variantId || "").trim().toLowerCase();
+      if (!normVar) {
+        return !iVar || iVar === prodIdLower ? sum + (item.quantity || 1) : sum;
+      }
       return iVar === normVar ? sum + (item.quantity || 1) : sum;
     }, 0);
   };
 
   const existingInCartQty = isSelectionComplete
-    ? getCartQuantityForSelection(selectedColor, selectedSize, activeVariant?.sku)
+    ? getCartQuantityForSelection(selectedColor, selectedSize, activeVariant?.sku || (activeVariant as any)?.id)
     : 0;
   const quantityBounds = resolveOrderQuantityBounds({
     stock: availableStock,
@@ -499,7 +507,10 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({
       maxCartQty: product.maxCartQty,
       allowBackorders: product.allowBackorders,
     });
-    const resolvedVariantId = matchingVariant?.sku?.trim() || (hasColor || hasSize ? `${color.trim()}-${size.trim()}` : product.id);
+    const resolvedVariantId =
+      matchingVariant?.sku?.trim() ||
+      (matchingVariant as any)?.id?.trim() ||
+      (hasColor || hasSize ? `${color.trim()}-${size.trim()}` : undefined);
     const alreadyInCart = getCartQuantityForSelection(color, size, resolvedVariantId);
 
     if (variantBounds.maxQty !== null) {

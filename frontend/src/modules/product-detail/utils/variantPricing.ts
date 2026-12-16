@@ -1,8 +1,16 @@
+import { resolveActiveSpecialPrice } from "@store4riders/shared-utils";
+
 export interface VariantPricingInput {
   isSelectionComplete: boolean;
   activeVariant?: {
     price?: number;
     specialPrice?: number;
+    specialPriceFromDate?: Date | string | null;
+    specialPriceToDate?: Date | string | null;
+  } | null;
+  parentDates?: {
+    specialPriceFromDate?: Date | string | null;
+    specialPriceToDate?: Date | string | null;
   } | null;
   parentPriceFormatted: string;
   parentOriginalPriceFormatted?: string;
@@ -32,6 +40,7 @@ const formatInrWhole = (amount: number): string =>
 export const resolveActiveProductPricing = ({
   isSelectionComplete,
   activeVariant,
+  parentDates,
   parentPriceFormatted,
   parentOriginalPriceFormatted,
   parentDiscountBadge,
@@ -44,8 +53,17 @@ export const resolveActiveProductPricing = ({
 
   if (isSelectionComplete && activeVariant && (activeVariant.price || 0) > 0) {
     const vBase = Number(activeVariant.price);
-    const vSpecial = Number(activeVariant.specialPrice || 0);
-    if (vSpecial > 0 && vSpecial < vBase) {
+    const vSpecial = resolveActiveSpecialPrice(
+      {
+        basePrice: vBase,
+        specialPrice: activeVariant.specialPrice,
+        specialPriceFromDate: activeVariant.specialPriceFromDate,
+        specialPriceToDate: activeVariant.specialPriceToDate,
+      },
+      undefined,
+      parentDates
+    );
+    if (vSpecial !== undefined && vSpecial < vBase) {
       activePrice = vSpecial;
       activeOriginalPriceFormatted = formatInrWhole(vBase);
       activeDiscountBadge = `${Math.round(((vBase - vSpecial) / vBase) * 100)}%`;

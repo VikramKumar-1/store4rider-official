@@ -8,6 +8,7 @@ import {
   buildProductVariantHref,
   formatPrice,
   getInStockProductColors,
+  resolveActiveSpecialPrice,
   resolveMatchingColorOption,
   resolveOrderQuantityBounds,
 } from "@store4riders/shared-utils";
@@ -167,7 +168,12 @@ const ProductCard = ({ product, showBuyNow = false, priority = false }: ProductC
   };
 
   const basePrice = product.basePrice || product.price || 0;
-  const specialPrice = product.specialPrice || 0;
+  const specialPrice = resolveActiveSpecialPrice({
+    basePrice,
+    specialPrice: product.specialPrice,
+    specialPriceFromDate: product.specialPriceFromDate,
+    specialPriceToDate: product.specialPriceToDate,
+  }) ?? 0;
   const price = (specialPrice > 0 && specialPrice < basePrice) ? specialPrice : basePrice;
   const originalPrice = specialPrice > 0 && specialPrice < basePrice ? basePrice : Math.round(price * 1.25);
 

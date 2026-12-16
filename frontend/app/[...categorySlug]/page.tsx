@@ -4,6 +4,7 @@ import { notFound, permanentRedirect } from "next/navigation";
 import { redirectIfMatchedOrNotFound } from "@/core/utils/urlRedirects";
 import { ProductsPageModule } from "@/modules/catalog/components/ProductsPageModule";
 import { ProductDetailPageModule } from "@/modules/product-detail/components/ProductDetailPageModule";
+import { resolveActiveSpecialPrice } from "@store4riders/shared-utils";
 import { PolicyPageLayout } from "@/components/layout/PolicyPageLayout";
 import ProductsLoading from "../products/loading";
 import ProductDetailLoading from "../products/[slug]/loading";
@@ -100,7 +101,12 @@ function slimRecommendationProduct(p: any) {
     name: p.name,
     slug: p.slug,
     basePrice: effectiveBase,
-    specialPrice: p.specialPrice,
+    specialPrice: resolveActiveSpecialPrice({
+      basePrice: effectiveBase > 0 ? effectiveBase : undefined,
+      specialPrice: p.specialPrice,
+      specialPriceFromDate: p.specialPriceFromDate,
+      specialPriceToDate: p.specialPriceToDate,
+    }),
     magentoCategories: p.magentoCategories,
     thumbnail: validThumb || p.thumbnail,
     images: validThumb ? [{ url: validThumb }] : [],

@@ -4,6 +4,7 @@ import { AppError, NotFoundError } from "../../core/errors/AppError";
 import { OrderRepository } from "../order/order.repository";
 import { ProductRepository } from "../product/product.repository";
 import mongoose, { ClientSession } from "mongoose";
+import { resolveActiveSpecialPrice } from "@store4riders/shared-utils";
 import {
   CATEGORY_ALIAS_MAP,
   LEAF_TO_PARENT_MAP,
@@ -116,19 +117,17 @@ export class CouponService {
         if (!product) continue;
 
         // Determine effective unit price from DB (Zero-Trust on client)
+        const parentDates = {
+          specialPriceFromDate: product.specialPriceFromDate,
+          specialPriceToDate: product.specialPriceToDate,
+        };
         let unitPrice = product.basePrice;
         let isItemOnSale = false;
 
-        if (product.specialPrice && product.specialPrice > 0 && product.specialPrice < product.basePrice) {
-          const fromDate = product.specialPriceFromDate ? new Date(product.specialPriceFromDate) : null;
-          const toDate = product.specialPriceToDate ? new Date(product.specialPriceToDate) : null;
-          const isStarted = fromDate ? now >= fromDate : true;
-          const isNotExpired = toDate ? now <= toDate : true;
-
-          if (isStarted && isNotExpired) {
-            unitPrice = product.specialPrice;
-            isItemOnSale = true;
-          }
+        const activeRootSpecial = resolveActiveSpecialPrice(product, now);
+        if (activeRootSpecial !== undefined) {
+          unitPrice = activeRootSpecial;
+          isItemOnSale = true;
         }
 
         if (item.variantId && Array.isArray(product.variants)) {
@@ -136,11 +135,22 @@ export class CouponService {
             (v: any) => v.id === item.variantId || v.sku === item.variantId || String((v as any)._id) === item.variantId
           );
           if (variant) {
-            if (variant.specialPrice && variant.specialPrice > 0 && variant.specialPrice < variant.price) {
-              unitPrice = variant.specialPrice;
+            const activeVariantSpecial = resolveActiveSpecialPrice(
+              {
+                basePrice: variant.price,
+                specialPrice: variant.specialPrice,
+                specialPriceFromDate: variant.specialPriceFromDate,
+                specialPriceToDate: variant.specialPriceToDate,
+              },
+              now,
+              parentDates
+            );
+            if (activeVariantSpecial !== undefined) {
+              unitPrice = activeVariantSpecial;
               isItemOnSale = true;
             } else {
               unitPrice = variant.price;
+              isItemOnSale = false;
             }
           }
         }

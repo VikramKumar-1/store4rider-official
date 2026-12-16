@@ -5,7 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { notFound, useRouter } from "next/navigation";
 import { IBlogPost, IGuidePost } from "@store4riders/shared-types";
-import { slugify } from "@store4riders/shared-utils";
+import { slugify, resolveActiveSpecialPrice } from "@store4riders/shared-utils";
 import { cleanRichContent, handleRichTextClick } from "@/core/utils/cleanRichContent";
 import { apiClient } from "@/core/api/client";
 import { toast } from "sonner";
@@ -572,10 +572,7 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
                   prod.images?.[0]?.url || prod.images?.[0] || ""
                 );
                 const base = Number(prod.basePrice) || 0;
-                const special =
-                  prod.specialPrice && Number(prod.specialPrice) > 0 && Number(prod.specialPrice) < base
-                    ? Number(prod.specialPrice)
-                    : base;
+                const special = resolveActiveSpecialPrice(prod) ?? base;
                 return (
                   <Link
                     key={prod._id || prod.sku}

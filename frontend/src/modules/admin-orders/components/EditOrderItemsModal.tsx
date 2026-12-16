@@ -2,9 +2,9 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import Image from "next/image";
+import { CartItemImage } from "@/components/ui/CartItemImage";
 import { useQueries } from "@tanstack/react-query";
-import { formatPrice } from "@store4riders/shared-utils";
+import { formatPrice, resolveActiveSpecialPrice } from "@store4riders/shared-utils";
 import { IOrder } from "@store4riders/shared-types";
 import { apiClient } from "@/core/api/client";
 import { IBackendProduct, useAdminProducts } from "@/core/hooks/useProducts";
@@ -48,8 +48,22 @@ const getVariantDisplayAttrs = (variant: ProductVariant): string => {
   return parts.length > 0 ? parts.join(" • ") : variant.sku || variant.id || "Default";
 };
 
-const getVariantPrice = (variant: ProductVariant): number =>
-  variant.specialPrice && variant.specialPrice > 0 ? Number(variant.specialPrice) : Number(variant.price || 0);
+const getVariantPrice = (
+  variant: ProductVariant,
+  parentDates?: { specialPriceFromDate?: Date | string | null; specialPriceToDate?: Date | string | null }
+): number => {
+  const activeSpecial = resolveActiveSpecialPrice(
+    {
+      basePrice: variant.price,
+      specialPrice: variant.specialPrice,
+      specialPriceFromDate: variant.specialPriceFromDate,
+      specialPriceToDate: variant.specialPriceToDate,
+    },
+    undefined,
+    parentDates
+  );
+  return activeSpecial ?? Number(variant.price || 0);
+};
 
 interface VariantDropdownProps {
   variants: ProductVariant[];
@@ -394,9 +408,10 @@ export const EditOrderItemsModal = ({ order, isOpen, onClose }: EditOrderItemsMo
         (v) => (v.id || v.sku) === newVariantId || v.sku === newVariantId
       );
       const nextPrice = matchedVariant
-        ? matchedVariant.specialPrice && matchedVariant.specialPrice > 0
-          ? Number(matchedVariant.specialPrice)
-          : Number(matchedVariant.price)
+        ? getVariantPrice(matchedVariant, {
+            specialPriceFromDate: product?.specialPriceFromDate,
+            specialPriceToDate: product?.specialPriceToDate,
+          })
         : current.unitPrice;
       const nextSku = matchedVariant?.sku || current.sku;
       const nextImage = matchedVariant?.imageUrl || current.image;
@@ -440,12 +455,11 @@ export const EditOrderItemsModal = ({ order, isOpen, onClose }: EditOrderItemsMo
       : undefined;
 
     const unitPrice = chosenVariant
-      ? chosenVariant.specialPrice && chosenVariant.specialPrice > 0
-        ? Number(chosenVariant.specialPrice)
-        : Number(chosenVariant.price)
-      : selectedAddProduct.specialPrice && selectedAddProduct.specialPrice > 0
-      ? Number(selectedAddProduct.specialPrice)
-      : Number(selectedAddProduct.basePrice || 0);
+      ? getVariantPrice(chosenVariant, {
+          specialPriceFromDate: selectedAddProduct.specialPriceFromDate,
+          specialPriceToDate: selectedAddProduct.specialPriceToDate,
+        })
+      : resolveActiveSpecialPrice(selectedAddProduct) ?? Number(selectedAddProduct.basePrice || 0);
 
     const resolvedVariantId = chosenVariant ? String(chosenVariant.id || chosenVariant.sku) : undefined;
     const resolvedImage =
@@ -559,10 +573,10 @@ export const EditOrderItemsModal = ({ order, isOpen, onClose }: EditOrderItemsMo
                   >
                     <div className="flex items-center gap-3 min-w-0 flex-1">
                       <div className="w-12 h-12 bg-neutral-50 border border-neutral-200 rounded-md relative overflow-hidden shrink-0">
-                        <Image
+                        <CartItemImage
+                          item={item}
                           src={item.image || "/no-image.svg"}
                           alt={item.name}
-                          fill
                           className="object-contain p-0.5"
                           sizes="48px"
                         />
@@ -675,10 +689,10 @@ export const EditOrderItemsModal = ({ order, isOpen, onClose }: EditOrderItemsMo
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div className="w-9 h-9 bg-neutral-50 border border-neutral-200 rounded relative overflow-hidden shrink-0">
-                        <Image
+                        <CartItemImage
+                          item={{ product: prod, image: prod.images?.[0]?.url }}
                           src={prod.images?.[0]?.url || "/no-image.svg"}
                           alt={prod.name}
-                          fill
                           className="object-contain p-0.5"
                           sizes="36px"
                         />
@@ -692,7 +706,7 @@ export const EditOrderItemsModal = ({ order, isOpen, onClose }: EditOrderItemsMo
                       </div>
                     </div>
                     <span className="text-xs font-bold font-mono text-neutral-800 shrink-0">
-                      {formatPrice(prod.specialPrice || prod.basePrice)}
+                      {formatPrice(resolveActiveSpecialPrice(prod) ?? prod.basePrice)}
                     </span>
                   </button>
                 ))}

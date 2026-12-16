@@ -1,6 +1,7 @@
 import { MeiliSearch } from "meilisearch";
 import { logger } from "../utils/logger";
 import { IProduct } from "@store4riders/shared-types";
+import { resolveActiveSpecialPrice } from "@store4riders/shared-utils";
 import { ProductModel } from "../../modules/product/product.model";
 
 let _client: MeiliSearch | null = null;
@@ -74,7 +75,9 @@ export const transformProductForSearch = (product: any) => {
     categorySlugs: Array.isArray(product.categorySlugs) ? product.categorySlugs : [],
     magentoCategories: product.magentoCategories || "",
     basePrice: product.basePrice,
-    specialPrice: product.specialPrice,
+    specialPrice: resolveActiveSpecialPrice(product) ?? null,
+    specialPriceFromDate: product.specialPriceFromDate || null,
+    specialPriceToDate: product.specialPriceToDate || null,
     brand: product.brand,
     status: product.status,
     salesCount: product.salesCount,

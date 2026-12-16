@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
-import Image from "next/image";
 import Link from "next/link";
+import { CartItemImage } from "@/components/ui/CartItemImage";
 import { format } from "date-fns";
 import { formatPrice, getOrderExchangesList } from "@store4riders/shared-utils";
 import { resolveOrderExchangeState } from "@/modules/admin-orders/components/ExchangeWorkflowModals";
@@ -919,12 +919,12 @@ export const CustomerCareOrderModal: React.FC<CustomerCareOrderModalProps> = ({ 
                           title="Click to view product photos, description and specs"
                         >
                           {imgUrl ? (
-                            <Image 
-                              src={imgUrl} 
-                              alt={productName} 
-                              fill 
-                              unoptimized
-                              className="object-cover group-hover:scale-105 transition-transform" 
+                            <CartItemImage
+                              item={item}
+                              src={imgUrl}
+                              alt={productName}
+                              sizes="64px"
+                              className="object-cover group-hover:scale-105 transition-transform"
                             />
                           ) : (
                             <div className="w-full h-full flex items-center justify-center text-slate-400">

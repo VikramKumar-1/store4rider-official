@@ -3,7 +3,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import Image from "next/image";
+import { CartItemImage } from "@/components/ui/CartItemImage";
 import { formatISTDateTime, formatISTShortDateTime } from "@/core/utils/istDate";
 import { formatPrice, getOrderExchangesList } from "@store4riders/shared-utils";
 import { useQueryClient } from "@tanstack/react-query";
@@ -643,11 +643,11 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                         <div key={item.productId + (item.variantId || "") + idx} className="py-4 flex justify-between items-center gap-4">
                           <div className="flex items-center gap-3 min-w-0">
                             <div className="w-14 h-14 bg-neutral-50 border border-neutral-200 rounded-lg flex items-center justify-center p-1 shrink-0 relative overflow-hidden shadow-xs">
-                              <Image 
-                                src={itemImg} 
-                                alt={item.name || "Product"} 
-                                fill 
-                                className="object-contain p-0.5 mix-blend-multiply" 
+                              <CartItemImage
+                                item={item}
+                                src={itemImg}
+                                alt={item.name || "Product"}
+                                className="object-contain p-0.5 mix-blend-multiply"
                                 sizes="56px"
                               />
                               <div className="absolute top-1 left-1 bg-slate-900/90 text-white font-mono font-bold text-[8px] px-1 rounded">
