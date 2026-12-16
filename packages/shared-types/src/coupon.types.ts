@@ -12,6 +12,7 @@ export interface ICoupon {
   startDate?: Date | string;
   expiryDate: Date | string;
   isActive: boolean;
+  isPublic?: boolean;
   scope: CouponScope;
   applicableCategories?: string[];
   applicableBrands?: string[];

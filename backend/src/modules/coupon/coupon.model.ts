@@ -12,6 +12,7 @@ const couponSchema = new Schema<ICoupon>(
     startDate: { type: Date },
     expiryDate: { type: Date, required: true, index: true },
     isActive: { type: Boolean, default: true, index: true },
+    isPublic: { type: Boolean, default: true, index: true },
     scope: { type: String, enum: ["all", "category", "brand", "product"], default: "all", index: true },
     applicableCategories: [{ type: String }],
     applicableBrands: [{ type: String }],

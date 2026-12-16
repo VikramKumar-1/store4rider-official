@@ -338,7 +338,7 @@ async function resolveFallbackProductsByItem(items: any[]): Promise<Map<string, 
     }
 
     const docs = await ProductModel.find({ $or: orClauses })
-      .select("slug sku variants attributes configurableVariationLabels configurableVariations")
+      .select("name slug sku variants attributes configurableVariationLabels configurableVariations")
       .lean()
       .exec();
 
@@ -451,11 +451,12 @@ async function buildOrderItemsSummary(order: any): Promise<string> {
       it?.selectedColor ||
       it?.color ||
       it?.colour ||
+      it?.product?.selectedColor ||
       extractVariantColorFromAttributes(attrs);
     const color = isMeaningfulVariantValue(rawColor) ? String(rawColor).trim() : "";
 
     const secondaryOpt = extractVariantSecondaryOption(attrs, variationLabels);
-    const rawDirectSize = it?.selectedSize || it?.size;
+    const rawDirectSize = it?.selectedSize || it?.size || it?.product?.selectedSize;
     const directSize = isMeaningfulVariantValue(rawDirectSize) ? String(rawDirectSize).trim() : "";
 
     const secondaryValue =
@@ -493,7 +494,8 @@ async function buildOrderItemsSummary(order: any): Promise<string> {
     const qty = Number.isFinite(parsedQty) && parsedQty >= 1 ? Math.floor(parsedQty) : 1;
     details.push(`Qty: ${qty}`);
 
-    const itemName = sanitizeWhatsAppParam(String(it?.name || "")) || "Item";
+    const itemName =
+      sanitizeWhatsAppParam(String(it?.name || it?.product?.name || fallbackProduct?.name || "")) || "Item";
     return `${itemName} (${sanitizeWhatsAppParam(details.join(", "))})`;
   });
 
@@ -703,7 +705,7 @@ export async function sendPaymentFailedWhatsApp(
   const { customerName, firstName, phone, orderNumber } = resolveOrderWhatsAppContext(order, user);
   const totalAmount = formatInrAmount(order?.pricing?.total);
   const frontendBase = (process.env.FRONTEND_URL || "https://store4riders.com").replace(/\/$/, "");
-  const retryUrl = `${frontendBase}/checkout`;
+  const retryUrl = `${frontendBase}/checkout${orderNumber ? `?failed=true&orderId=${encodeURIComponent(orderNumber)}` : ""}`;
 
   return sendWhatsAppTemplate({
     phone,
@@ -715,6 +717,44 @@ export async function sendPaymentFailedWhatsApp(
       totalAmount,
       retryUrl,
     ],
+  });
+}
+
+/**
+ * Dispatches the Abandoned Cart Reminder WhatsApp template (abandoned_cart_reminder) when configured in .env.
+ * Template params order: [firstName, cartUrl, orderedProductSummary]
+ */
+export async function sendAbandonedCartWhatsApp(cart: any, user?: any): Promise<WhatsAppSendResult> {
+  const templateName = (process.env.WHATSAPP_TEMPLATE_ABANDONED_CART || "").trim();
+  if (!templateName) {
+    return { sent: false, skipped: true, reason: "WHATSAPP_TEMPLATE_ABANDONED_CART is not configured" };
+  }
+
+  const items = Array.isArray(cart?.items)
+    ? cart.items.filter((it: any) => it && typeof it === "object")
+    : [];
+  if (items.length === 0) {
+    return { sent: false, skipped: true, reason: "Cart is empty" };
+  }
+
+  const customerName =
+    (user ? [user.firstName, user.lastName].filter(Boolean).join(" ").trim() || user.name : "") ||
+    "Rider";
+  const firstName = customerName.trim().split(/\s+/)[0] || "Rider";
+  const phone = user?.phone || "";
+  if (!phone) {
+    return { sent: false, skipped: true, reason: "Recipient phone number is missing" };
+  }
+
+  const frontendBase = (process.env.FRONTEND_URL || "https://store4riders.com").replace(/\/$/, "");
+  const cartUrl = `${frontendBase}/cart`;
+  const itemsSummary = await buildOrderItemsSummary({ items });
+
+  return sendWhatsAppTemplate({
+    phone,
+    templateName,
+    userName: customerName,
+    templateParams: [firstName, cartUrl, itemsSummary],
   });
 }
 

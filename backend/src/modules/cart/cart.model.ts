@@ -21,8 +21,23 @@ const cartSchema = new Schema<ICart>(
     userId: { type: String, required: true, unique: true },
     items: [cartItemSchema],
     summary: { type: cartSummarySchema, required: true, default: () => ({ subtotal: 0, tax: 0, shipping: 0, total: 0 }) },
+    abandonedReminder1SentAt: { type: Date, required: false },
+    abandonedReminder2SentAt: { type: Date, required: false },
   },
   { timestamps: true }
 );
 
-export const CartModel = mongoose.models.Cart || mongoose.model<ICart>("Cart", cartSchema);
+cartSchema.index({ updatedAt: 1 });
+
+const cachedCartModel = mongoose.models.Cart as mongoose.Model<ICart> | undefined;
+if ((cachedCartModel as any)?.schema && typeof (cachedCartModel as any).schema.path === "function") {
+  const cachedSchema = (cachedCartModel as any).schema;
+  if (!cachedSchema.path("abandonedReminder1SentAt")) {
+    cachedSchema.add({ abandonedReminder1SentAt: { type: Date, required: false } });
+  }
+  if (!cachedSchema.path("abandonedReminder2SentAt")) {
+    cachedSchema.add({ abandonedReminder2SentAt: { type: Date, required: false } });
+  }
+}
+
+export const CartModel = cachedCartModel || mongoose.model<ICart>("Cart", cartSchema);

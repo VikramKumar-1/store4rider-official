@@ -16,5 +16,7 @@ export interface ICart {
   userId: string;
   items: ICartItem[];
   summary: ICartSummary;
+  abandonedReminder1SentAt?: Date | string;
+  abandonedReminder2SentAt?: Date | string;
   updatedAt: Date;
 }

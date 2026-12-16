@@ -534,4 +534,64 @@ describe("CouponService - Robust Validation & Guardrails", () => {
       })
     ).rejects.toThrow("This coupon is valid only for selected product categories");
   });
+
+  // 21. Private / Hidden coupon (isPublic: false) is still redeemable when code is entered directly
+  it("validates and redeems a private (isPublic: false) coupon when code is pasted directly", async () => {
+    vi.mocked(CouponRepository.findByCode).mockResolvedValue({
+      code: "FRIENDS50",
+      discountType: "percent",
+      discountValue: 50,
+      maxDiscountCap: 1000,
+      minPurchase: 0,
+      expiryDate: new Date(Date.now() + 86400000),
+      isActive: true,
+      isPublic: false,
+      scope: "all",
+      usageLimitPerUser: 1,
+      usageCount: 0,
+    } as any);
+
+    const result = await CouponService.validateCoupon({
+      code: "FRIENDS50",
+      cartTotal: 1500,
+      userId: TEST_USER_ID,
+    });
+
+    expect(result.isValid).toBe(true);
+    expect(result.code).toBe("FRIENDS50");
+    expect(result.discountAmount).toBe(750);
+  });
+
+  // 22. getPublicActiveCoupons excludes private coupons via isPublic: { $ne: false } filter
+  it("filters out private (isPublic: false) coupons in getPublicActiveCoupons", async () => {
+    vi.mocked(CouponRepository.findAll).mockResolvedValue({
+      items: [
+        {
+          _id: "pub_1",
+          code: "PUBLIC10",
+          discountType: "percent",
+          discountValue: 10,
+          minPurchase: 0,
+          expiryDate: new Date(Date.now() + 86400000),
+          isActive: true,
+          isPublic: true,
+          scope: "all",
+        } as any,
+      ],
+      total: 1,
+    });
+
+    const publicCoupons = await CouponService.getPublicActiveCoupons();
+
+    expect(CouponRepository.findAll).toHaveBeenCalledWith(
+      expect.objectContaining({
+        isActive: true,
+        isPublic: { $ne: false },
+      }),
+      1,
+      50
+    );
+    expect(publicCoupons).toHaveLength(1);
+    expect(publicCoupons[0].code).toBe("PUBLIC10");
+  });
 });

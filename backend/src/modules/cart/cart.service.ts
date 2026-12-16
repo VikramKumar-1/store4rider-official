@@ -422,4 +422,105 @@ export class CartService {
     cart.summary = { subtotal, tax: totalTax, shipping, total };
     return cart;
   }
+
+  private static isProcessingAbandonedCarts = false;
+
+  /**
+   * Sends 1st (1h–48h) and 2nd (48h–72h / 2-day) WhatsApp abandoned cart reminders
+   * for logged-in user carts with valid phone numbers and no subsequent confirmed order.
+   */
+  static async processAbandonedCartReminders(): Promise<{
+    checked: number;
+    reminder1Sent: number;
+    reminder2Sent: number;
+  }> {
+    const metrics = { checked: 0, reminder1Sent: 0, reminder2Sent: 0 };
+    if (this.isProcessingAbandonedCarts) return metrics;
+    if (
+      !(process.env.WHATSAPP_PROVIDER || "").trim() ||
+      !(process.env.WHATSAPP_TEMPLATE_ABANDONED_CART || "").trim()
+    ) {
+      return metrics;
+    }
+    if (
+      typeof CartRepository.findAbandonedCartsForReminder1 !== "function" ||
+      typeof CartRepository.findAbandonedCartsForReminder2 !== "function"
+    ) {
+      return metrics;
+    }
+
+    this.isProcessingAbandonedCarts = true;
+    try {
+      const now = Date.now();
+      const oneHourAgo = new Date(now - 60 * 60 * 1000);
+      const fortyEightHoursAgo = new Date(now - 48 * 60 * 60 * 1000);
+      const seventyTwoHoursAgo = new Date(now - 72 * 60 * 60 * 1000);
+
+      const [{ UserRepository }, { OrderModel }, { sendAbandonedCartWhatsApp }, { logger }] =
+        await Promise.all([
+          import("../user/user.repository"),
+          import("../order/order.model"),
+          import("../../core/notifications/whatsapp"),
+          import("../../core/utils/logger"),
+        ]);
+
+      const [stage1Carts, stage2Carts] = await Promise.all([
+        CartRepository.findAbandonedCartsForReminder1(oneHourAgo, fortyEightHoursAgo, 30),
+        CartRepository.findAbandonedCartsForReminder2(fortyEightHoursAgo, seventyTwoHoursAgo, 30),
+      ]);
+
+      const processStage = async (
+        carts: any[],
+        field: "abandonedReminder1SentAt" | "abandonedReminder2SentAt",
+        stageNum: 1 | 2
+      ) => {
+        for (const cart of carts) {
+          const cartId = String(cart?._id || cart?.id || "").trim();
+          const userId = String(cart?.userId || "").trim();
+          if (!cartId || !userId || !cart?.updatedAt || !Array.isArray(cart?.items) || cart.items.length === 0) {
+            continue;
+          }
+          metrics.checked++;
+
+          try {
+            const user = await UserRepository.findById(userId);
+            if (!user?.phone) continue;
+
+            const recentConfirmedOrder = await OrderModel.exists({
+              userId,
+              status: { $in: ["confirmed", "processing", "packed", "shipped", "delivered"] },
+              createdAt: { $gte: cart.updatedAt },
+            });
+            if (recentConfirmedOrder) continue;
+
+            const claimed = await CartRepository.claimAbandonedReminder(cartId, cart.updatedAt, field);
+            if (!claimed) continue;
+
+            const res = await sendAbandonedCartWhatsApp(cart, user);
+            if (res.sent) {
+              if (stageNum === 1) metrics.reminder1Sent++;
+              else metrics.reminder2Sent++;
+            } else if (!res.skipped) {
+              await CartRepository.releaseAbandonedReminder(cartId, field).catch(() => {});
+            }
+          } catch (err: any) {
+            logger.warn(`[CartService] Abandoned cart WhatsApp reminder failed for user ${userId}: ${err?.message || "Unknown error"}`);
+          }
+        }
+      };
+
+      await processStage(stage1Carts, "abandonedReminder1SentAt", 1);
+      await processStage(stage2Carts, "abandonedReminder2SentAt", 2);
+
+      if (metrics.reminder1Sent > 0 || metrics.reminder2Sent > 0) {
+        logger.info(
+          `[CartService] Abandoned cart WhatsApp complete: checked=${metrics.checked}, reminder1=${metrics.reminder1Sent}, reminder2=${metrics.reminder2Sent}`
+        );
+      }
+
+      return metrics;
+    } finally {
+      this.isProcessingAbandonedCarts = false;
+    }
+  }
 }

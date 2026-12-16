@@ -225,6 +225,69 @@ export class OrderService {
     }
   }
 
+  /**
+   * Sends the payment_failed WhatsApp notification at most once per order using an atomic DB timestamp guard.
+   */
+  private static async dispatchPaymentFailedWhatsAppOnce(
+    order: any,
+    failureReason: string,
+    user?: any
+  ): Promise<void> {
+    try {
+      if (!order || order.paymentFailedWaSentAt) return;
+      if (
+        !(process.env.WHATSAPP_PROVIDER || "").trim() ||
+        !(process.env.WHATSAPP_TEMPLATE_PAYMENT_FAILED || "").trim()
+      ) {
+        return;
+      }
+
+      const resolvedUser =
+        user !== undefined
+          ? user
+          : order.userId
+            ? await UserRepository.findById(order.userId).catch(() => null)
+            : null;
+      const phoneCandidate = order?.shippingAddress?.phone || resolvedUser?.phone;
+      if (!phoneCandidate) return;
+
+      const orderDbId = String((order as any)?._id || (order as any)?.id || "").trim();
+      const { OrderModel } = await import("./order.model");
+      const canUseDbClaim =
+        Boolean(orderDbId) &&
+        mongoose.Types.ObjectId.isValid(orderDbId) &&
+        (mongoose.connection?.readyState === 1 || Boolean((OrderModel.findOneAndUpdate as any)?.mock));
+
+      let claimed = false;
+      if (canUseDbClaim) {
+        const claimedDoc = await OrderModel.findOneAndUpdate(
+          {
+            _id: orderDbId,
+            $or: [{ paymentFailedWaSentAt: { $exists: false } }, { paymentFailedWaSentAt: null }],
+          },
+          { $set: { paymentFailedWaSentAt: new Date() } },
+          { new: true }
+        )
+          .lean()
+          .exec();
+        if (!claimedDoc) {
+          return;
+        }
+        claimed = true;
+      }
+
+      const res = await sendPaymentFailedWhatsApp(order, failureReason, resolvedUser);
+      if (!res.sent && !res.skipped && claimed) {
+        await OrderModel.updateOne(
+          { _id: orderDbId },
+          { $unset: { paymentFailedWaSentAt: 1 } }
+        ).exec();
+      }
+    } catch {
+      // Non-blocking notification
+    }
+  }
+
   private static resolveOrderEmailRecipient(order: any, user?: any): string | undefined {
     const candidate =
       user?.email ||
@@ -1565,7 +1628,7 @@ export class OrderService {
               });
               postCommitEmails.push([failEmailTarget, EmailSubjects.paymentFailed(failOrderRef), failHtml]);
             }
-            void sendPaymentFailedWhatsApp(order, failureReason, resolvedFailUser).catch(() => {});
+            void this.dispatchPaymentFailedWhatsAppOnce(order, failureReason, resolvedFailUser).catch(() => {});
           }
           logger.info(`Webhook processed ${isCancelledExit ? "cancellation" : "failure"} for order ${orderIdStr}: ${failureReason}`);
         }
@@ -2304,6 +2367,14 @@ export class OrderService {
         };
       }
 
+      const syncFailureReason = evaluated.isCancelled
+        ? evaluated.failureReason || "Payment was cancelled or exited before completion."
+        : evaluated.failureReason || order.failureReason || "Transaction not confirmed or was declined at gateway.";
+
+      if (!evaluated.isCancelled && evaluated.gatewayStatus === "failed") {
+        void this.dispatchPaymentFailedWhatsAppOnce(order, syncFailureReason).catch(() => {});
+      }
+
       return {
         status: order.status,
         orderNumber: order.orderNumber,
@@ -2313,9 +2384,7 @@ export class OrderService {
         isCancelled: evaluated.isCancelled,
         isNotInitiated: false,
         gatewayStatus: evaluated.gatewayStatus,
-        failureReason: evaluated.isCancelled
-          ? evaluated.failureReason || "Payment was cancelled or exited before completion."
-          : evaluated.failureReason || order.failureReason || "Transaction not confirmed or was declined at gateway.",
+        failureReason: syncFailureReason,
         message: evaluated.isCancelled
           ? "Payment was cancelled at the payment gateway."
           : "Payment has not been completed or was declined.",
@@ -5179,6 +5248,12 @@ export class OrderService {
           );
           if (updated) {
             expiredCount++;
+            if (hasGatewaySession || (staleOrder.paymentMethod && staleOrder.paymentMethod !== "cod")) {
+              void this.dispatchPaymentFailedWhatsAppOnce(
+                updated,
+                "Checkout abandoned / Payment window expired (30m)"
+              ).catch(() => {});
+            }
           }
         }
       }

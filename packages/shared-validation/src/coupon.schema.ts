@@ -17,6 +17,7 @@ export const createCouponSchema = z.object({
   startDate: z.string().optional().nullable(),
   expiryDate: z.string({ required_error: "Expiry date is required" }),
   isActive: z.boolean().default(true),
+  isPublic: z.boolean().default(true),
   scope: z.enum(["all", "category", "brand", "product"]).default("all"),
   applicableCategories: z.array(z.string()).optional(),
   applicableBrands: z.array(z.string()).optional(),

@@ -40,6 +40,10 @@ describe("CartRepository", () => {
           items: [{ productId: "p1", quantity: 1 }],
           summary: { subtotal: 100, tax: 0, shipping: 0, total: 100 },
         },
+        $unset: {
+          abandonedReminder1SentAt: 1,
+          abandonedReminder2SentAt: 1,
+        },
       },
       { new: true, upsert: true }
     );

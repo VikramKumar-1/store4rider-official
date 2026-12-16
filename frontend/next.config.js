@@ -77,6 +77,11 @@ const nextConfig = {
         destination: '/motorcycle-accessories-online',
         permanent: true,
       },
+      {
+        source: '/brands/store4riders',
+        destination: '/brands',
+        permanent: true,
+      },
     ];
   },
   async headers() {

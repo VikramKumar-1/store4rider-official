@@ -15,6 +15,7 @@ import {
   AlertCircle,
   Copy,
   Check,
+  EyeOff,
 } from "lucide-react";
 import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
@@ -84,6 +85,7 @@ export function AdminCoupons() {
     startDate: string;
     expiryDate: string;
     isActive: boolean;
+    isPublic: boolean;
     scope: CouponScope;
     applicableBrands: string[];
     applicableCategories: string[];
@@ -101,6 +103,7 @@ export function AdminCoupons() {
     startDate: "",
     expiryDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 16),
     isActive: true,
+    isPublic: true,
     scope: "all",
     applicableBrands: [],
     applicableCategories: [],
@@ -129,6 +132,7 @@ export function AdminCoupons() {
       startDate: toLocalDateTimeInput(new Date()),
       expiryDate: toLocalDateTimeInput(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)),
       isActive: true,
+      isPublic: true,
       scope: "all",
       applicableBrands: [],
       applicableCategories: [],
@@ -152,6 +156,7 @@ export function AdminCoupons() {
       startDate: coupon.startDate ? toLocalDateTimeInput(coupon.startDate) : "",
       expiryDate: coupon.expiryDate ? toLocalDateTimeInput(coupon.expiryDate) : "",
       isActive: coupon.isActive,
+      isPublic: coupon.isPublic !== false,
       scope: coupon.scope || "all",
       applicableBrands: coupon.applicableBrands || [],
       applicableCategories: coupon.applicableCategories || [],
@@ -198,6 +203,7 @@ export function AdminCoupons() {
       startDate: formData.startDate ? new Date(formData.startDate).toISOString() : isEdit ? null : undefined,
       expiryDate: new Date(formData.expiryDate).toISOString(),
       isActive: formData.isActive,
+      isPublic: formData.isPublic,
       scope: formData.scope,
       applicableBrands: formData.scope === "brand" ? formData.applicableBrands : isEdit ? [] : undefined,
       applicableCategories: formData.scope === "category" ? formData.applicableCategories : isEdit ? [] : undefined,
@@ -399,6 +405,14 @@ export function AdminCoupons() {
                               <Copy className="w-3.5 h-3.5" />
                             )}
                           </button>
+                          {coupon.isPublic === false && (
+                            <span
+                              className="inline-flex items-center gap-1 text-purple-700 bg-purple-50 border border-purple-200 px-1.5 py-0.5 rounded text-[10px] font-semibold"
+                              title="Hidden from storefront — redeemable only by entering code"
+                            >
+                              <EyeOff className="w-3 h-3" /> Private
+                            </span>
+                          )}
                         </div>
                         {coupon.description && (
                           <p className="text-xs text-slate-500 mt-1 max-w-xs truncate">{coupon.description}</p>
@@ -1035,6 +1049,24 @@ export function AdminCoupons() {
                 <span className="text-xs font-semibold text-slate-800">First-Time Customers Only</span>
                 <span className="text-[11px] text-slate-500 block">
                   Valid only on the customer's first completed purchase.
+                </span>
+              </div>
+            </label>
+          </div>
+
+          {/* Storefront Visibility Checkbox */}
+          <div className="pt-1">
+            <label className="flex items-start gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={formData.isPublic}
+                onChange={(e) => setFormData({ ...formData, isPublic: e.target.checked })}
+                className="w-4 h-4 mt-0.5 rounded text-brand focus:ring-brand border-slate-300"
+              />
+              <div>
+                <span className="text-xs font-semibold text-slate-800">Show on Storefront (Public Promo)</span>
+                <span className="text-[11px] text-slate-500 block">
+                  Uncheck to hide this promo from the website (Cart &amp; Checkout). Customers can still paste the code to redeem it.
                 </span>
               </div>
             </label>

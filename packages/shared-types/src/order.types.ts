@@ -188,6 +188,7 @@ export interface IOrder {
   idempotencyKey?: string;
   notes?: IOrderNote[];
   deliveredAt?: Date | string;
+  paymentFailedWaSentAt?: Date | string;
   whatsappVerificationStatus?: "sent" | "confirmed" | "cancelled" | "replied";
   whatsappMessages?: Array<{
     direction: "outbound" | "inbound";

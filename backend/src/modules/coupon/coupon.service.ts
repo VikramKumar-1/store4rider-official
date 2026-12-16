@@ -454,6 +454,7 @@ export class CouponService {
     const now = new Date();
     const filter: any = {
       isActive: true,
+      isPublic: { $ne: false },
       expiryDate: { $gte: now },
       $or: [
         { startDate: { $exists: false } },

@@ -165,6 +165,7 @@ const orderSchema = new Schema<IOrder>(
       },
     ],
     deliveredAt: { type: Date },
+    paymentFailedWaSentAt: { type: Date },
     whatsappVerificationStatus: {
       type: String,
       enum: ["sent", "confirmed", "cancelled", "replied"],
@@ -242,6 +243,9 @@ if ((cachedOrderModel as any)?.schema && typeof (cachedOrderModel as any).schema
   }
   if (!cachedSchema.path("deliveredAt")) {
     cachedSchema.add({ deliveredAt: { type: Date } });
+  }
+  if (!cachedSchema.path("paymentFailedWaSentAt")) {
+    cachedSchema.add({ paymentFailedWaSentAt: { type: Date } });
   }
   if (!cachedSchema.path("cancelReason")) {
     cachedSchema.add({ cancelReason: { type: String } });
