@@ -58,6 +58,85 @@ const guestSyncStats = {
   lastError: null as string | null,
 };
 
+interface PendingRouteDelta {
+  hits: number;
+  err4xx: number;
+  err5xx: number;
+  maxMs: number;
+}
+
+let pendingRedisDelta = {
+  req: 0,
+  e4: 0,
+  e5: 0,
+  e429: 0,
+  slow: 0,
+  routes: new Map<string, PendingRouteDelta>(),
+};
+
+let flushTimerStarted = false;
+function ensureRedisFlushTimer(): void {
+  if (flushTimerStarted || process.env.NODE_ENV === "test") return;
+  flushTimerStarted = true;
+  const timer = setInterval(() => {
+    void flushPendingMetricsToRedis();
+  }, 10000);
+  if (typeof timer.unref === "function") {
+    timer.unref();
+  }
+}
+
+async function flushPendingMetricsToRedis(): Promise<void> {
+  if (
+    pendingRedisDelta.req === 0 &&
+    pendingRedisDelta.routes.size === 0
+  ) {
+    return;
+  }
+  try {
+    const { redisClient, isRedisConnected } = await import("../cache/redis");
+    if (!redisClient || !isRedisConnected) return;
+
+    const batch = pendingRedisDelta;
+    pendingRedisDelta = {
+      req: 0,
+      e4: 0,
+      e5: 0,
+      e429: 0,
+      slow: 0,
+      routes: new Map(),
+    };
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const minBucket = Math.floor(nowSec / 60);
+    const hourBucket = Math.floor(nowSec / 3600);
+    const minKey = `s4r:metrics:m:${minBucket}`;
+    const routeKey = `s4r:metrics:r:${hourBucket}`;
+
+    const pipe = redisClient.pipeline();
+    if (batch.req > 0) pipe.hincrby(minKey, "req", batch.req);
+    if (batch.e4 > 0) pipe.hincrby(minKey, "e4", batch.e4);
+    if (batch.e5 > 0) pipe.hincrby(minKey, "e5", batch.e5);
+    if (batch.e429 > 0) pipe.hincrby(minKey, "e429", batch.e429);
+    if (batch.slow > 0) pipe.hincrby(minKey, "slow", batch.slow);
+    pipe.expire(minKey, 1000);
+
+    for (const [route, d] of batch.routes.entries()) {
+      if (d.hits > 0) pipe.hincrby(routeKey, `${route}|h`, d.hits);
+      if (d.err4xx > 0) pipe.hincrby(routeKey, `${route}|4`, d.err4xx);
+      if (d.err5xx > 0) pipe.hincrby(routeKey, `${route}|5`, d.err5xx);
+    }
+    pipe.expire(routeKey, 3900);
+
+    await Promise.race([
+      pipe.exec(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 1000)),
+    ]);
+  } catch {
+    // Non-critical: local RAM fallback always remains intact
+  }
+}
+
 function matchFlowKey(method: string, routeKey: string): string | null {
   const m = method.toUpperCase();
   if (m !== "POST") return null;
@@ -104,13 +183,33 @@ export const runtimeMetrics = {
     if (pathname.endsWith("/health")) return;
 
     const now = Date.now();
+    const roundedDuration = Math.max(0, Math.round(durationMs));
     const routeKey = normalizeRouteKey(method, pathname);
     samples.push({
       ts: now,
       routeKey,
       statusCode,
-      durationMs: Math.max(0, Math.round(durationMs)),
+      durationMs: roundedDuration,
     });
+
+    // Queue lightweight 10s batch delta for cross-worker PM2 aggregation
+    ensureRedisFlushTimer();
+    pendingRedisDelta.req += 1;
+    if (statusCode === 429) pendingRedisDelta.e429 += 1;
+    if (statusCode >= 500) pendingRedisDelta.e5 += 1;
+    else if (statusCode >= 400) pendingRedisDelta.e4 += 1;
+    if (roundedDuration >= SLOW_THRESHOLD_MS) pendingRedisDelta.slow += 1;
+    if (pendingRedisDelta.routes.size < 120 || pendingRedisDelta.routes.has(routeKey)) {
+      let rDelta = pendingRedisDelta.routes.get(routeKey);
+      if (!rDelta) {
+        rDelta = { hits: 0, err4xx: 0, err5xx: 0, maxMs: 0 };
+        pendingRedisDelta.routes.set(routeKey, rDelta);
+      }
+      rDelta.hits += 1;
+      if (statusCode >= 500) rDelta.err5xx += 1;
+      else if (statusCode >= 400) rDelta.err4xx += 1;
+      if (roundedDuration > rDelta.maxMs) rDelta.maxMs = roundedDuration;
+    }
 
     const flowKey = matchFlowKey(method, routeKey);
     if (flowKey) {
@@ -327,6 +426,111 @@ export const runtimeMetrics = {
     } else {
       guestSyncStats.failedRuns += 1;
       guestSyncStats.lastError = info.error || "Guest order linking failed";
+    }
+  },
+
+  async getClusterMergedSnapshot() {
+    const local = this.getSnapshot();
+    try {
+      const { redisClient, isRedisConnected } = await import("../cache/redis");
+      if (!redisClient || !isRedisConnected) {
+        return local;
+      }
+
+      await flushPendingMetricsToRedis();
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      const curMin = Math.floor(nowSec / 60);
+      const curHour = Math.floor(nowSec / 3600);
+
+      const pipe = redisClient.pipeline();
+      for (let i = 0; i < 15; i += 1) {
+        pipe.hgetall(`s4r:metrics:m:${curMin - i}`);
+      }
+      pipe.hgetall(`s4r:metrics:r:${curHour}`);
+      pipe.hgetall(`s4r:metrics:r:${curHour - 1}`);
+
+      const results: any = await Promise.race([
+        pipe.exec(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 800)),
+      ]);
+
+      if (!Array.isArray(results)) return local;
+
+      let req15m = 0;
+      let e4_15m = 0;
+      let e5_15m = 0;
+      let e429_15m = 0;
+      let slow15m = 0;
+
+      for (let i = 0; i < 15; i += 1) {
+        const [err, obj] = results[i] || [];
+        if (err || !obj) continue;
+        req15m += Number(obj.req || 0);
+        e4_15m += Number(obj.e4 || 0);
+        e5_15m += Number(obj.e5 || 0);
+        e429_15m += Number(obj.e429 || 0);
+        slow15m += Number(obj.slow || 0);
+      }
+
+      const routeMerged = new Map<string, { hits: number; e4: number; e5: number; p95Ms: number }>();
+      for (const localRoute of local.topHitRoutes) {
+        routeMerged.set(localRoute.route, {
+          hits: 0,
+          e4: 0,
+          e5: 0,
+          p95Ms: localRoute.p95Ms,
+        });
+      }
+      for (const localSlow of local.slowestRoutes) {
+        const existing = routeMerged.get(localSlow.route);
+        if (existing) existing.p95Ms = Math.max(existing.p95Ms, localSlow.p95Ms);
+      }
+
+      for (const idx of [15, 16]) {
+        const [err, obj] = results[idx] || [];
+        if (err || !obj) continue;
+        for (const [field, val] of Object.entries(obj)) {
+          const sep = field.lastIndexOf("|");
+          if (sep <= 0) continue;
+          const rKey = field.slice(0, sep);
+          const metric = field.slice(sep + 1);
+          const num = Number(val || 0);
+          let entry = routeMerged.get(rKey);
+          if (!entry) {
+            entry = { hits: 0, e4: 0, e5: 0, p95Ms: 0 };
+            routeMerged.set(rKey, entry);
+          }
+          if (metric === "h") entry.hits += num;
+          else if (metric === "4") entry.e4 += num;
+          else if (metric === "5") entry.e5 += num;
+        }
+      }
+
+      const mergedTopHits = Array.from(routeMerged.entries())
+        .map(([route, v]) => ({
+          route,
+          hits: v.hits,
+          p95Ms: v.p95Ms,
+          errors4xx: v.e4,
+          errors5xx: v.e5,
+        }))
+        .filter((r) => r.hits > 0)
+        .sort((a, b) => b.hits - a.hits)
+        .slice(0, 5);
+
+      return {
+        ...local,
+        requestsLast15m: Math.max(local.requestsLast15m, req15m),
+        rpm15m: Math.round((Math.max(local.requestsLast15m, req15m) / 15) * 10) / 10,
+        error4xxLast15m: Math.max(local.error4xxLast15m, e4_15m),
+        error5xxLast15m: Math.max(local.error5xxLast15m, e5_15m),
+        rateLimited429Last15m: Math.max(local.rateLimited429Last15m, e429_15m),
+        slowRequestsLast1h: Math.max(local.slowRequestsLast1h, slow15m),
+        topHitRoutes: mergedTopHits.length > 0 ? mergedTopHits : local.topHitRoutes,
+      };
+    } catch {
+      return local;
     }
   },
 };

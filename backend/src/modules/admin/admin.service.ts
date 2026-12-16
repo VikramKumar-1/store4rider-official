@@ -1081,7 +1081,7 @@ export class AdminService {
 
     // 5. Runtime Traffic, Host Disk, Event Loop, & BullMQ Queues (all non-blocking, zero DB writes)
     const { runtimeMetrics } = await import("../../core/utils/runtimeMetrics");
-    const runtimeSnap = runtimeMetrics.getSnapshot();
+    const runtimeSnap = await runtimeMetrics.getClusterMergedSnapshot();
     const mem = process.memoryUsage();
 
     let diskTotalGb: number | null = null;

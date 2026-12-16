@@ -417,26 +417,32 @@ export function SystemHealthTab({ report, isLoading }: SystemHealthTabProps) {
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 text-[10px] uppercase text-slate-400 font-semibold">
-                        <th className="py-1.5 pr-3">Most-Hit APIs (Spike / Attack Watch, 1h)</th>
-                        <th className="py-1.5 px-2">Total Hits</th>
+                        <th className="py-1.5 pr-3">Most-Hit APIs (Spike / Attack Watch, Last 1h)</th>
+                        <th className="py-1.5 px-2">1h Hits (Rate)</th>
                         <th className="py-1.5 px-2">Speed (p95)</th>
                         <th className="py-1.5 pl-2">Errors (4xx / 5xx)</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 font-mono text-[11px]">
-                      {report.traffic.topHitRoutes.map((r) => (
-                        <tr key={`hit-${r.route}`}>
-                          <td className="py-1.5 pr-3 text-slate-700 truncate max-w-[260px]">{r.route}</td>
-                          <td className="py-1.5 px-2 font-semibold text-slate-900">{r.hits}</td>
-                          <td className="py-1.5 px-2 text-slate-600">{r.p95Ms} ms</td>
-                          <td className="py-1.5 pl-2 text-slate-600">
-                            {r.errors4xx} /{" "}
-                            <span className={r.errors5xx > 0 ? "text-red-600 font-semibold" : ""}>
-                              {r.errors5xx}
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
+                      {report.traffic.topHitRoutes.map((r) => {
+                        const perMin = Math.round((r.hits / 60) * 10) / 10;
+                        return (
+                          <tr key={`hit-${r.route}`}>
+                            <td className="py-1.5 pr-3 text-slate-700 truncate max-w-[260px]">{r.route}</td>
+                            <td className="py-1.5 px-2 font-semibold text-slate-900 whitespace-nowrap">
+                              {r.hits}{" "}
+                              <span className="font-normal text-[10px] text-slate-500">({perMin}/min)</span>
+                            </td>
+                            <td className="py-1.5 px-2 text-slate-600">{r.p95Ms} ms</td>
+                            <td className="py-1.5 pl-2 text-slate-600">
+                              {r.errors4xx} /{" "}
+                              <span className={r.errors5xx > 0 ? "text-red-600 font-semibold" : ""}>
+                                {r.errors5xx}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
