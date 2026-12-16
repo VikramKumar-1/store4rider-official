@@ -666,28 +666,28 @@ export function SystemHealthTab({ report, isLoading }: SystemHealthTabProps) {
         </div>
       )}
 
-      {/* Slow MongoDB Collections / Queries (>= 200ms, Last 1h) */}
+      {/* Database Table Activity & Slow Queries (Zero DB Bloat) */}
       {report.dbQueries && (
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="flex items-center justify-between mb-3">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+          <div className="flex items-center justify-between">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
               <Database className="w-4 h-4 text-slate-500" />
-              Slow Database Tables (&ge; 200ms, Last 1h)
+              Database Tables Speed &amp; Load
             </h3>
             <span className="text-[11px] font-mono text-slate-500">
-              Total slow queries: {report.dbQueries.slowQueriesLast1h}
+              Slow (&ge; 200ms, 1h): {report.dbQueries.slowQueriesLast1h}
             </span>
           </div>
           {report.dbQueries.slowestQueries.length === 0 ? (
             <p className="text-xs text-emerald-700 bg-emerald-50/70 border border-emerald-200 rounded-lg px-3 py-2">
-              No slow MongoDB queries (&ge; 200ms) detected in the last hour.
+              All database queries are fast (&lt; 200ms) — no slow table bottlenecks in the last hour.
             </p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 text-[10px] uppercase text-slate-400 font-semibold">
-                    <th className="py-1.5 pr-3">Collection.Operation</th>
+                    <th className="py-1.5 pr-3">Slow Table.Query (&ge; 200ms)</th>
                     <th className="py-1.5 px-2">Slow Hits</th>
                     <th className="py-1.5 px-2">Avg</th>
                     <th className="py-1.5 pl-2">Max</th>
@@ -700,6 +700,31 @@ export function SystemHealthTab({ report, isLoading }: SystemHealthTabProps) {
                       <td className="py-1.5 px-2 text-slate-600">{q.hits}</td>
                       <td className="py-1.5 px-2 text-slate-600">{q.avgMs} ms</td>
                       <td className="py-1.5 pl-2 font-semibold text-amber-700">{q.maxMs} ms</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {report.dbQueries.activeTables && report.dbQueries.activeTables.length > 0 && (
+            <div className="overflow-x-auto pt-1">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[10px] uppercase text-slate-400 font-semibold">
+                    <th className="py-1.5 pr-3">Most Active Tables (Since Boot)</th>
+                    <th className="py-1.5 px-2">Queries</th>
+                    <th className="py-1.5 px-2">Avg Speed</th>
+                    <th className="py-1.5 pl-2">Max</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 font-mono text-[11px]">
+                  {report.dbQueries.activeTables.map((q) => (
+                    <tr key={`active-${q.target}`}>
+                      <td className="py-1.5 pr-3 text-slate-700">{q.target}</td>
+                      <td className="py-1.5 px-2 font-semibold text-slate-900">{q.hits}</td>
+                      <td className="py-1.5 px-2 text-emerald-700">{q.avgMs} ms</td>
+                      <td className="py-1.5 pl-2 text-slate-600">{q.maxMs} ms</td>
                     </tr>
                   ))}
                 </tbody>

@@ -49,6 +49,7 @@ const slowDbSamples: SlowDbSample[] = [];
 let inFlightRequests = 0;
 
 const flowStats: Record<string, FlowRouteStats> = {};
+const dbTableStats: Record<string, { hits: number; maxMs: number; totalMs: number }> = {};
 const guestSyncStats = {
   successRuns: 0,
   failedRuns: 0,
@@ -172,6 +173,22 @@ export const runtimeMetrics = {
     }
   },
 
+  recordDbCommand(collection: string, operation: string, durationMs: number): void {
+    const cleanCollection = (collection || "unknown").replace(/[^a-zA-Z0-9_.-]/g, "");
+    const cleanOp = (operation || "query").replace(/[^a-zA-Z0-9_.-]/g, "");
+    const target = `${cleanCollection}.${cleanOp}`;
+    let bucket = dbTableStats[target];
+    if (!bucket) {
+      if (Object.keys(dbTableStats).length >= 60) return;
+      bucket = { hits: 0, maxMs: 0, totalMs: 0 };
+      dbTableStats[target] = bucket;
+    }
+    const ms = Math.max(0, Math.round(durationMs));
+    bucket.hits += 1;
+    bucket.totalMs += ms;
+    if (ms > bucket.maxMs) bucket.maxMs = ms;
+  },
+
   getSnapshot() {
     const now = Date.now();
     const cutoff1h = now - ONE_HOUR_MS;
@@ -269,6 +286,16 @@ export const runtimeMetrics = {
       .sort((a, b) => b.maxMs - a.maxMs)
       .slice(0, 5);
 
+    const activeDbTables = Object.entries(dbTableStats)
+      .map(([target, agg]) => ({
+        target,
+        hits: agg.hits,
+        maxMs: agg.maxMs,
+        avgMs: Math.round(agg.totalMs / agg.hits),
+      }))
+      .sort((a, b) => b.hits - a.hits)
+      .slice(0, 6);
+
     return {
       inFlightRequests,
       requestsLast15m,
@@ -284,6 +311,7 @@ export const runtimeMetrics = {
       topHitRoutes,
       slowDbQueriesLast1h: slowDbSamples.length,
       slowestDbQueries,
+      activeDbTables,
       eventLoopLagMs,
       crons: { ...cronRuns },
       flows: { ...flowStats },

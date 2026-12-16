@@ -113,6 +113,7 @@ export async function connectToDatabase() {
             if (!meta) return;
             inflightCmds.delete(ev.requestId);
             const durationMs = Number(ev.duration || 0);
+            runtimeMetrics.recordDbCommand(meta.collection, meta.operation, durationMs);
             if (durationMs >= 200) {
               runtimeMetrics.recordSlowDbQuery(meta.collection, meta.operation, durationMs);
               if (durationMs >= 500) {

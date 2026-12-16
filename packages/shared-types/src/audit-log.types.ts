@@ -156,6 +156,12 @@ export interface ISystemHealthReport {
       maxMs: number;
       avgMs: number;
     }>;
+    activeTables?: Array<{
+      target: string;
+      hits: number;
+      maxMs: number;
+      avgMs: number;
+    }>;
   };
 }
 

@@ -1206,6 +1206,7 @@ export class AdminService {
       dbQueries: {
         slowQueriesLast1h: runtimeSnap.slowDbQueriesLast1h,
         slowestQueries: runtimeSnap.slowestDbQueries,
+        activeTables: runtimeSnap.activeDbTables,
       },
     };
   }
