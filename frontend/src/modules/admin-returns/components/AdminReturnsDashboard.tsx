@@ -39,14 +39,14 @@ export const AdminReturnsDashboard = () => {
   };
 
   return (
-    <div className="p-6 bg-white rounded shadow-sm">
+    <div className="p-6 admin-clay-card rounded-2xl">
       <div className="flex justify-between items-center mb-6">
-        <h1 className="text-2xl font-bold text-gray-800">Returns & QC Dashboard</h1>
+        <h1 className="text-2xl font-semibold text-zinc-950 tracking-[-0.025em]">Returns &amp; QC Dashboard</h1>
         
         <select 
           value={statusFilter} 
           onChange={(e) => setStatusFilter(e.target.value)}
-          className="border rounded p-2"
+          className="border border-black/[0.09] bg-white rounded-xl px-3 py-2 text-xs font-medium text-zinc-800"
         >
           <option value="">All Statuses</option>
           <option value="reached_facility">Reached Facility (Needs Scan)</option>

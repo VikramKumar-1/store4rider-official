@@ -8,6 +8,7 @@ import {
   publishPaymentWindowResult,
   isManagedGatewayWindow,
 } from "@/core/utils/paymentSubmit";
+import { reportCheckoutClientError } from "@/core/utils/checkoutTelemetry";
 
 export const CheckoutCallbackModule = () => {
   const searchParams = useSearchParams();
@@ -20,6 +21,7 @@ export const CheckoutCallbackModule = () => {
   
   const [countdown, setCountdown] = useState(5);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const reportedCallbackFailureRef = useRef(false);
 
   const isCancelled = status === "cancel" || status === "cancelled";
   const isFailed = status === "failed" || status === "failure";
@@ -44,6 +46,16 @@ export const CheckoutCallbackModule = () => {
       orderId: orderId || undefined,
       guestToken: guestToken || undefined,
     });
+    if ((isFailed || (!isSuccess && !isCancelled && !isVerifying && !orderId)) && !reportedCallbackFailureRef.current) {
+      reportedCallbackFailureRef.current = true;
+      reportCheckoutClientError({
+        step: "verify_payment",
+        orderNumber: orderId || undefined,
+        errorMessage: orderId
+          ? `Post-redirect payment callback returned status=${status || "unknown"}`
+          : "Post-redirect payment callback landed without orderId",
+      });
+    }
     if (isManagedGatewayWindow()) {
       const closeTimer = setTimeout(() => {
         try {

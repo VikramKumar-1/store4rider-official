@@ -216,5 +216,30 @@ export async function adminRouter(req: NextRequest, routePath: string[]): Promis
     return await AdminController.getSystemHealth();
   }
 
+/**
+ * @swagger
+ * /api/v1/admin/live-flows:
+ *   get:
+ *     summary: Live end-to-end health of Cart, Checkout, Payment, Login, and Register flows
+ *     tags:
+ *       - Admin
+ *     security:
+ *       - bearerAuth: []
+ *       - cookieAuth: []
+ *     responses:
+ *       200:
+ *         description: Live flows report returned
+ *       401:
+ *         description: Unauthorized
+ *       403:
+ *         description: Admin access required
+ */
+  if (method === "GET" && pathLen === 1 && routePath[0] === "live-flows") {
+    const userId = await extractVerifiedAdminFromAuth(req);
+    const { checkAdmin } = await import("../../core/middlewares/admin");
+    await checkAdmin(userId, UserService.getRole);
+    return await AdminController.getLiveFlows(req);
+  }
+
   return null;
 }

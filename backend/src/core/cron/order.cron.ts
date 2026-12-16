@@ -1,13 +1,16 @@
 import cron from "node-cron";
 import { OrderService } from "../../modules/order/order.service";
 import { logger } from "../utils/logger";
+import { runtimeMetrics } from "../utils/runtimeMetrics";
 
 export function initCronJobs() {
   // 0. Run every 2 minutes to reconcile recent pending_payment orders & exchange fees (90s–30m old) via S2S
   cron.schedule("*/2 * * * *", async () => {
     try {
       await OrderService.reconcileRecentPendingPayments();
-    } catch (error) {
+      runtimeMetrics.recordCronRun("reconcile2m", { ok: true, summary: "Synced recent pending payments" });
+    } catch (error: any) {
+      runtimeMetrics.recordCronRun("reconcile2m", { ok: false, summary: error?.message || "Failed" });
       logger.error("Failed to run fast pending-payment reconciliation cron job", error);
     }
   });
@@ -17,8 +20,10 @@ export function initCronJobs() {
     logger.info("Running cleanup & S2S reconciliation cron job for stale pending orders...");
     try {
       const count = await OrderService.cleanupAbandonedOrders();
+      runtimeMetrics.recordCronRun("reconcile30m", { ok: true, summary: `Expired ${count} unpaid order(s)` });
       logger.info(`Cron Job Complete: Expired ${count} stale unconfirmed orders after S2S reconciliation.`);
-    } catch (error) {
+    } catch (error: any) {
+      runtimeMetrics.recordCronRun("reconcile30m", { ok: false, summary: error?.message || "Failed" });
       logger.error("Failed to run order cleanup cron job", error);
     }
 
@@ -35,10 +40,15 @@ export function initCronJobs() {
     logger.info("Running daily EOD settlement reconciliation cron job...");
     try {
       const metrics = await OrderService.reconcileDailySettlements();
+      runtimeMetrics.recordCronRun("reconcileEod", {
+        ok: true,
+        summary: `Checked ${metrics.checked}, recovered ${metrics.lateRecovered}`,
+      });
       logger.info(
         `Daily EOD Reconciliation Complete: checked=${metrics.checked}, lateRecovered=${metrics.lateRecovered}, pendingManualRefunds=${metrics.pendingManualRefunds}`
       );
-    } catch (error) {
+    } catch (error: any) {
+      runtimeMetrics.recordCronRun("reconcileEod", { ok: false, summary: error?.message || "Failed" });
       logger.error("Failed to run daily EOD settlement reconciliation cron job", error);
     }
   });

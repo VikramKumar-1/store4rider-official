@@ -377,21 +377,24 @@ export function AdminSidebar() {
   const roleBadge = getRoleBadge(user?.role);
 
   return (
-    <aside className="w-64 shrink-0 bg-slate-900 text-white min-h-screen flex flex-col shadow-xl z-10">
-      <div className="p-6 border-b border-slate-800 flex items-center">
-        <Link href={user?.role === "logistic" ? "/admin/shipping" : "/admin"} className="hover:opacity-80 transition-opacity block w-full relative h-10">
+    <aside className="w-64 shrink-0 bg-[#0B0B0D] text-zinc-100 min-h-screen flex flex-col border-r border-white/[0.07] z-10 select-none">
+      <div className="px-5 py-4 border-b border-white/[0.07] flex items-center">
+        <Link
+          href={user?.role === "logistic" ? "/admin/shipping" : "/admin"}
+          className="hover:opacity-90 transition-opacity flex items-center justify-center w-full relative h-10 rounded-xl bg-white/[0.04] border border-white/[0.07] px-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+        >
           <Image
             src="/Store4riders-Logo.webp"
             alt="Store4Riders"
             fill
             sizes="200px"
-            className="object-contain rounded"
+            className="object-contain p-1.5"
             priority
           />
         </Link>
       </div>
       
-      <nav className="flex-1 p-4 space-y-1.5 overflow-y-auto">
+      <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto scrollbar-thin">
         {filteredNavItems.map((item) => {
           // If item has sub-items (like Orders, Blog, Homepage or Users)
           if (item.subItems) {
@@ -406,25 +409,25 @@ export function AdminSidebar() {
                 <button
                   type="button"
                   onClick={() => toggleMenu(item.name)}
-                  className={`w-full flex items-center justify-between px-4 py-3 rounded-lg transition-all ${
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-colors duration-200 ease-out ${
                     isSubActive
-                      ? "bg-slate-800/80 text-white font-semibold"
-                      : "text-slate-400 hover:bg-slate-800 hover:text-white"
+                      ? "bg-white/[0.07] text-white font-medium border border-white/[0.07]"
+                      : "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100 border border-transparent"
                   }`}
                 >
-                  <div className="flex items-center space-x-3">
-                    <item.icon size={20} className={isSubActive ? "text-brand" : "text-slate-400"} />
+                  <div className="flex items-center space-x-2.5">
+                    <item.icon size={16} className={isSubActive ? "text-emerald-400" : "text-zinc-500"} />
                     <span>{item.name}</span>
                   </div>
                   {isOpen ? (
-                    <ChevronDown size={16} className="text-slate-400" />
+                    <ChevronDown size={14} className="text-zinc-500" />
                   ) : (
-                    <ChevronRight size={16} className="text-slate-400" />
+                    <ChevronRight size={14} className="text-zinc-500" />
                   )}
                 </button>
 
                 {isOpen && (
-                  <div className="pl-4 pr-1 py-1 space-y-1 border-l-2 border-slate-800 ml-5">
+                  <div className="pl-3 pr-1 py-1 space-y-0.5 border-l border-white/[0.08] ml-4">
                     {item.subItems.map((sub) => {
                       const isChildActive = isSidebarLinkActive(
                         sub.href,
@@ -437,13 +440,13 @@ export function AdminSidebar() {
                         <Link
                           key={sub.name}
                           href={sub.href}
-                          className={`flex items-center space-x-3 px-3 py-2 rounded-md text-sm transition-all ${
+                          className={`flex items-center space-x-2.5 px-3 py-2 rounded-lg text-[13.5px] border transition-colors duration-200 ease-out ${
                             isChildActive
-                              ? "bg-brand text-white font-semibold shadow-sm"
-                              : "text-slate-400 hover:bg-slate-800 hover:text-white"
+                              ? "bg-brand text-white font-medium border-transparent"
+                              : "text-zinc-400 border-transparent hover:bg-white/[0.06] hover:text-zinc-100"
                           }`}
                         >
-                          <sub.icon size={16} className={isChildActive ? "text-white" : "text-slate-400"} />
+                          <sub.icon size={14} className={isChildActive ? "text-white" : "text-zinc-500"} />
                           <span>{sub.name}</span>
                         </Link>
                       );
@@ -468,28 +471,28 @@ export function AdminSidebar() {
             <Link
               key={item.name}
               href={item.href!}
-              className={`flex items-center space-x-3 px-4 py-3 rounded-lg transition-all ${
+              className={`flex items-center space-x-2.5 px-3 py-2.5 rounded-xl text-sm border transition-colors duration-200 ease-out ${
                 isActive 
-                  ? "bg-brand text-white font-semibold shadow-md" 
-                  : "text-slate-400 hover:bg-slate-800 hover:text-white"
+                  ? "bg-brand text-white font-medium border-transparent" 
+                  : "text-zinc-400 border-transparent hover:bg-white/[0.06] hover:text-zinc-100"
               }`}
             >
-              <item.icon size={20} className={isActive ? "text-white" : "text-slate-400"} />
+              <item.icon size={16} className={isActive ? "text-white" : "text-zinc-500"} />
               <span>{item.name}</span>
             </Link>
           );
         })}
       </nav>
 
-      <div className="p-4 border-t border-slate-800">
-        <div className="flex items-center px-2 py-3 mb-2">
-          <div className="w-9 h-9 rounded-full bg-brand flex items-center justify-center text-sm font-bold mr-3 shrink-0">
+      <div className="p-3 border-t border-white/[0.07]">
+        <div className="flex items-center px-2.5 py-2.5 mb-2 rounded-xl bg-white/[0.04] border border-white/[0.07]">
+          <div className="w-8 h-8 rounded-lg bg-zinc-800 border border-white/10 text-zinc-100 flex items-center justify-center text-xs font-semibold mr-2.5 shrink-0">
             {user?.firstName?.[0] || "A"}
           </div>
           <div className="flex flex-col min-w-0 flex-1">
-            <span className="text-sm font-semibold truncate text-white">{user?.firstName} {user?.lastName}</span>
-            <div className="mt-1">
-              <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${roleBadge.className}`}>
+            <span className="text-sm font-medium truncate text-zinc-100">{user?.firstName} {user?.lastName}</span>
+            <div className="mt-0.5">
+              <span className={`inline-block px-1.5 py-0.5 rounded-md text-[9.5px] font-semibold uppercase tracking-wider ${roleBadge.className}`}>
                 {roleBadge.label}
               </span>
             </div>
@@ -497,10 +500,10 @@ export function AdminSidebar() {
         </div>
         <button
           onClick={handleLogout}
-          className="w-full flex items-center space-x-3 px-4 py-2 rounded-lg text-red-400 hover:bg-red-500/10 transition-colors"
+          className="w-full flex items-center space-x-2.5 px-3 py-2 rounded-xl text-zinc-400 hover:text-red-400 hover:bg-red-500/10 transition-colors text-[13px]"
         >
-          <LogOut size={18} />
-          <span className="font-medium text-sm">Logout</span>
+          <LogOut size={15} />
+          <span className="font-medium">Logout</span>
         </button>
       </div>
     </aside>

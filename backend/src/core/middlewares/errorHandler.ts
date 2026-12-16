@@ -23,8 +23,10 @@ function isInfrastructureError(error: unknown): boolean {
 
 export const errorHandler = (error: unknown): NextResponse => {
   if (error instanceof AppError) {
-    if (error.statusCode === 500) {
-      logger.error("AppError (500):", error.message);
+    if (error.statusCode >= 500) {
+      logger.error({ event: "app.error", statusCode: error.statusCode, error: error.message }, `AppError (${error.statusCode}): ${error.message}`);
+    } else if (error.statusCode >= 400 && error.statusCode !== 404 && error.statusCode !== 401) {
+      logger.warn({ event: "app.client_error", statusCode: error.statusCode, error: error.message }, `AppError (${error.statusCode}): ${error.message}`);
     }
     const retryAfterSeconds = (error as { retryAfterSeconds?: number }).retryAfterSeconds;
     if (error.statusCode === 429 && typeof retryAfterSeconds === "number" && retryAfterSeconds > 0) {

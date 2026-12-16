@@ -38,18 +38,18 @@ export function AdminLayout({ children }: { children: ReactNode }) {
   const isDashboardRoute = pathname === "/admin" || KNOWN_DASHBOARD_ROUTES.some((route) => pathname.startsWith(route));
 
   if (!isDashboardRoute) {
-    return <main className="min-h-screen bg-slate-50">{children}</main>;
+    return <main className="min-h-screen bg-[#09090b]">{children}</main>;
   }
 
   return (
     <AdminAuthGuard>
       <AdminLiveStreamSubscriber />
-      <div className="fixed inset-0 flex overflow-hidden bg-slate-50 font-sans">
-        <Suspense fallback={<aside className="w-64 bg-slate-900 shrink-0" />}>
+      <div className="admin-shell fixed inset-0 flex overflow-hidden font-sans antialiased">
+        <Suspense fallback={<aside className="w-64 bg-[#0B0B0D] border-r border-white/[0.07] shrink-0" />}>
           <AdminSidebar />
         </Suspense>
-        <main className="flex-1 min-w-0 h-full overflow-y-auto overflow-x-auto p-3 sm:p-4 lg:p-5 xl:p-6 overscroll-contain">
-          <Suspense fallback={<div className="p-6 text-xs text-slate-400">Loading Console...</div>}>
+        <main className="flex-1 min-w-0 h-full overflow-y-auto overflow-x-auto p-3 sm:p-4 lg:p-5 xl:p-6 overscroll-contain scrollbar-thin">
+          <Suspense fallback={<div className="p-6 text-xs text-zinc-500 font-medium">Loading Console...</div>}>
             {children}
           </Suspense>
         </main>

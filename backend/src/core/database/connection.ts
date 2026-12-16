@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import dns from "node:dns";
 import { logger } from "../utils/logger";
+import { runtimeMetrics } from "../utils/runtimeMetrics";
 
 // Export transaction helpers
 export { supportsTransactions, withTransactionSafe } from "./transaction";
@@ -75,6 +76,7 @@ export async function connectToDatabase() {
       heartbeatFrequencyMS: 10000,
       serverSelectionTimeoutMS: 10000,
       socketTimeoutMS: 45000,
+      ...(process.env.NODE_ENV !== "test" ? { monitorCommands: true } : {}),
     };
 
     if (!cached.listenersBound) {
@@ -90,6 +92,58 @@ export async function connectToDatabase() {
     logger.info("Connecting to MongoDB...");
     cached.promise = mongoose.connect(uri, opts).then((mongooseInstance) => {
       logger.info("Successfully connected to MongoDB");
+
+      // Attach lightweight MongoDB slow-query monitor (>= 200ms) once per connection
+      if (process.env.NODE_ENV !== "test" && !cached.commandListenersBound) {
+        try {
+          const client = mongooseInstance.connection.getClient();
+          const inflightCmds = new Map<number, { collection: string; operation: string }>();
+          const IGNORED_CMDS = new Set(["ping", "hello", "ismaster", "isMaster", "saslStart", "saslContinue", "endSessions"]);
+
+          client.on("commandStarted", (ev: any) => {
+            if (!ev || IGNORED_CMDS.has(ev.commandName)) return;
+            const colVal = ev.command?.[ev.commandName];
+            const collection = typeof colVal === "string" ? colVal : "db";
+            if (inflightCmds.size > 500) inflightCmds.clear();
+            inflightCmds.set(ev.requestId, { collection, operation: ev.commandName });
+          });
+
+          client.on("commandSucceeded", (ev: any) => {
+            const meta = inflightCmds.get(ev.requestId);
+            if (!meta) return;
+            inflightCmds.delete(ev.requestId);
+            const durationMs = Number(ev.duration || 0);
+            if (durationMs >= 200) {
+              runtimeMetrics.recordSlowDbQuery(meta.collection, meta.operation, durationMs);
+              if (durationMs >= 500) {
+                logger.warn(
+                  {
+                    event: "db.slow_query",
+                    collection: meta.collection,
+                    operation: meta.operation,
+                    durationMs: Math.round(durationMs),
+                  },
+                  `Slow MongoDB query: ${meta.collection}.${meta.operation} (${Math.round(durationMs)}ms)`
+                );
+              }
+            }
+          });
+
+          client.on("commandFailed", (ev: any) => {
+            const meta = inflightCmds.get(ev.requestId);
+            if (!meta) return;
+            inflightCmds.delete(ev.requestId);
+            const durationMs = Number(ev.duration || 0);
+            if (durationMs >= 200) {
+              runtimeMetrics.recordSlowDbQuery(meta.collection, `${meta.operation}_failed`, durationMs);
+            }
+          });
+
+          cached.commandListenersBound = true;
+        } catch {
+          // Non-critical; ignore if driver client events unavailable
+        }
+      }
 
       // Initialize Background Workers and Cron Jobs asynchronously so the first HTTP request is never blocked
       if (process.env.NODE_ENV !== "test" && !isServerless && !cached.workersInitialized) {

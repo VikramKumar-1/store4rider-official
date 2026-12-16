@@ -15,49 +15,48 @@ export const AdminShippingDashboard = () => {
     <div className="flex flex-col gap-6">
       
       {/* Top Shipping Portal Header & Tab Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-3 border-b border-zinc-200/80">
         <div>
-          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight uppercase">
+          <h1 className="text-xl sm:text-2xl font-bold text-zinc-950 tracking-[-0.025em]">
             Logistics &amp; Courier Fulfillment
           </h1>
-
         </div>
 
         {/* Tab Navigation */}
-        <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-xl w-fit">
+        <div className="inline-flex items-center gap-1 bg-white border border-zinc-200/80 p-1 rounded-xl w-fit shadow-[0_2px_6px_-1px_rgba(15,23,42,0.04)]">
           <button
             onClick={() => setActiveTab("intake")}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer ${
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold tracking-tight flex items-center gap-2 transition-colors cursor-pointer ${
               activeTab === "intake"
-                ? "bg-white text-slate-900 shadow-sm"
-                : "text-slate-600 hover:text-slate-900"
+                ? "bg-zinc-900 text-white"
+                : "text-zinc-600 hover:text-zinc-950 hover:bg-zinc-50"
             }`}
           >
-            <TruckIcon className="w-4 h-4 text-brand" />
+            <TruckIcon className={`w-4 h-4 ${activeTab === "intake" ? "text-white" : "text-zinc-500"}`} />
             <span>Orders to Dispatch</span>
           </button>
           
           <button
             onClick={() => setActiveTab("shipments")}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer ${
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold tracking-tight flex items-center gap-2 transition-colors cursor-pointer ${
               activeTab === "shipments"
-                ? "bg-white text-slate-900 shadow-sm"
-                : "text-slate-600 hover:text-slate-900"
+                ? "bg-zinc-900 text-white"
+                : "text-zinc-600 hover:text-zinc-950 hover:bg-zinc-50"
             }`}
           >
-            <TableCellsIcon className="w-4 h-4 text-slate-600" />
+            <TableCellsIcon className={`w-4 h-4 ${activeTab === "shipments" ? "text-white" : "text-zinc-500"}`} />
             <span>Carrier Shipments</span>
           </button>
 
           <button
             onClick={() => setActiveTab("warehouses")}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer ${
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold tracking-tight flex items-center gap-2 transition-colors cursor-pointer ${
               activeTab === "warehouses"
-                ? "bg-white text-slate-900 shadow-sm"
-                : "text-slate-600 hover:text-slate-900"
+                ? "bg-zinc-900 text-white"
+                : "text-zinc-600 hover:text-zinc-950 hover:bg-zinc-50"
             }`}
           >
-            <BuildingStorefrontIcon className="w-4 h-4 text-orange-600" />
+            <BuildingStorefrontIcon className={`w-4 h-4 ${activeTab === "warehouses" ? "text-white" : "text-zinc-500"}`} />
             <span>Pickup Warehouses</span>
           </button>
         </div>
@@ -75,28 +74,28 @@ export const AdminShippingDashboard = () => {
         <div className="flex flex-col gap-4 animate-in fade-in duration-200">
           
           {/* Quick Carrier Operational Metrics */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <div className="bg-white p-3 border border-slate-200 shadow-sm rounded-xl flex flex-col">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Pending Fulfillment</span>
-              <span className="text-xl sm:text-2xl font-black text-slate-900 mt-1 font-mono">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
+            <div className="admin-clay-card admin-clay-card-interactive p-4 rounded-2xl flex flex-col">
+              <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">Pending Fulfillment</span>
+              <span className="text-xl sm:text-2xl font-semibold text-zinc-950 mt-1.5 font-mono tabular-nums">
                 {isLoading ? "..." : stats?.overallPipeline?.pendingPackingTotal ?? stats?.overallPipeline?.pendingPacking ?? 0}
               </span>
             </div>
-            <div className="bg-white p-3 border border-slate-200 shadow-sm rounded-xl flex flex-col">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">In Transit</span>
-              <span className="text-xl sm:text-2xl font-black text-blue-600 mt-1 font-mono">
+            <div className="admin-clay-card admin-clay-card-interactive p-4 rounded-2xl flex flex-col">
+              <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">In Transit</span>
+              <span className="text-xl sm:text-2xl font-semibold text-sky-600 mt-1.5 font-mono tabular-nums">
                 {isLoading ? "..." : stats?.overallPipeline?.inTransitTotal ?? stats?.overallPipeline?.inTransit ?? 0}
               </span>
             </div>
-            <div className="bg-white p-3 border border-slate-200 shadow-sm rounded-xl flex flex-col">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Delivered Today</span>
-              <span className="text-xl sm:text-2xl font-black text-emerald-600 mt-1 font-mono">
+            <div className="admin-clay-card admin-clay-card-interactive p-4 rounded-2xl flex flex-col">
+              <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">Delivered Today</span>
+              <span className="text-xl sm:text-2xl font-semibold text-emerald-600 mt-1.5 font-mono tabular-nums">
                 {isLoading ? "..." : stats?.overallPipeline?.deliveredTodayTotal ?? stats?.overallPipeline?.deliveredToday ?? 0}
               </span>
             </div>
-            <div className="bg-white p-3 border border-slate-200 shadow-sm rounded-xl flex flex-col">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">NDR / Exceptions</span>
-              <span className="text-xl sm:text-2xl font-black text-rose-600 mt-1 font-mono">
+            <div className="admin-clay-card admin-clay-card-interactive p-4 rounded-2xl flex flex-col">
+              <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">NDR / Exceptions</span>
+              <span className="text-xl sm:text-2xl font-semibold text-rose-600 mt-1.5 font-mono tabular-nums">
                 {isLoading ? "..." : stats?.overallPipeline?.exceptionsTotal ?? stats?.overallPipeline?.exceptions ?? 0}
               </span>
             </div>

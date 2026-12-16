@@ -19,7 +19,7 @@ import {
   Banknote,
   Eye
 } from "lucide-react";
-import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip } from "recharts";
+import { ResponsiveContainer, AreaChart, Area, CartesianGrid, XAxis, YAxis, Tooltip } from "recharts";
 import { useAdminStats, useAdminRevenueChart, useAdminRecentOrders } from "@/core/hooks/useAdminDashboard";
 import { formatPrice } from "@store4riders/shared-utils";
 import { useAuthStore } from "@/stores/useAuthStore";
@@ -86,25 +86,25 @@ export function AdminDashboard() {
 
   const getStatusColor = (status?: string) => {
     switch (status?.toLowerCase()) {
-      case "delivered": return "bg-emerald-100 text-emerald-800 border-emerald-200";
-      case "shipped": return "bg-blue-100 text-blue-800 border-blue-200";
-      case "packed": return "bg-indigo-100 text-indigo-800 border-indigo-200";
-      case "processing": case "confirmed": return "bg-amber-100 text-amber-800 border-amber-200";
-      case "cancelled": case "failed": return "bg-red-100 text-red-800 border-red-200";
-      default: return "bg-slate-100 text-slate-800 border-slate-200";
+      case "delivered": return "bg-emerald-50/90 text-emerald-700 border-emerald-200/80";
+      case "shipped": return "bg-sky-50/90 text-sky-700 border-sky-200/80";
+      case "packed": return "bg-indigo-50/90 text-indigo-700 border-indigo-200/80";
+      case "processing": case "confirmed": return "bg-amber-50/90 text-amber-700 border-amber-200/80";
+      case "cancelled": case "failed": return "bg-rose-50/90 text-rose-700 border-rose-200/80";
+      default: return "bg-zinc-100 text-zinc-700 border-zinc-200/80";
     }
   };
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-300">
+    <div className="space-y-6">
       
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
+          <h1 className="text-2xl sm:text-[28px] font-bold text-zinc-950 tracking-[-0.025em]">
             Store Overview &amp; Analytics
           </h1>
-          <p className="text-slate-500 text-xs sm:text-sm mt-0.5">
+          <p className="text-zinc-600 text-xs sm:text-sm font-medium mt-1">
             Real-time financial performance, recent orders, and customer activity.
           </p>
         </div>
@@ -112,14 +112,14 @@ export function AdminDashboard() {
         <div className="flex items-center gap-2.5">
           <Link
             href="/admin/shipping"
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs sm:text-sm shadow-sm transition-colors"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-zinc-200/90 bg-white hover:bg-zinc-50 text-zinc-800 font-semibold text-xs sm:text-[13px] shadow-[0_2px_6px_-1px_rgba(15,23,42,0.04)] transition-colors"
           >
-            <Truck className="w-4 h-4 text-brand" />
+            <Truck className="w-4 h-4 text-[#4452F6]" />
             <span>Shipping &amp; Fulfillment</span>
           </Link>
           <Link
             href="/admin/orders"
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand hover:bg-brand/90 text-white font-bold text-xs sm:text-sm shadow-sm transition-colors"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#4452F6] hover:bg-[#3745E5] text-white font-semibold text-xs sm:text-[13px] shadow-[0_4px_12px_-2px_rgba(68,82,246,0.35)] transition-colors"
           >
             <ShoppingBag className="w-4 h-4" />
             <span>All Orders</span>
@@ -127,98 +127,136 @@ export function AdminDashboard() {
         </div>
       </div>
 
-      {/* 4 Core Financial & Store KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+      {/* 4 Core Financial & Store KPI Cards — Silky Indigo-Violet Hero Revenue Card + Crisp White Bento Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard
           title="Total Store Revenue"
           value={statsLoading ? "..." : formatPrice(stats?.totalRevenue || 0)}
-          icon={<IndianRupee className="w-5 h-5 text-emerald-600" />}
-          trend="All completed & active orders"
-          trendUp={true}
-          bgClass="bg-emerald-50"
+          icon={<IndianRupee className="w-4 h-4 text-[#7438F5]" />}
+          badge="Revenue"
+          isHero={true}
+          badgeClass="bg-white/20 text-white border border-white/25"
         />
         <KpiCard
           title="Total Placed Orders"
           value={statsLoading ? "..." : (stats?.totalOrders || 0).toLocaleString()}
-          icon={<ShoppingBag className="w-5 h-5 text-blue-600" />}
-          trend="Lifetime commercial orders"
-          trendUp={true}
-          bgClass="bg-blue-50"
+          icon={<ShoppingBag className="w-4 h-4 text-zinc-700" />}
+          badge="Orders"
+          badgeClass="bg-[#DCFCE7] text-[#15803D]"
         />
         <KpiCard
           title="Registered Customers"
           value={statsLoading ? "..." : (stats?.customers || 0).toLocaleString()}
-          icon={<Users className="w-5 h-5 text-purple-600" />}
-          trend="Active buyer accounts"
-          trendUp={true}
-          bgClass="bg-purple-50"
+          icon={<Users className="w-4 h-4 text-zinc-700" />}
+          badge="Buyers"
+          badgeClass="bg-[#EEF2FF] text-[#4338CA]"
         />
         <KpiCard
           title="Low Stock Products"
           value={statsLoading ? "..." : (stats?.lowStockCount || 0).toLocaleString()}
-          icon={<AlertCircle className="w-5 h-5 text-amber-600" />}
-          trend={stats?.lowStockCount > 0 ? "Requires restock" : "Inventory healthy"}
-          trendUp={stats?.lowStockCount === 0}
-          bgClass="bg-amber-50"
+          icon={<AlertCircle className={`w-4 h-4 ${stats?.lowStockCount > 0 ? "text-rose-600" : "text-zinc-700"}`} />}
+          badge={stats?.lowStockCount > 0 ? "Restock" : "Healthy"}
+          badgeClass={stats?.lowStockCount > 0 ? "bg-[#FEE2E2] text-[#DC2626]" : "bg-[#DCFCE7] text-[#15803D]"}
         />
       </div>
 
-      {/* Analytics & Fast Dispatch Snapshot */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      {/* Analytics & Operations Row */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         
         {/* Revenue Chart (30 Days) */}
-        <div className="lg:col-span-2 bg-white rounded-2xl shadow-sm border border-slate-200 p-6 min-w-0">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-2">
-              <div className="p-1.5 rounded-lg bg-red-100 text-brand">
+        <div className="lg:col-span-2 bg-white border border-zinc-200/80 rounded-2xl p-5 sm:p-6 min-w-0 shadow-[0_4px_20px_-4px_rgba(15,23,42,0.05)]">
+          <div className="flex items-center justify-between mb-6">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-xl bg-[#EEF2FF] text-[#4452F6]">
                 <TrendingUp className="w-4 h-4" />
               </div>
-              <h2 className="text-base font-bold text-slate-900">
-                Revenue Trend (Last 30 Days)
-              </h2>
+              <div>
+                <h2 className="text-[15px] font-bold text-zinc-950">
+                  Revenue Trend
+                </h2>
+                <p className="text-xs font-medium text-zinc-500 mt-0.5">Daily settled sales over the last 30 days</p>
+              </div>
             </div>
-            <span className="text-xs text-slate-400 font-medium">Aggregated daily</span>
+            <span className="inline-flex items-center gap-1.5 text-[11px] text-[#4452F6] font-semibold px-2.5 py-1 rounded-lg bg-[#EEF2FF]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#4452F6]" />
+              Last 30 days
+            </span>
           </div>
 
           {chartLoading ? (
-            <div className="animate-pulse h-64 bg-slate-50 rounded-xl" />
+            <div className="animate-pulse h-64 bg-zinc-100 rounded-lg" />
           ) : (
             <div className="h-64 w-full">
               {chartData && chartData.length > 0 ? (
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={chartData} margin={{ top: 10, right: 10, left: 10, bottom: 0 }}>
+                  <AreaChart data={chartData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="adminRevenueGradient" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#4452F6" stopOpacity={0.18} />
+                        <stop offset="100%" stopColor="#4452F6" stopOpacity={0.0} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
                     <XAxis 
                       dataKey="date" 
                       axisLine={false}
                       tickLine={false}
-                      tick={{ fill: '#64748b', fontSize: 11 }}
+                      tick={{ fill: '#64748B', fontSize: 11, fontWeight: 500 }}
+                      tickFormatter={(val: string) => {
+                        const d = new Date(val);
+                        return Number.isNaN(d.getTime()) ? val : format(d, "dd MMM");
+                      }}
                       dy={8}
                     />
                     <YAxis 
-                      width={60}
+                      width={52}
                       axisLine={false}
                       tickLine={false}
-                      tick={{ fill: '#64748b', fontSize: 11 }}
-                      tickFormatter={(value) => `₹${value}`}
+                      tick={{ fill: '#64748B', fontSize: 11, fontWeight: 500 }}
+                      tickFormatter={(value: number) =>
+                        value >= 100000
+                          ? `₹${(value / 100000).toFixed(1)}L`
+                          : value >= 1000
+                            ? `₹${Math.round(value / 1000)}k`
+                            : `₹${value}`
+                      }
                       domain={[0, (dataMax: number) => Math.max(dataMax, 5000)]}
                     />
                     <Tooltip 
-                      cursor={{ fill: '#f8fafc' }}
-                      contentStyle={{ borderRadius: '10px', border: '1px solid #e2e8f0', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
-                      formatter={(value: number) => [formatPrice(value), "Sales"]}
-                      labelStyle={{ color: '#0f172a', fontWeight: 'bold', marginBottom: '4px' }}
+                      cursor={{ stroke: '#94A3B8', strokeWidth: 1, strokeDasharray: '3 3' }}
+                      contentStyle={{
+                        borderRadius: '12px',
+                        border: '1px solid rgba(68, 82, 246, 0.16)',
+                        boxShadow: '0 8px 24px -4px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9)',
+                        backgroundColor: 'rgba(255, 255, 255, 0.82)',
+                        backdropFilter: 'blur(8px)',
+                        WebkitBackdropFilter: 'blur(8px)',
+                        color: '#0F172A',
+                        fontSize: '12px',
+                        padding: '8px 12px',
+                      }}
+                      itemStyle={{ color: '#4452F6', fontWeight: 700 }}
+                      formatter={(value: number) => [formatPrice(value), "Revenue"]}
+                      labelFormatter={(label: string) => {
+                        const d = new Date(label);
+                        return Number.isNaN(d.getTime()) ? label : format(d, "dd MMM yyyy");
+                      }}
+                      labelStyle={{ color: '#64748B', fontWeight: 600, marginBottom: '2px', fontSize: '11px' }}
                     />
-                    <Bar 
+                    <Area 
+                      type="monotone"
                       dataKey="revenue" 
-                      fill="#AB1509" 
-                      radius={[4, 4, 0, 0]}
-                      maxBarSize={45}
-                      minPointSize={4}
+                      stroke="#4452F6" 
+                      strokeWidth={2.25}
+                      fillOpacity={1}
+                      fill="url(#adminRevenueGradient)"
+                      isAnimationActive={false}
+                      activeDot={{ r: 4.5, fill: '#4452F6', stroke: '#FFFFFF', strokeWidth: 2 }}
                     />
-                  </BarChart>
+                  </AreaChart>
                 </ResponsiveContainer>
               ) : (
-                <div className="w-full h-full flex items-center justify-center text-slate-400 text-sm">
+                <div className="w-full h-full flex items-center justify-center text-zinc-400 text-sm">
                   No sales recorded in the last 30 days.
                 </div>
               )}
@@ -226,43 +264,96 @@ export function AdminDashboard() {
           )}
         </div>
 
-        {/* Quick Fulfillment & Operations Widget */}
-        <div className="bg-slate-900 text-white rounded-2xl shadow-sm border border-slate-800 p-6 flex flex-col justify-between">
+        {/* Store Operations & Catalog Health */}
+        <div className="bg-gradient-to-b from-white to-zinc-50/70 border border-zinc-200/90 rounded-2xl p-5 sm:p-6 flex flex-col justify-between shadow-[0_1px_3px_rgba(15,23,42,0.04),0_6px_16px_-6px_rgba(15,23,42,0.05)]">
           <div>
-            <div className="flex items-center gap-2 mb-3">
-              <div className="p-2 rounded-xl bg-brand/20 border border-brand/30 text-brand">
-                <Truck className="w-5 h-5" />
+            <div className="flex items-center justify-between mb-5">
+              <div>
+                <h3 className="text-[15px] font-bold text-zinc-950">Operations &amp; Catalog</h3>
+                <p className="text-xs font-medium text-zinc-500 mt-0.5">Live fulfillment &amp; inventory summary</p>
               </div>
-              <h3 className="text-base font-bold text-white">Logistics &amp; Dispatch</h3>
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/70 px-2.5 py-0.5 rounded-full">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                Live
+              </span>
             </div>
-            
-            <p className="text-slate-400 text-xs leading-relaxed">
-              Live handover and tracking pipeline for courier partners (Shiprocket, Delhivery, Xpressbees).
-            </p>
 
-            <div className="mt-5 space-y-2.5">
-              <div className="p-3 rounded-xl bg-slate-800/80 border border-slate-700/60 flex items-center justify-between text-xs">
-                <span className="text-slate-300 font-medium">Orders Ready to Pack</span>
-                <span className="font-bold text-amber-400 font-mono text-sm">
-                  {statsLoading ? "..." : `${stats?.pendingFulfillments ?? 0} Orders`}
+            <div className="divide-y divide-zinc-100">
+              <Link
+                href="/admin/shipping"
+                className="py-3 flex items-center justify-between group hover:bg-zinc-100/60 -mx-2 px-2 rounded-lg transition-colors"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-7 h-7 rounded-lg bg-[#F4F5F8] flex items-center justify-center shrink-0">
+                    <Package className="w-3.5 h-3.5 text-zinc-500 group-hover:text-zinc-800 transition-colors" />
+                  </span>
+                  <span className="text-xs font-medium text-zinc-700 group-hover:text-zinc-950 truncate">Orders Ready to Pack</span>
+                </div>
+                <span className="tabular-nums text-xs font-bold text-amber-700 bg-amber-50 border border-amber-200/70 px-2.5 py-0.5 rounded-md shrink-0">
+                  {statsLoading ? "..." : `${stats?.pendingFulfillments ?? 0}`}
                 </span>
-              </div>
-              <div className="p-3 rounded-xl bg-slate-800/80 border border-slate-700/60 flex items-center justify-between text-xs">
-                <span className="text-slate-300 font-medium">Packages in Transit</span>
-                <span className="font-bold text-emerald-400 font-mono text-sm">
-                  {statsLoading ? "..." : `${stats?.activeShipments ?? 0} Active`}
+              </Link>
+
+              <Link
+                href="/admin/shipping"
+                className="py-3 flex items-center justify-between group hover:bg-zinc-100/60 -mx-2 px-2 rounded-lg transition-colors"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-7 h-7 rounded-lg bg-[#F4F5F8] flex items-center justify-center shrink-0">
+                    <Truck className="w-3.5 h-3.5 text-zinc-500 group-hover:text-zinc-800 transition-colors" />
+                  </span>
+                  <span className="text-xs font-medium text-zinc-700 group-hover:text-zinc-950 truncate">Packages in Transit</span>
+                </div>
+                <span className="tabular-nums text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/70 px-2.5 py-0.5 rounded-md shrink-0">
+                  {statsLoading ? "..." : `${stats?.activeShipments ?? 0}`}
                 </span>
-              </div>
+              </Link>
+
+              <Link
+                href="/admin/products"
+                className="py-3 flex items-center justify-between group hover:bg-zinc-100/60 -mx-2 px-2 rounded-lg transition-colors"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-7 h-7 rounded-lg bg-[#F4F5F8] flex items-center justify-center shrink-0">
+                    <ShoppingBag className="w-3.5 h-3.5 text-zinc-500 group-hover:text-zinc-800 transition-colors" />
+                  </span>
+                  <span className="text-xs font-medium text-zinc-700 group-hover:text-zinc-950 truncate">Total Catalog Products</span>
+                </div>
+                <span className="tabular-nums text-xs font-bold text-blue-700 bg-blue-50 border border-blue-200/70 px-2.5 py-0.5 rounded-md shrink-0">
+                  {statsLoading ? "..." : (stats?.products ?? 0).toLocaleString()}
+                </span>
+              </Link>
+
+              <Link
+                href="/admin/products"
+                className="py-3 flex items-center justify-between group hover:bg-zinc-100/60 -mx-2 px-2 rounded-lg transition-colors"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-7 h-7 rounded-lg bg-[#F4F5F8] flex items-center justify-center shrink-0">
+                    <AlertCircle className="w-3.5 h-3.5 text-zinc-500 group-hover:text-zinc-800 transition-colors" />
+                  </span>
+                  <span className="text-xs font-medium text-zinc-700 group-hover:text-zinc-950 truncate">Out of Stock Items</span>
+                </div>
+                <span className={`tabular-nums text-xs font-bold px-2.5 py-0.5 rounded-md border shrink-0 ${(stats?.lowStockCount ?? 0) > 0 ? "text-rose-700 bg-rose-50 border-rose-200/70" : "text-zinc-700 bg-zinc-100 border-zinc-200"}`}>
+                  {statsLoading ? "..." : (stats?.lowStockCount ?? 0).toLocaleString()}
+                </span>
+              </Link>
             </div>
           </div>
 
-          <div className="mt-6 pt-4 border-t border-slate-800">
+          <div className="mt-5 pt-4 border-t border-zinc-100 grid grid-cols-2 gap-2.5">
             <Link
               href="/admin/shipping"
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-brand hover:bg-brand/90 text-white font-bold text-xs uppercase tracking-wider transition-colors shadow-lg"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white font-semibold text-xs transition-colors"
             >
-              <span>Open Shipping Portal</span>
-              <ArrowRight className="w-4 h-4" />
+              <Truck className="w-3.5 h-3.5" />
+              <span>Shipping</span>
+            </Link>
+            <Link
+              href="/admin/products/new"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-800 font-semibold text-xs transition-colors"
+            >
+              <span>+ Add Product</span>
             </Link>
           </div>
         </div>
@@ -270,24 +361,24 @@ export function AdminDashboard() {
       </div>
 
       {/* Recent Orders Section */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+      <div className="bg-white border border-zinc-200/80 rounded-2xl overflow-hidden shadow-[0_4px_18px_-4px_rgba(15,23,42,0.06),0_1px_3px_rgba(15,23,42,0.03)]">
         
         {/* Table Header Bar */}
-        <div className="p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/60">
+        <div className="px-5 py-3.5 border-b border-zinc-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-zinc-50/60">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-zinc-200/60">
               <button
                 type="button"
                 onClick={() => setOrderTab("to_pack")}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
                   orderTab === "to_pack"
-                    ? "bg-slate-900 text-white shadow-sm"
-                    : "bg-slate-100 text-slate-600 hover:text-slate-900"
+                    ? "bg-white text-zinc-950 shadow-sm"
+                    : "text-zinc-600 hover:text-zinc-900"
                 }`}
               >
-                <Package className="w-3.5 h-3.5 text-amber-400" />
+                <Package className="w-3.5 h-3.5 text-amber-500" />
                 <span>Orders to Pack</span>
-                <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${orderTab === "to_pack" ? "bg-amber-400 text-slate-950 font-black" : "bg-slate-200 text-slate-700"}`}>
+                <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono tabular-nums ${orderTab === "to_pack" ? "bg-amber-100 text-amber-800 font-semibold" : "bg-zinc-200 text-zinc-700"}`}>
                   {(recentOrders || []).filter((o: any) => ["confirmed", "processing", "paid"].includes(String(o.status || "").toLowerCase())).length}
                 </span>
               </button>
@@ -295,13 +386,13 @@ export function AdminDashboard() {
               <button
                 type="button"
                 onClick={() => setOrderTab("all")}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
                   orderTab === "all"
-                    ? "bg-slate-900 text-white shadow-sm"
-                    : "bg-slate-100 text-slate-600 hover:text-slate-900"
+                    ? "bg-white text-zinc-950 shadow-sm"
+                    : "text-zinc-600 hover:text-zinc-900"
                 }`}
               >
-                <ShoppingBag className="w-3.5 h-3.5 text-slate-400" />
+                <ShoppingBag className="w-3.5 h-3.5 text-zinc-500" />
                 <span>All Recent Orders</span>
               </button>
             </div>
@@ -309,7 +400,7 @@ export function AdminDashboard() {
           
           <Link
             href="/admin/orders"
-            className="inline-flex items-center gap-1.5 text-xs font-bold text-brand hover:underline"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-700 hover:text-zinc-950 transition-colors"
           >
             <span>View All Orders</span>
             <ArrowRight className="w-3.5 h-3.5" />
@@ -320,7 +411,7 @@ export function AdminDashboard() {
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="bg-slate-100/60 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+              <tr className="bg-zinc-50/80 border-b border-zinc-200/80 text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">
                 <th className="py-3 px-4">Order #</th>
                 <th className="py-3 px-4">Customer</th>
                 <th className="py-3 px-4">Date</th>
@@ -330,16 +421,16 @@ export function AdminDashboard() {
                 <th className="py-3 px-4 text-right">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-xs text-slate-700">
+            <tbody className="divide-y divide-zinc-100 text-xs text-zinc-700">
               {ordersLoading ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-slate-400 font-medium">
+                  <td colSpan={7} className="py-10 text-center text-zinc-400 font-medium">
                     Loading recent orders...
                   </td>
                 </tr>
               ) : !recentOrders || recentOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-slate-400 font-medium">
+                  <td colSpan={7} className="py-10 text-center text-zinc-400 font-medium">
                     No orders placed yet.
                   </td>
                 </tr>
@@ -353,20 +444,20 @@ export function AdminDashboard() {
                   const total = formatPrice(order.pricing?.total || 0);
 
                   return (
-                    <tr key={order._id || order.id} className="hover:bg-slate-50/70 transition-colors">
+                    <tr key={order._id || order.id} className="hover:bg-zinc-50 transition-colors">
                       <td className="py-3.5 px-4 font-medium">
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => setSelectedQuickViewOrder(order)}
-                            className="font-bold text-slate-900 hover:text-brand font-mono text-xs"
+                            className="font-semibold text-zinc-900 hover:text-teal-700 font-mono text-xs transition-colors"
                           >
                             #{orderNum}
                           </button>
                           <button
                             type="button"
                             onClick={(e) => handleCopy(e, orderNum, "Order number")}
-                            className="text-slate-400 hover:text-slate-700 p-0.5 rounded transition-colors"
+                            className="text-zinc-400 hover:text-zinc-700 p-0.5 rounded transition-colors"
                             title="Copy Order #"
                           >
                             <Copy className="w-3 h-3" />
@@ -374,34 +465,35 @@ export function AdminDashboard() {
                         </div>
                       </td>
 
-                      <td className="py-3.5 px-4 font-bold text-slate-900">
+                      <td className="py-3.5 px-4 font-medium text-zinc-900">
                         {customerName}
                       </td>
 
-                      <td className="py-3.5 px-4 text-slate-500 whitespace-nowrap">
+                      <td className="py-3.5 px-4 text-zinc-500 whitespace-nowrap">
                         {order.createdAt ? format(new Date(order.createdAt), "dd MMM, hh:mm a") : "-"}
                       </td>
 
                       <td className="py-3.5 px-4">
                         {isCod ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-100 text-amber-900 border border-amber-200">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase bg-amber-50 text-amber-800 border border-amber-200/80">
                             <Banknote className="w-3 h-3" />
                             COD
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-emerald-100 text-emerald-900 border border-emerald-200">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase bg-emerald-50 text-emerald-800 border border-emerald-200/80">
                             <CreditCard className="w-3 h-3" />
                             Prepaid
                           </span>
                         )}
                       </td>
 
-                      <td className="py-3.5 px-4 font-mono font-bold text-slate-900">
+                      <td className="py-3.5 px-4 font-mono tabular-nums font-semibold text-zinc-900">
                         {total}
                       </td>
 
                       <td className="py-3.5 px-4">
-                        <span className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase border whitespace-nowrap ${getStatusColor(order.status)}`}>
+                        <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase border whitespace-nowrap ${getStatusColor(order.status)}`}>
+                          <span className="w-1.5 h-1.5 rounded-full bg-current opacity-75" />
                           {order.status?.replace(/_/g, " ") || "Pending"}
                         </span>
                       </td>
@@ -412,7 +504,7 @@ export function AdminDashboard() {
                             <button
                               type="button"
                               onClick={() => setFulfillOrderId(String(order._id || order.id))}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-brand hover:bg-brand/90 text-white font-bold text-xs shadow-sm transition-colors"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 text-white font-medium text-xs transition-colors"
                               title="Pack order & assign courier"
                             >
                               <Package className="w-3.5 h-3.5" />
@@ -422,9 +514,9 @@ export function AdminDashboard() {
                           <button
                             type="button"
                             onClick={() => setSelectedQuickViewOrder(order)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition-colors"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white hover:bg-zinc-100 text-zinc-800 border border-zinc-200 font-medium text-xs transition-colors"
                           >
-                            <Eye className="w-3.5 h-3.5" />
+                            <Eye className="w-3.5 h-3.5 text-zinc-500" />
                             <span>View</span>
                           </button>
                         </div>
@@ -462,29 +554,46 @@ function KpiCard({
   title, 
   value, 
   icon, 
-  trend, 
-  trendUp, 
-  bgClass 
+  caption,
+  badge,
+  badgeClass,
+  isHero = false,
 }: { 
   title: string; 
   value: React.ReactNode; 
   icon: React.ReactNode; 
-  trend: string; 
-  trendUp: boolean; 
-  bgClass: string 
+  caption?: string;
+  badge: string;
+  badgeClass: string;
+  isHero?: boolean;
 }) {
   return (
-    <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 hover:shadow-md transition-shadow">
-      <div className="flex justify-between items-start mb-3">
-        <div className={`p-2.5 rounded-xl ${bgClass}`}>
+    <div
+      className={`rounded-2xl p-5 transition-colors ${
+        isHero
+          ? "bg-gradient-to-br from-[#8247FF] via-[#7438F5] to-[#6326E8] border border-[#6326E8] shadow-[0_10px_24px_-6px_rgba(116,56,245,0.42)]"
+          : "bg-white border border-zinc-200/80 hover:border-zinc-300 shadow-[0_4px_20px_-4px_rgba(15,23,42,0.05)]"
+      }`}
+    >
+      <div className="flex items-center justify-between mb-5">
+        <div
+          className={`w-10 h-10 rounded-xl flex items-center justify-center ${
+            isHero ? "bg-white shadow-sm" : "bg-[#F4F5F8]"
+          }`}
+        >
           {icon}
         </div>
-        <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${trendUp ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
-          {trend}
+        <span className={`inline-flex items-center text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${badgeClass}`}>
+          {badge}
         </span>
       </div>
-      <div className="text-2xl sm:text-3xl font-black text-slate-900 mb-0.5">{value}</div>
-      <div className="text-xs font-medium text-slate-500">{title}</div>
+      <div className={`text-[28px] sm:text-[32px] font-extrabold tracking-[-0.035em] leading-none tabular-nums ${isHero ? "text-white" : "text-zinc-950"}`}>
+        {value}
+      </div>
+      <div className={`text-xs font-medium mt-2 ${isHero ? "text-white/75" : "text-zinc-500"}`}>{title}</div>
+      {caption && (
+        <div className={`text-[11px] font-medium mt-0.5 ${isHero ? "text-white/75" : "text-zinc-400"}`}>{caption}</div>
+      )}
     </div>
   );
 }

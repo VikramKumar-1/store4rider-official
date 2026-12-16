@@ -797,6 +797,112 @@ textarea {
   margin-top: 0 !important;
 }
 
+/* ============================================================================
+ * ADMIN PANEL — LINEAR / VERCEL HAIRLINE BENTO UI (ZERO-LAG PERFORMANCE)
+ * Strictly scoped to .admin-shell and .admin-portal (Storefront untouched)
+ * ============================================================================ */
+.admin-shell {
+  background-color: #f4f5fa;
+  color: #09090b;
+  font-family: var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+.admin-shell h1,
+.admin-shell h2,
+.admin-shell h3,
+.admin-shell h4,
+.admin-shell th,
+.admin-shell .btn {
+  font-family: var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  letter-spacing: -0.022em;
+}
+
+.admin-shell h1 {
+  letter-spacing: -0.03em;
+}
+
+/* Crisp Hairline Bento Card (lightweight, zero GPU lag) */
+.admin-clay-card {
+  background-color: #ffffff;
+  border: 1px solid #e4e4e7;
+  box-shadow: 0 1px 2px rgba(9, 9, 11, 0.03);
+  transition: border-color 0.15s ease;
+}
+
+.admin-clay-card-interactive:hover {
+  border-color: #c7d2fe;
+}
+
+/* Crisp Icon Container */
+.admin-clay-well {
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+/* Clean Bento Dark Surface (kept for compatibility, lightweight) */
+.admin-clay-dark {
+  background-color: #09090b;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* Sidebar active link override inside .admin-shell (keeps bg-brand class for unit tests, renders sleek Vercel-style monochrome pill) */
+.admin-shell aside nav a.bg-brand {
+  background-color: rgba(255, 255, 255, 0.1) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  box-shadow: none !important;
+}
+
+/* Clean hairline elevation for existing admin cards across all sub-pages */
+.admin-shell .bg-white.border-slate-200,
+.admin-shell .bg-white.border-neutral-200,
+.admin-shell .bg-white.border-gray-200,
+.admin-shell .bg-white.shadow-sm,
+.admin-shell .bg-white.shadow-xs {
+  border-color: #e4e4e7;
+  box-shadow: 0 1px 2px rgba(9, 9, 11, 0.03);
+}
+
+/* Crisp Vercel table styling inside admin */
+.admin-shell table {
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-shell table thead tr {
+  background-color: #fafafa;
+  border-bottom: 1px solid #e4e4e7;
+}
+
+.admin-shell table thead th {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: #71717a;
+}
+
+.admin-shell table tbody tr:hover {
+  background-color: #f4f4f5;
+}
+
+/* Crisp form controls inside admin */
+.admin-shell input:not([type="checkbox"]):not([type="radio"]),
+.admin-shell select,
+.admin-shell textarea {
+  border-color: #d4d4d8;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.admin-shell input:not([type="checkbox"]):not([type="radio"]):focus,
+.admin-shell select:focus,
+.admin-shell textarea:focus {
+  border-color: #09090b;
+  box-shadow: 0 0 0 2px rgba(9, 9, 11, 0.08);
+}
+
+/* Admin Auth Portal backdrop */
+.admin-portal {
+  background-color: #09090b;
+}
+
 
 
 

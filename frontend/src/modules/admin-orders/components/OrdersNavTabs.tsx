@@ -59,7 +59,7 @@ export const OrdersNavTabs: React.FC<OrdersNavTabsProps> = ({ className = "" }) 
     : allTabs;
 
   return (
-    <div className={`border-b border-slate-200 bg-white rounded-xl shadow-xs font-sans ${className}`}>
+    <div className={`admin-clay-card rounded-2xl font-sans ${className}`}>
       <div className="flex items-center justify-between overflow-x-auto px-2">
         <div className="flex">
           {visibleTabs.map((tab) => {
@@ -68,13 +68,13 @@ export const OrdersNavTabs: React.FC<OrdersNavTabsProps> = ({ className = "" }) 
               <Link
                 key={tab.name}
                 href={tab.href}
-                className={`flex items-center gap-2.5 px-4 py-3 text-xs font-bold tracking-tight whitespace-nowrap border-b-2 transition-all ${
+                className={`flex items-center gap-2.5 px-4 py-3 text-xs font-semibold tracking-tight whitespace-nowrap border-b-2 transition-all ${
                   tab.isActive
-                    ? `${tab.activeColor} bg-slate-50/50`
-                    : "border-transparent text-slate-500 hover:text-slate-900 hover:border-slate-300"
+                    ? `${tab.activeColor} bg-zinc-50/70`
+                    : "border-transparent text-zinc-500 hover:text-zinc-900 hover:border-zinc-300"
                 }`}
               >
-                <Icon className={`w-4 h-4 ${tab.isActive ? "" : "text-slate-400"}`} />
+                <Icon className={`w-4 h-4 ${tab.isActive ? "" : "text-zinc-400"}`} />
                 <span>{tab.name}</span>
                 {tab.count !== undefined && tab.count > 0 && (
                   <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${tab.countColor}`}>

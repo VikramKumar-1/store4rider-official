@@ -1079,10 +1079,72 @@ export class AdminService {
       (g) => g.health === "misconfigured" || g.health === "degraded"
     );
 
+    // 5. Runtime Traffic, Host Disk, Event Loop, & BullMQ Queues (all non-blocking, zero DB writes)
+    const { runtimeMetrics } = await import("../../core/utils/runtimeMetrics");
+    const runtimeSnap = runtimeMetrics.getSnapshot();
+    const mem = process.memoryUsage();
+
+    let diskTotalGb: number | null = null;
+    let diskUsedGb: number | null = null;
+    let diskFreeGb: number | null = null;
+    let diskUsedPct: number | null = null;
+    try {
+      const fs = await import("node:fs");
+      if (typeof fs.statfsSync === "function") {
+        const stat = fs.statfsSync(process.cwd());
+        const totalBytes = Number(stat.blocks) * Number(stat.bsize);
+        const freeBytes = Number(stat.bavail) * Number(stat.bsize);
+        if (totalBytes > 0) {
+          const usedBytes = Math.max(0, totalBytes - freeBytes);
+          diskTotalGb = Math.round((totalBytes / 1024 ** 3) * 10) / 10;
+          diskFreeGb = Math.round((freeBytes / 1024 ** 3) * 10) / 10;
+          diskUsedGb = Math.round((usedBytes / 1024 ** 3) * 10) / 10;
+          diskUsedPct = Math.round((usedBytes / totalBytes) * 100);
+        }
+      }
+    } catch {
+      // Ignore if statfsSync is unsupported
+    }
+
+    const readQueueCounts = async (getQueue: () => Promise<any>) => {
+      if (!isRedisConnected) {
+        return { waiting: 0, active: 0, failed: 0, status: "unavailable" as const };
+      }
+      try {
+        const q = await getQueue();
+        const counts: any = await Promise.race([
+          q.getJobCounts("waiting", "active", "failed"),
+          new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 1200)),
+        ]);
+        const failed = Number(counts?.failed || 0);
+        return {
+          waiting: Number(counts?.waiting || 0),
+          active: Number(counts?.active || 0),
+          failed,
+          status: (failed > 5 ? "degraded" : "operational") as "operational" | "degraded",
+        };
+      } catch {
+        return { waiting: 0, active: 0, failed: 0, status: "unavailable" as const };
+      }
+    };
+
+    const [emailQueueStats, snapmintQueueStats] = await Promise.all([
+      readQueueCounts(async () => (await import("../../core/queue/email.queue")).emailQueue),
+      readQueueCounts(async () => (await import("../../core/queue/snapmint-webhook.queue")).getSnapmintWebhookQueue()),
+    ]);
+
+    const highDiskPressure = diskUsedPct !== null && diskUsedPct >= 90;
+    const highErrorRate = runtimeSnap.requestsLast15m >= 10 && runtimeSnap.error5xxRatePct >= 5;
+
     const overallStatus: "healthy" | "degraded" | "critical" =
       dbStatus === "down"
         ? "critical"
-        : dbStatus === "degraded" || meiliStatus === "down" || hasMisconfiguredGateway || recentSystemErrors24h > 0
+        : dbStatus === "degraded" ||
+            meiliStatus === "down" ||
+            hasMisconfiguredGateway ||
+            recentSystemErrors24h > 0 ||
+            highDiskPressure ||
+            highErrorRate
           ? "degraded"
           : "healthy";
 
@@ -1092,7 +1154,7 @@ export class AdminService {
       api: {
         status: "healthy" as const,
         uptimeSeconds: Math.round(process.uptime()),
-        memoryUsedMb: Math.round(process.memoryUsage().rss / 1024 / 1024),
+        memoryUsedMb: Math.round(mem.rss / 1024 / 1024),
         nodeVersion: process.version,
         environment: ENV.NODE_ENV,
       },
@@ -1113,6 +1175,388 @@ export class AdminService {
       paymentGateways,
       shippingProviders,
       recentSystemErrors24h,
+      host: {
+        heapUsedMb: Math.round(mem.heapUsed / 1024 / 1024),
+        heapTotalMb: Math.round(mem.heapTotal / 1024 / 1024),
+        eventLoopLagMs: runtimeSnap.eventLoopLagMs,
+        diskTotalGb,
+        diskUsedGb,
+        diskFreeGb,
+        diskUsedPct,
+      },
+      traffic: {
+        inFlightRequests: runtimeSnap.inFlightRequests,
+        requestsLast15m: runtimeSnap.requestsLast15m,
+        rpm15m: runtimeSnap.rpm15m,
+        error4xxLast15m: runtimeSnap.error4xxLast15m,
+        error5xxLast15m: runtimeSnap.error5xxLast15m,
+        error5xxRatePct: runtimeSnap.error5xxRatePct,
+        p50Ms: runtimeSnap.p50Ms,
+        p95Ms: runtimeSnap.p95Ms,
+        slowRequestsLast1h: runtimeSnap.slowRequestsLast1h,
+        slowestRoutes: runtimeSnap.slowestRoutes,
+      },
+      queues: {
+        email: emailQueueStats,
+        snapmintWebhook: snapmintQueueStats,
+        crons: runtimeSnap.crons,
+      },
+      dbQueries: {
+        slowQueriesLast1h: runtimeSnap.slowDbQueriesLast1h,
+        slowestQueries: runtimeSnap.slowestDbQueries,
+      },
+    };
+  }
+
+  /**
+   * Live end-to-end user flow health (Shopping/Payment funnel + Login/Register flow).
+   * Combines zero-overhead RAM route metrics with lightweight 24h indexed DB aggregates.
+   */
+  static async getLiveFlows() {
+    const { runtimeMetrics } = await import("../../core/utils/runtimeMetrics");
+    const { OrderModel } = await import("../order/order.model");
+    const { PaymentModel } = await import("../payment/payment.model");
+    const { AuditLogModel } = await import("../audit-log/audit-log.model");
+
+    const snap = runtimeMetrics.getSnapshot();
+    const flows = snap.flows || {};
+    const guestSync = snap.guestSync;
+    const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
+
+    const [orderAgg, guestOrderAgg, paymentAgg, auditAgg, recentIssues] = await Promise.all([
+      OrderModel.aggregate([
+        { $match: { createdAt: { $gte: since24h } } },
+        {
+          $group: {
+            _id: {
+              status: "$status",
+              isExpired: {
+                $cond: [
+                  { $regexMatch: { input: { $ifNull: ["$failureReason", ""] }, regex: "expired \\(30m\\)", options: "i" } },
+                  true,
+                  false,
+                ],
+              },
+            },
+            count: { $sum: 1 },
+            lastAt: { $max: "$createdAt" },
+          },
+        },
+      ]).catch(() => []),
+      OrderModel.aggregate([
+        {
+          $match: {
+            createdAt: { $gte: since24h },
+            guestEmail: { $exists: true, $nin: ["", null] },
+          },
+        },
+        {
+          $group: {
+            _id: "$status",
+            count: { $sum: 1 },
+          },
+        },
+      ]).catch(() => []),
+      PaymentModel.aggregate([
+        { $match: { createdAt: { $gte: since24h } } },
+        {
+          $group: {
+            _id: "$status",
+            count: { $sum: 1 },
+            lastAt: { $max: "$createdAt" },
+          },
+        },
+      ]).catch(() => []),
+      AuditLogModel.aggregate([
+        {
+          $match: {
+            createdAt: { $gte: since24h },
+            $or: [{ category: "PAYMENT" }, { category: "AUTH" }],
+          },
+        },
+        {
+          $group: {
+            _id: { action: "$action", status: "$status" },
+            count: { $sum: 1 },
+            lastAt: { $max: "$createdAt" },
+          },
+        },
+      ]).catch(() => []),
+      AuditLogModel.find({
+        createdAt: { $gte: since24h },
+        status: "failure",
+        category: { $in: ["PAYMENT", "AUTH", "SYSTEM"] },
+      })
+        .sort({ createdAt: -1 })
+        .limit(8)
+        .select("action message severity createdAt")
+        .lean()
+        .exec()
+        .catch(() => []),
+    ]);
+
+    const getFlow = (key: string) => flows[key];
+    const getAuditCount = (action: string, status?: "success" | "failure") => {
+      let sum = 0;
+      for (const row of auditAgg as any[]) {
+        if (row?._id?.action === action && (!status || row?._id?.status === status)) {
+          sum += Number(row.count || 0);
+        }
+      }
+      return sum;
+    };
+
+    let ordersConfirmed24h = 0;
+    let ordersPending24h = 0;
+    let ordersExpired24h = 0;
+    let ordersDeclined24h = 0;
+    for (const row of orderAgg as any[]) {
+      const c = Number(row.count || 0);
+      const st = row?._id?.status;
+      if (st === "confirmed" || st === "processing" || st === "packed" || st === "shipped" || st === "delivered") {
+        ordersConfirmed24h += c;
+      } else if (st === "pending_payment") {
+        ordersPending24h += c;
+      } else if (st === "failed") {
+        if (row?._id?.isExpired) ordersExpired24h += c;
+        else ordersDeclined24h += c;
+      }
+    }
+
+    let guestConfirmed24h = 0;
+    let guestPending24h = 0;
+    let guestFailed24h = 0;
+    for (const row of guestOrderAgg as any[]) {
+      const c = Number(row.count || 0);
+      const st = row?._id;
+      if (st === "confirmed" || st === "processing" || st === "packed" || st === "shipped" || st === "delivered") {
+        guestConfirmed24h += c;
+      } else if (st === "pending_payment") {
+        guestPending24h += c;
+      } else if (st === "failed") {
+        guestFailed24h += c;
+      }
+    }
+    const guestTotal24h = guestConfirmed24h + guestPending24h + guestFailed24h;
+
+    let paymentsCreated24h = 0;
+    let paymentsCaptured24h = 0;
+    let paymentsFailed24h = 0;
+    for (const row of paymentAgg as any[]) {
+      const c = Number(row.count || 0);
+      if (row._id === "captured") paymentsCaptured24h += c;
+      else if (row._id === "failed") paymentsFailed24h += c;
+      else paymentsCreated24h += c;
+    }
+
+    const sessionInitFailed24h = getAuditCount("PAYMENT_SESSION_INIT_FAILED", "failure");
+    const checkoutClientErrors24h = getAuditCount("CHECKOUT_CLIENT_ERROR", "failure");
+    const webhookErrors24h = getAuditCount("PAYMENT_WEBHOOK_ERROR", "failure");
+    const adminLoginSuccess24h = getAuditCount("ADMIN_LOGIN_SUCCESS", "success");
+    const loginFailAudit24h = getAuditCount("LOGIN_FAILED", "failure");
+    const registerSuccessAudit24h = getAuditCount("USER_REGISTER", "success");
+    const registerFailAudit24h = getAuditCount("REGISTER_FAILED", "failure");
+    const otpRateLimited24h = getAuditCount("REGISTER_OTP_RATE_LIMITED", "failure");
+    const passwordResetAudit24h =
+      getAuditCount("PASSWORD_RESET", "success") + getAuditCount("ADMIN_PASSWORD_RESET", "success");
+
+    const buildApiStep = (
+      id: string,
+      label: string,
+      endpoint: string,
+      flowKey: string,
+      extra?: {
+        dbSuccess?: number;
+        dbClientErr?: number;
+        dbServerErr?: number;
+        customSummary?: string;
+        customIssue?: string;
+        forceHealthy?: boolean;
+      }
+    ) => {
+      const f = getFlow(flowKey);
+      const successCount = (f?.successCount || 0) + (extra?.dbSuccess || 0);
+      const clientErrorCount = (f?.clientErrorCount || 0) + (extra?.dbClientErr || 0);
+      const serverErrorCount = (f?.serverErrorCount || 0) + (extra?.dbServerErr || 0);
+      const avgDurationMs = f && f.totalCount > 0 ? Math.round(f.totalDurationMs / f.totalCount) : null;
+
+      let status: "healthy" | "warning" | "broken" | "idle" = "idle";
+      if (serverErrorCount > 0) {
+        status = "broken";
+      } else if (extra?.customIssue || (clientErrorCount > 0 && successCount === 0 && clientErrorCount > 2)) {
+        status = "warning";
+      } else if (successCount > 0 || clientErrorCount > 0 || extra?.forceHealthy) {
+        status = "healthy";
+      }
+
+      return {
+        id,
+        label,
+        endpoint,
+        status,
+        successCount,
+        clientErrorCount,
+        serverErrorCount,
+        avgDurationMs,
+        lastSuccessAt: f?.lastSuccessAt || null,
+        lastFailureAt: f?.lastFailureAt || null,
+        summary:
+          extra?.customSummary ||
+          (successCount === 0 && clientErrorCount === 0 && serverErrorCount === 0
+            ? "Waiting for customer activity"
+            : `${successCount} succeeded · ${clientErrorCount} user errors · ${serverErrorCount} server errors`),
+        ...(extra?.customIssue ? { issueDetail: extra.customIssue } : {}),
+      };
+    };
+
+    const totalOrders24h = ordersConfirmed24h + ordersPending24h + ordersExpired24h + ordersDeclined24h;
+    const totalPaymentAttempts24h = paymentsCreated24h + paymentsCaptured24h + paymentsFailed24h;
+
+    const commerceSteps = [
+      buildApiStep("cart_add", "1. Add to Cart", "POST /api/v1/cart/items", "cart_add"),
+      buildApiStep("order_create", "2. Checkout & Place Order", "POST /api/v1/orders", "order_create", {
+        dbSuccess: totalOrders24h,
+        dbClientErr: checkoutClientErrors24h,
+        customSummary: `${totalOrders24h} orders (24h) · ${checkoutClientErrors24h} browser errors`,
+        customIssue:
+          checkoutClientErrors24h > 0
+            ? `${checkoutClientErrors24h} customer browser checkout error(s) in last 24h (check Audit Logs)`
+            : undefined,
+      }),
+      buildApiStep("gateway_init", "3. Gateway Session Init", "PayU / CCAvenue / Snapmint", "order_create", {
+        dbSuccess: totalPaymentAttempts24h,
+        dbServerErr: sessionInitFailed24h,
+        customSummary: `${totalPaymentAttempts24h} payment sessions (24h) · ${sessionInitFailed24h} init failures`,
+        customIssue:
+          sessionInitFailed24h > 0
+            ? `${sessionInitFailed24h} payment gateway session init failure(s) in last 24h`
+            : undefined,
+      }),
+      buildApiStep("payment_capture", "4. Webhook & Capture", "POST /api/v1/orders/webhook/*", "payment_webhook", {
+        dbSuccess: paymentsCaptured24h,
+        dbClientErr: ordersDeclined24h + ordersExpired24h,
+        dbServerErr: webhookErrors24h,
+        customSummary: `${paymentsCaptured24h} captured · ${ordersDeclined24h} gateway failed · ${ordersExpired24h} expired (30m)`,
+        customIssue:
+          webhookErrors24h > 0
+            ? `${webhookErrors24h} webhook processing/signature error(s) in last 24h`
+            : undefined,
+      }),
+    ];
+
+    const guestSteps = [
+      buildApiStep("guest_checkout", "1. Guest Checkout (No Login)", "Guest Orders (24h)", "order_create", {
+        dbSuccess: guestConfirmed24h,
+        dbClientErr: guestFailed24h,
+        customSummary:
+          guestTotal24h === 0
+            ? "No guest orders in last 24h"
+            : `${guestTotal24h} guest orders: ${guestConfirmed24h} confirmed · ${guestPending24h} pending · ${guestFailed24h} failed`,
+      }),
+      {
+        id: "guest_sync",
+        label: "2. Guest Orders Linked on Register/Login",
+        endpoint: "Auto-sync by verified email",
+        status: (guestSync.failedRuns > 0
+          ? "broken"
+          : guestSync.successRuns > 0
+          ? "healthy"
+          : "idle") as "healthy" | "warning" | "broken" | "idle",
+        successCount: guestSync.successRuns,
+        clientErrorCount: 0,
+        serverErrorCount: guestSync.failedRuns,
+        avgDurationMs: null,
+        lastSuccessAt: guestSync.lastRunAt,
+        lastFailureAt: guestSync.failedRuns > 0 ? guestSync.lastRunAt : null,
+        summary:
+          guestSync.successRuns === 0 && guestSync.failedRuns === 0
+            ? "Waiting for next register/login sync"
+            : `${guestSync.successRuns} sync runs · ${guestSync.ordersLinkedCount} guest order(s) linked · ${guestSync.failedRuns} failed`,
+        ...(guestSync.lastError ? { issueDetail: guestSync.lastError } : {}),
+      },
+    ];
+
+    const loginOkTotal = (getFlow("auth_login")?.successCount || 0) + adminLoginSuccess24h;
+    const loginFailTotal = Math.max(getFlow("auth_login")?.clientErrorCount || 0, loginFailAudit24h);
+    const registerOkTotal = Math.max(getFlow("auth_register")?.successCount || 0, registerSuccessAudit24h);
+    const registerFailTotal = Math.max(getFlow("auth_register")?.clientErrorCount || 0, registerFailAudit24h);
+    const resetOkTotal = Math.max(getFlow("auth_password_reset")?.successCount || 0, passwordResetAudit24h);
+
+    const authSteps = [
+      buildApiStep("auth_login", "1. Customer & Admin Login", "POST /api/v1/auth/login", "auth_login", {
+        dbSuccess: adminLoginSuccess24h,
+        customSummary: `${loginOkTotal} successful logins · ${loginFailTotal} wrong password / blocked (24h)`,
+      }),
+      buildApiStep("auth_otp", "2. Registration Email OTP", "POST /api/v1/auth/send-register-otp", "auth_register_otp", {
+        dbClientErr: otpRateLimited24h,
+        customSummary: `${getFlow("auth_register_otp")?.successCount || 0} OTPs sent · ${otpRateLimited24h} cooldown/rate-limited`,
+      }),
+      buildApiStep("auth_register", "3. New Account Registration", "POST /api/v1/auth/register", "auth_register", {
+        dbSuccess: registerSuccessAudit24h,
+        dbClientErr: registerFailAudit24h,
+        customSummary: `${registerOkTotal} accounts created (24h) · ${registerFailTotal} failed`,
+      }),
+      buildApiStep("auth_reset", "4. Forgot & Reset Password", "POST /api/v1/auth/forgot-password", "auth_password_reset", {
+        dbSuccess: passwordResetAudit24h,
+        customSummary: `${resetOkTotal} password resets completed (24h)`,
+      }),
+    ];
+
+    const computeOverall = (steps: Array<{ status: "healthy" | "warning" | "broken" | "idle" }>) => {
+      if (steps.some((s) => s.status === "broken")) return "broken" as const;
+      if (steps.some((s) => s.status === "warning")) return "warning" as const;
+      if (steps.some((s) => s.status === "healthy")) return "healthy" as const;
+      return "idle" as const;
+    };
+
+    const commerceStatus = computeOverall(commerceSteps);
+    const guestStatus = computeOverall(guestSteps);
+    const authStatus = computeOverall(authSteps);
+
+    const allSteps = [...commerceSteps, ...guestSteps, ...authSteps];
+    const brokenCount = allSteps.filter((s) => s.status === "broken").length;
+    const warningCount = allSteps.filter((s) => s.status === "warning").length;
+
+    const overallVerdict =
+      brokenCount > 0
+        ? `${brokenCount} flow step(s) reported server/gateway failures — inspect the red step(s) below.`
+        : warningCount > 0
+        ? `${warningCount} flow step(s) have customer/browser warnings — core server flows are working.`
+        : "All tracked customer flows (Cart → Checkout → Payment, Guest Sync, Login & Register) are working properly.";
+
+    return {
+      checkedAt: new Date().toISOString(),
+      uptimeSeconds: Math.round(process.uptime()),
+      overallVerdict,
+      pipelines: [
+        {
+          id: "commerce" as const,
+          title: "Shopping, Checkout & Payment Flow",
+          subtitle: "Live 24h database outcomes + real-time API step telemetry",
+          overallStatus: commerceStatus,
+          steps: commerceSteps,
+        },
+        {
+          id: "guest" as const,
+          title: "Guest Checkout & Order Sync Flow",
+          subtitle: "Guest orders placed without login + auto-linking when customer registers or logs in",
+          overallStatus: guestStatus,
+          steps: guestSteps,
+        },
+        {
+          id: "auth" as const,
+          title: "Login, Register & Password Reset Flow",
+          subtitle: "Customer login, email OTP, account creation, and forgot/reset password health",
+          overallStatus: authStatus,
+          steps: authSteps,
+        },
+      ],
+      recentIssues: (recentIssues as any[]).map((r) => ({
+        action: String(r.action || ""),
+        message: String(r.message || ""),
+        severity: String(r.severity || "warning"),
+        createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : new Date().toISOString(),
+      })),
     };
   }
 }

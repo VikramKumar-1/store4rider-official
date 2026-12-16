@@ -270,10 +270,15 @@ export class AuthService {
     // Auto-link any past guest orders made with this verified email
     try {
       const { OrderRepository } = await import("../order/order.repository");
-      await OrderRepository.linkGuestOrders(user.email, userId);
+      const linkedCount = await OrderRepository.linkGuestOrders(user.email, userId);
       await AuthService.syncUserFromLinkedOrders(userId, user);
-    } catch (e) {
+      const { runtimeMetrics } = await import("../../core/utils/runtimeMetrics");
+      runtimeMetrics.recordGuestOrderSync({ ok: true, linkedCount: Number(linkedCount || 0) });
+    } catch (e: any) {
       logger.error("Failed to link guest orders on register:", e);
+      import("../../core/utils/runtimeMetrics")
+        .then(({ runtimeMetrics }) => runtimeMetrics.recordGuestOrderSync({ ok: false, error: e?.message }))
+        .catch(() => {});
     }
 
     return {
@@ -339,10 +344,15 @@ export class AuthService {
     if (user.isEmailVerified !== false) {
       try {
         const { OrderRepository } = await import("../order/order.repository");
-        await OrderRepository.linkGuestOrders(user.email, userId);
+        const linkedCount = await OrderRepository.linkGuestOrders(user.email, userId);
         await AuthService.syncUserFromLinkedOrders(userId, user);
-      } catch (e) {
+        const { runtimeMetrics } = await import("../../core/utils/runtimeMetrics");
+        runtimeMetrics.recordGuestOrderSync({ ok: true, linkedCount: Number(linkedCount || 0) });
+      } catch (e: any) {
         logger.error("Failed to link guest orders on login:", e);
+        import("../../core/utils/runtimeMetrics")
+          .then(({ runtimeMetrics }) => runtimeMetrics.recordGuestOrderSync({ ok: false, error: e?.message }))
+          .catch(() => {});
       }
     }
 

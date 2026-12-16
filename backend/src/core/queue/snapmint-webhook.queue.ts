@@ -12,7 +12,7 @@ export interface SnapmintWebhookRetryJob {
 
 let snapmintQueueInstance: Queue | null = null;
 
-function getSnapmintWebhookQueue(): Queue {
+export function getSnapmintWebhookQueue(): Queue {
   if (!snapmintQueueInstance) {
     snapmintQueueInstance = new Queue("snapmintWebhookQueue", {
       connection: getQueueRedisConnection(),

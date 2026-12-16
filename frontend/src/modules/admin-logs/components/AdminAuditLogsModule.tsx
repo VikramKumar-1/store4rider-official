@@ -18,7 +18,7 @@ import {
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useAuditLogs, useAuditLogStats } from "@/core/hooks/useAuditLogs";
 import { useBlockedIps, useBlockIp, useUnblockIp } from "@/core/hooks/useBlockedIps";
-import { useSystemHealth } from "@/core/hooks/useSystemHealth";
+import { useSystemHealth, useLiveFlows } from "@/core/hooks/useSystemHealth";
 import {
   AuditLogCategory,
   AuditLogSeverity,
@@ -34,8 +34,9 @@ import {
 import { BlockedIpsTab } from "./BlockedIpsTab";
 import { SystemHealthTab } from "./SystemHealthTab";
 import { PaymentLogsTab } from "./PaymentLogsTab";
+import { LiveFlowsTab } from "./LiveFlowsTab";
 
-type TopSectionTab = "audit" | "blocked-ips" | "payments" | "health";
+type TopSectionTab = "audit" | "blocked-ips" | "payments" | "health" | "flows";
 
 const CATEGORY_TABS: Array<{ id: "ALL" | AuditLogCategory; label: string }> = [
   { id: "ALL", label: "All Events" },
@@ -105,6 +106,11 @@ export function AdminAuditLogsModule() {
     isFetching: healthFetching,
     refetch: refetchHealth,
   } = useSystemHealth(mounted && isAdmin);
+  const {
+    data: liveFlowsReport,
+    isLoading: liveFlowsLoading,
+    refetch: refetchLiveFlows,
+  } = useLiveFlows(mounted && isAdmin && sectionTab === "flows");
 
   const blockIpMutation = useBlockIp();
   const unblockIpMutation = useUnblockIp();
@@ -168,6 +174,9 @@ export function AdminAuditLogsModule() {
     refetchStats();
     refetchBlockedIps();
     refetchHealth();
+    if (sectionTab === "flows") {
+      refetchLiveFlows();
+    }
   };
 
   const systemHealthBadge =
@@ -310,6 +319,19 @@ export function AdminAuditLogsModule() {
         >
           <Server className="w-4 h-4" />
           System &amp; Gateway Health
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSectionTab("flows")}
+          className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
+            sectionTab === "flows"
+              ? "border-brand text-slate-900"
+              : "border-transparent text-slate-500 hover:text-slate-800"
+          }`}
+        >
+          <Activity className="w-4 h-4" />
+          Live Flows
         </button>
       </div>
 
@@ -595,6 +617,11 @@ export function AdminAuditLogsModule() {
       {/* Section 4: System & Gateway Health */}
       {sectionTab === "health" && (
         <SystemHealthTab report={healthReport} isLoading={healthLoading} />
+      )}
+
+      {/* Section 5: Live User Flows */}
+      {sectionTab === "flows" && (
+        <LiveFlowsTab report={liveFlowsReport} isLoading={liveFlowsLoading} />
       )}
 
       {selectedLog && (

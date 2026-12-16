@@ -21,6 +21,7 @@ vi.mock("@/core/hooks/useBlockedIps", () => ({
 vi.mock("@/core/hooks/useSystemHealth", () => ({
   useSystemHealth: vi.fn(),
   useAdminPaymentLogs: vi.fn(),
+  useLiveFlows: vi.fn(),
 }));
 
 describe("AdminAuditLogsModule", () => {
@@ -102,6 +103,40 @@ describe("AdminAuditLogsModule", () => {
     vi.mocked(healthHooks.useAdminPaymentLogs).mockReturnValue({
       data: { items: [], totalCount: 0, page: 1, limit: 20, totalPages: 1 },
       isLoading: false,
+    } as any);
+
+    vi.mocked(healthHooks.useLiveFlows).mockReturnValue({
+      data: {
+        checkedAt: "2026-11-25T10:00:00.000Z",
+        uptimeSeconds: 3660,
+        overallVerdict: "All tracked customer flows are operating normally.",
+        pipelines: [
+          {
+            id: "commerce",
+            title: "Shopping, Checkout & Payment Flow",
+            subtitle: "Live 24h database outcomes + real-time API step telemetry",
+            overallStatus: "healthy",
+            steps: [
+              {
+                id: "cart_add",
+                label: "1. Add to Cart",
+                endpoint: "POST /api/v1/cart/items",
+                status: "healthy",
+                successCount: 12,
+                clientErrorCount: 0,
+                serverErrorCount: 0,
+                avgDurationMs: 45,
+                lastSuccessAt: "2026-11-25T10:00:00.000Z",
+                lastFailureAt: null,
+                summary: "12 OK · 0 4xx · 0 5xx",
+              },
+            ],
+          },
+        ],
+        recentIssues: [],
+      },
+      isLoading: false,
+      refetch: vi.fn(),
     } as any);
   });
 
@@ -186,5 +221,10 @@ describe("AdminAuditLogsModule", () => {
     expect(screen.getByText("12 ms")).toBeInTheDocument();
     expect(screen.getByText("PayU")).toBeInTheDocument();
     expect(screen.getByText("operational")).toBeInTheDocument();
+
+    // Switch to Live Flows tab
+    fireEvent.click(screen.getByRole("button", { name: /Live Flows/i }));
+    expect(screen.getByText("Shopping, Checkout & Payment Flow")).toBeInTheDocument();
+    expect(screen.getByText("1. Add to Cart")).toBeInTheDocument();
   });
 });

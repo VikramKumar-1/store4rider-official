@@ -168,22 +168,153 @@ export class AdminController {
 
   static async getPaymentLogs(req: NextRequest) {
     const url = new URL(req.url);
-    const page = parseInt(url.searchParams.get("page") || "1");
-    const limit = parseInt(url.searchParams.get("limit") || "20");
+    const page = Math.max(1, parseInt(url.searchParams.get("page") || "1", 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(url.searchParams.get("limit") || "20", 10) || 20));
     const skip = (page - 1) * limit;
 
+    const allowedStatuses = new Set([
+      "created",
+      "pending",
+      "captured",
+      "failed",
+      "refunded",
+      "partially_refunded",
+    ]);
+    const allowedGateways = new Set(["payu", "ccavenue", "snapmint", "upi"]);
+
+    const statusParam = url.searchParams.get("status")?.trim().toLowerCase() || "";
+    const gatewayParam = url.searchParams.get("gateway")?.trim().toLowerCase() || "";
+
+    const filter: Record<string, string> = {};
+    if (statusParam && allowedStatuses.has(statusParam)) {
+      filter.status = statusParam;
+    }
+    if (gatewayParam && allowedGateways.has(gatewayParam)) {
+      filter.gateway = gatewayParam;
+    }
+
     const { PaymentModel } = await import("../payment/payment.model");
-    
-    const logs = await PaymentModel.find({})
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean()
-      .exec();
 
-    const totalCount = await PaymentModel.countDocuments();
+    const [logs, totalCount] = await Promise.all([
+      PaymentModel.find(filter)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean()
+        .exec(),
+      PaymentModel.countDocuments(filter),
+    ]);
 
-    return ApiResponse.paginated(logs, totalCount, page, limit);
+    // Enrich current page with orderNumber, failureReason, and matching PAYMENT audit/webhook activity (batched, no N+1)
+    let enrichedLogs = logs;
+    try {
+      const mongoose = (await import("mongoose")).default;
+      const orderIds = Array.from(
+        new Set(
+          logs
+            .map((l: any) => String(l.orderId || "").trim())
+            .filter((id) => id && mongoose.Types.ObjectId.isValid(id))
+        )
+      );
+      const orderMap = new Map<string, any>();
+      if (orderIds.length > 0) {
+        const { OrderModel } = await import("../order/order.model");
+        const orders = await OrderModel.find({ _id: { $in: orderIds } })
+          .select("_id orderNumber status failureReason")
+          .lean()
+          .exec();
+        for (const o of orders) {
+          orderMap.set(String((o as any)._id), o);
+        }
+      }
+
+      const refKeys = Array.from(
+        new Set(
+          logs.flatMap((l: any) => {
+            const ord = orderMap.get(String(l.orderId || ""));
+            return [
+              String(l.orderId || "").trim(),
+              String(l.gatewayOrderId || "").trim(),
+              String(ord?.orderNumber || "").trim(),
+            ].filter(Boolean);
+          })
+        )
+      );
+
+      const activityByRef = new Map<string, any[]>();
+      if (refKeys.length > 0) {
+        const { AuditLogModel } = await import("../audit-log/audit-log.model");
+        const auditEvents = await AuditLogModel.find({
+          category: "PAYMENT",
+          "resource.id": { $in: refKeys },
+        })
+          .sort({ createdAt: -1 })
+          .limit(200)
+          .select("action severity status message metadata context resource createdAt")
+          .lean()
+          .exec();
+
+        for (const ev of auditEvents) {
+          const rid = String((ev as any).resource?.id || "").trim();
+          if (!rid) continue;
+          const bucket = activityByRef.get(rid) || [];
+          if (bucket.length < 10) {
+            bucket.push({
+              action: ev.action,
+              severity: ev.severity,
+              status: ev.status,
+              message: ev.message,
+              metadata: ev.metadata || {},
+              ip: (ev as any).context?.ip || undefined,
+              requestId: (ev as any).context?.requestId || undefined,
+              createdAt: ev.createdAt,
+            });
+            activityByRef.set(rid, bucket);
+          }
+        }
+      }
+
+      enrichedLogs = logs.map((l: any) => {
+        const ord = orderMap.get(String(l.orderId || ""));
+        const keysForRow = Array.from(
+          new Set(
+            [
+              String(ord?.orderNumber || "").trim(),
+              String(l.orderId || "").trim(),
+              String(l.gatewayOrderId || "").trim(),
+            ].filter(Boolean)
+          )
+        );
+        const mergedEvents: any[] = [];
+        const seen = new Set<string>();
+        for (const k of keysForRow) {
+          for (const ev of activityByRef.get(k) || []) {
+            const sig = `${ev.action}|${new Date(ev.createdAt).toISOString()}|${ev.message}`;
+            if (!seen.has(sig)) {
+              seen.add(sig);
+              mergedEvents.push(ev);
+            }
+          }
+        }
+        mergedEvents.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+        return {
+          ...l,
+          ...(ord
+            ? {
+                orderNumber: ord.orderNumber || undefined,
+                orderStatus: ord.status || undefined,
+                orderFailureReason: ord.failureReason || undefined,
+              }
+            : {}),
+          webhookActivity: mergedEvents.slice(0, 6),
+        };
+      });
+    } catch {
+      // Non-critical enrichment; fall back to raw payment records
+    }
+
+    return ApiResponse.paginated(enrichedLogs, totalCount, page, limit);
   }
 
   static async getTestProduct(req: NextRequest) {
@@ -305,5 +436,10 @@ export class AdminController {
         "X-Accel-Buffering": "no",
       },
     });
+  }
+
+  static async getLiveFlows(_req: NextRequest) {
+    const report = await AdminService.getLiveFlows();
+    return ApiResponse.success(report, "Live user flows report generated");
   }
 }

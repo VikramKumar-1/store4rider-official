@@ -17,6 +17,7 @@ import { UserRepository } from "../user/user.repository";
 import { NotFoundError } from "../../core/errors/AppError";
 import { logger } from "../../core/utils/logger";
 import { getClientIp } from "../../core/utils/clientIp";
+import { getRequestContext } from "../../core/utils/requestContext";
 
 const SENSITIVE_KEY_PATTERN =
   /(password|pass|token|secret|salt|workingkey|accesscode|apikey|api_key|authorization|cookie|privatekey|signature|hash)/i;
@@ -73,7 +74,7 @@ export class AuditLogService {
     try {
       const ip = getClientIp(req);
       const userAgent = req.headers.get("user-agent") || undefined;
-      const requestId = req.headers.get("x-request-id") || undefined;
+      const requestId = req.headers.get("x-request-id") || getRequestContext()?.requestId || undefined;
       const path = req.nextUrl?.pathname || undefined;
 
       return {

@@ -391,6 +391,14 @@ import { extractAdminFromAuth } from "../../core/middlewares/auth";
  *     responses:
  *       200:
  *         description: Gateway payment payload returned
+ *
+ * /api/v1/orders/client-error:
+ *   post:
+ *     summary: Record a sanitized customer-side checkout or payment redirect error for Admin diagnostics
+ *     tags: [Orders]
+ *     responses:
+ *       200:
+ *         description: Client checkout error recorded
  */
 export async function orderRouter(req: NextRequest, routePath: string[]): Promise<NextResponse | null> {
   const method = req.method;
@@ -414,6 +422,11 @@ export async function orderRouter(req: NextRequest, routePath: string[]): Promis
   if (method === "POST" && pathLen === 1 && (routePath[0] === "verify" || routePath[0] === "verify-payment")) {
     await checkPaymentSyncRateLimit(resolveRateLimitKey(req, ip));
     return await OrderController.verify(req);
+  }
+
+  if (method === "POST" && pathLen === 1 && routePath[0] === "client-error") {
+    await checkPaymentSyncRateLimit(resolveRateLimitKey(req, ip));
+    return await OrderController.reportClientError(req);
   }
 
   if (method === "GET" && pathLen === 1 && routePath[0] === "me") {

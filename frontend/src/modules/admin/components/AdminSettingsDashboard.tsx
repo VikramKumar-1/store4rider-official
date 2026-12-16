@@ -48,17 +48,17 @@ export default function AdminSettingsDashboard() {
   };
 
   return (
-    <div className="p-6">
+    <div className="p-6 admin-clay-card rounded-2xl">
       <div className="flex justify-between items-center mb-6">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Store Settings</h1>
-          <p className="text-xs text-slate-500 mt-1">
+          <h1 className="text-2xl font-semibold text-zinc-950 tracking-[-0.025em]">Store Settings</h1>
+          <p className="text-xs sm:text-[13px] text-zinc-500 mt-1">
             Configure global store rules including footer navigation, shipping rates, free shipping thresholds, partial COD, payments, and SEO in one place.
           </p>
         </div>
       </div>
 
-      <div className="mb-6 border-b border-neutral-200 flex gap-4 overflow-x-auto">
+      <div className="mb-6 border-b border-black/[0.06] flex gap-2 overflow-x-auto scrollbar-thin">
         <button
           onClick={() => handleSelectTab("contact")}
           className={`px-6 py-3 font-bold text-sm uppercase tracking-wide transition-all border-b-2 flex items-center gap-2 whitespace-nowrap cursor-pointer ${

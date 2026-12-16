@@ -6,6 +6,8 @@ import { applyRequestId } from "@/core/middlewares/requestId";
 import { errorHandler } from "@/core/middlewares/errorHandler";
 import { connectToDatabase, resetDatabaseConnectionCache } from "@/core/database/connection";
 import { logger } from "@/core/utils/logger";
+import { runWithRequestContext } from "@/core/utils/requestContext";
+import { runtimeMetrics } from "@/core/utils/runtimeMetrics";
 import {
   checkGeneralApiRateLimit,
   checkGeneralWriteRateLimit,
@@ -26,6 +28,32 @@ const applyHeaders = (response: NextResponse, req: NextRequest): NextResponse =>
   return response;
 };
 
+const logAccessSummary = (
+  req: NextRequest,
+  statusCode: number,
+  startedAt: number
+): void => {
+  const pathname = req.nextUrl.pathname;
+  const durationMs = Date.now() - startedAt;
+  runtimeMetrics.endRequest(req.method, pathname, statusCode, durationMs);
+  if (pathname.endsWith("/health")) return;
+  const payload = {
+    event: "http.request",
+    method: req.method,
+    path: pathname,
+    statusCode,
+    durationMs,
+    ...(durationMs >= 1500 ? { slowRequest: true } : {}),
+  };
+  if (statusCode >= 500) {
+    logger.error(payload, `[${req.method}] ${pathname} ${statusCode} (${durationMs}ms)`);
+  } else if (statusCode >= 400 || durationMs >= 1500) {
+    logger.warn(payload, `[${req.method}] ${pathname} ${statusCode} (${durationMs}ms)`);
+  } else {
+    logger.info(payload, `[${req.method}] ${pathname} ${statusCode} (${durationMs}ms)`);
+  }
+};
+
 const handleRequest = async (
   req: NextRequest, 
   props: { params: Promise<{ route?: string[] }> }
@@ -36,25 +64,32 @@ const handleRequest = async (
     return applyHeaders(res, req);
   }
 
-  try {
-    try {
-      await connectToDatabase();
-    } catch (firstDbErr: any) {
-      logger.warn(`Initial DB connect failed (${firstDbErr?.message || "unknown"}); resetting cache and retrying once...`);
-      resetDatabaseConnectionCache();
-      await connectToDatabase();
-    }
-    
-    const resolvedParams = props?.params ? await props.params : undefined;
-    let routePath = (resolvedParams?.route || []).filter(Boolean);
-    
-    // Normalize path by stripping any leading 'api' or version prefixes ('v1', 'v2')
-    while (routePath.length > 0 && (routePath[0] === "api" || /^v\d+$/i.test(routePath[0]))) {
-      routePath = routePath.slice(1);
-    }
-    
-    // Request Logger
-    logger.info(`[${req.method}] ${req.nextUrl.pathname}`);
+  const requestId = req.headers.get("x-request-id") || crypto.randomUUID();
+  const startedAt = Date.now();
+  runtimeMetrics.beginRequest();
+
+  return runWithRequestContext(
+    { requestId, method: req.method, path: req.nextUrl.pathname },
+    async () => {
+      try {
+        try {
+          await connectToDatabase();
+        } catch (firstDbErr: any) {
+          logger.warn(
+            { event: "db.connect_retry", error: firstDbErr?.message || "unknown" },
+            `Initial DB connect failed (${firstDbErr?.message || "unknown"}); resetting cache and retrying once...`
+          );
+          resetDatabaseConnectionCache();
+          await connectToDatabase();
+        }
+
+        const resolvedParams = props?.params ? await props.params : undefined;
+        let routePath = (resolvedParams?.route || []).filter(Boolean);
+
+        // Normalize path by stripping any leading 'api' or version prefixes ('v1', 'v2')
+        while (routePath.length > 0 && (routePath[0] === "api" || /^v\d+$/i.test(routePath[0]))) {
+          routePath = routePath.slice(1);
+        }
 
     // Global Baseline Rate Limiter (Protects ALL non-webhook/non-health endpoints from DDoS / scraping)
     // Authenticated users/staff are keyed by verified userId so multiple team members on one office Wi-Fi
@@ -161,30 +196,39 @@ const handleRequest = async (
       res = await centralRouter(req, routePath);
     }
     
-    if (!res) {
-      logger.warn(`[404] Route not found: ${req.method} ${req.nextUrl.pathname} (routePath: ${routePath.join('/')})`);
-      res = NextResponse.json({ error: "Route not found" }, { status: 404 });
-    }
+        if (!res) {
+          logger.warn(
+            { event: "http.not_found", method: req.method, path: req.nextUrl.pathname, routePath },
+            `[404] Route not found: ${req.method} ${req.nextUrl.pathname} (routePath: ${routePath.join("/")})`
+          );
+          res = NextResponse.json({ error: "Route not found" }, { status: 404 });
+        }
 
-    return applyHeaders(res, req);
-  } catch (error) {
-    const errorRes = errorHandler(error);
-    // Record ONLY true 500+ server crashes into Audit Logs (ignore 4xx auth/validation errors)
-    const isUnexpected500 = errorRes.status >= 500;
-    if (isUnexpected500) {
-      const msg = error instanceof Error ? error.message : "Unhandled internal error";
-      void AuditLogService.record({
-        category: "SYSTEM",
-        action: "UNHANDLED_API_ERROR",
-        severity: "critical",
-        status: "failure",
-        resource: { type: "API", label: req.nextUrl?.pathname || "/api" },
-        req,
-        message: `Unhandled server error on ${req.method} ${req.nextUrl?.pathname || "/api"}: ${msg}`,
-      });
+        const finalRes = applyHeaders(res, req);
+        logAccessSummary(req, finalRes.status, startedAt);
+        return finalRes;
+      } catch (error) {
+        const errorRes = errorHandler(error);
+        // Record ONLY true 500+ server crashes into Audit Logs (ignore 4xx auth/validation errors)
+        const isUnexpected500 = errorRes.status >= 500;
+        if (isUnexpected500) {
+          const msg = error instanceof Error ? error.message : "Unhandled internal error";
+          void AuditLogService.record({
+            category: "SYSTEM",
+            action: "UNHANDLED_API_ERROR",
+            severity: "critical",
+            status: "failure",
+            resource: { type: "API", label: req.nextUrl?.pathname || "/api" },
+            req,
+            message: `Unhandled server error on ${req.method} ${req.nextUrl?.pathname || "/api"}: ${msg}`,
+          });
+        }
+        const finalErrorRes = applyHeaders(errorRes, req);
+        logAccessSummary(req, finalErrorRes.status, startedAt);
+        return finalErrorRes;
+      }
     }
-    return applyHeaders(errorRes, req);
-  }
+  );
 };
 
 export const GET = handleRequest;

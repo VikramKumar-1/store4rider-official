@@ -361,17 +361,74 @@ export class OrderController {
         webhookResult = await OrderService.handleWebhook(rawBody, headers, gatewayType);
         const orderRef = webhookResult?.orderNumber || webhookResult?.orderId || getOrderId();
         const isWebhookSuccess = Boolean(webhookResult?.success);
+        const isRefundProcessed = webhookResult?.eventName === "refund.processed";
+        const isDisputeOrRefundFail =
+          webhookResult?.eventName === "refund.failed" || webhookResult?.eventName === "payment.disputed";
+        const isDuplicate = Boolean(webhookResult?.isDuplicate);
+        const isCancelled = Boolean(webhookResult?.isCancelled);
+        const gwLabel = gatewayType.toUpperCase();
+        const orderLabel = orderRef ? ` for ${orderRef}` : "";
+        const rawDetail = [
+          webhookResult?.failureReason,
+          webhookResult?.gatewayStatus ? `gatewayStatus=${webhookResult.gatewayStatus}` : "",
+          webhookResult?.unmappedStatus ? `unmappedStatus=${webhookResult.unmappedStatus}` : "",
+          webhookResult?.skippedReason ? `note=${webhookResult.skippedReason}` : "",
+        ]
+          .filter(Boolean)
+          .join(" | ");
+
+        let auditAction = "PAYMENT_WEBHOOK_PROCESSED";
+        let auditSeverity: "info" | "warning" | "critical" = "info";
+        let auditStatus: "success" | "failure" = "success";
+        let auditMessage = `Processed ${gwLabel} payment webhook${orderLabel}`;
+
+        if (isDuplicate) {
+          auditAction = "PAYMENT_WEBHOOK_DUPLICATE";
+          auditSeverity = "info";
+          auditStatus = isWebhookSuccess ? "success" : "failure";
+          auditMessage = `Duplicate ${gwLabel} webhook skipped${orderLabel} (${webhookResult?.eventName || "unknown"})`;
+        } else if (isWebhookSuccess) {
+          auditMessage = `Processed ${gwLabel} payment webhook${orderLabel}: captured (success)`;
+        } else if (webhookResult?.isPending) {
+          auditMessage = `Processed ${gwLabel} payment webhook${orderLabel}: pending bank confirmation`;
+        } else if (isRefundProcessed) {
+          auditMessage = `Processed ${gwLabel} refund webhook${orderLabel}: refund confirmed`;
+        } else if (isDisputeOrRefundFail) {
+          auditSeverity = "critical";
+          auditStatus = "failure";
+          auditMessage = `${gwLabel} ${webhookResult.eventName}${orderLabel}${rawDetail ? ` — ${rawDetail}` : ""}`;
+        } else if (isCancelled) {
+          auditSeverity = "warning";
+          auditStatus = "failure";
+          auditMessage = `${gwLabel} payment cancelled by customer${orderLabel}${rawDetail ? ` — ${rawDetail}` : ""}`;
+        } else {
+          auditSeverity = "warning";
+          auditStatus = "failure";
+          auditMessage = `${gwLabel} payment failed${orderLabel}${rawDetail ? ` — ${rawDetail}` : webhookResult?.message ? ` — ${webhookResult.message}` : ""}`;
+        }
+
         const { AuditLogService } = await import("../audit-log/audit-log.service");
-        await AuditLogService.record({
+        void AuditLogService.record({
           category: "PAYMENT",
-          action: "PAYMENT_WEBHOOK_PROCESSED",
-          severity: isWebhookSuccess ? "info" : "warning",
-          status: isWebhookSuccess ? "success" : "failure",
-          resource: { type: "Payment", id: orderRef || undefined, label: orderRef || gatewayType.toUpperCase() },
+          action: auditAction,
+          severity: auditSeverity,
+          status: auditStatus,
+          resource: { type: "Payment", id: orderRef || undefined, label: orderRef || gwLabel },
           req,
-          message: `Processed ${gatewayType.toUpperCase()} payment webhook${orderRef ? ` for ${orderRef}` : ""}: ${isWebhookSuccess ? "success" : webhookResult?.isPending ? "pending" : "failed/cancelled"}`,
-          metadata: { gateway: gatewayType, isExchangeFee: Boolean(webhookResult?.isExchangeFee) },
-        });
+          message: auditMessage,
+          metadata: {
+            gateway: gatewayType,
+            eventName: webhookResult?.eventName,
+            isExchangeFee: Boolean(webhookResult?.isExchangeFee),
+            isPending: Boolean(webhookResult?.isPending),
+            isCancelled,
+            isDuplicate,
+            ...(webhookResult?.gatewayStatus ? { gatewayStatus: webhookResult.gatewayStatus } : {}),
+            ...(webhookResult?.unmappedStatus ? { unmappedStatus: webhookResult.unmappedStatus } : {}),
+            ...(webhookResult?.failureReason ? { failureReason: webhookResult.failureReason } : {}),
+            ...(webhookResult?.skippedReason ? { skippedReason: webhookResult.skippedReason } : {}),
+          },
+        }).catch(() => {});
       }
       
       // Redirect user back to frontend after webhook processing
@@ -418,18 +475,30 @@ export class OrderController {
       return ApiResponse.success(webhookResult, "Webhook processed");
     } catch (err: any) {
       const orderRef = getOrderId();
+      const statusCode = err?.statusCode || 500;
+      if (statusCode >= 500) {
+        logger.error(
+          { event: "order.webhook.error", gateway: gatewayType, orderRef, statusCode, error: err?.message },
+          `${gatewayType.toUpperCase()} webhook error${orderRef ? ` for ${orderRef}` : ""}: ${err?.message}`
+        );
+      } else {
+        logger.warn(
+          { event: "order.webhook.rejected", gateway: gatewayType, orderRef, statusCode, error: err?.message },
+          `${gatewayType.toUpperCase()} webhook rejected${orderRef ? ` for ${orderRef}` : ""}: ${err?.message}`
+        );
+      }
       try {
         const { AuditLogService } = await import("../audit-log/audit-log.service");
-        await AuditLogService.record({
+        void AuditLogService.record({
           category: "PAYMENT",
           action: "PAYMENT_WEBHOOK_ERROR",
-          severity: "critical",
+          severity: statusCode >= 500 ? "critical" : "warning",
           status: "failure",
           resource: { type: "Payment", id: orderRef || undefined, label: orderRef || gatewayType.toUpperCase() },
           req,
           message: `${gatewayType.toUpperCase()} payment webhook error${orderRef ? ` for ${orderRef}` : ""}: ${err?.message || "Verification error"}`,
-          metadata: { gateway: gatewayType },
-        });
+          metadata: { gateway: gatewayType, statusCode },
+        }).catch(() => {});
       } catch {}
       if (isRedirect) {
         const isFailureRoute = Boolean(routePath && (routePath[2] === "failure" || routePath[2] === "cancel" || routePath[2] === "cancelled"));
@@ -906,5 +975,60 @@ export class OrderController {
     } catch {}
 
     return ApiResponse.success(updated, "Order items updated successfully");
+  }
+
+  static async reportClientError(req: NextRequest) {
+    const data = await OrderValidator.validateClientError(req);
+    let userId: string | undefined;
+    try {
+      const { extractUserFromAuth } = await import("../../core/middlewares/auth");
+      userId = extractUserFromAuth(req);
+    } catch {
+      userId = undefined;
+    }
+
+    const methodLabel = data.paymentMethod ? data.paymentMethod.toUpperCase() : "CHECKOUT";
+    const orderLabel = data.orderNumber ? ` for ${data.orderNumber}` : "";
+
+    logger.warn(
+      {
+        event: "checkout.client_error",
+        step: data.step,
+        paymentMethod: data.paymentMethod,
+        orderNumber: data.orderNumber,
+        statusCode: data.statusCode,
+        device: data.device,
+        userId,
+        error: data.errorMessage,
+      },
+      `Checkout client error (${data.step}/${methodLabel})${orderLabel}: ${data.errorMessage}`
+    );
+
+    try {
+      const { AuditLogService } = await import("../audit-log/audit-log.service");
+      void AuditLogService.record({
+        category: "PAYMENT",
+        action: "CHECKOUT_CLIENT_ERROR",
+        severity: "warning",
+        status: "failure",
+        actorUserId: userId,
+        resource: {
+          type: "Payment",
+          id: data.orderNumber || data.step,
+          label: data.orderNumber || methodLabel,
+        },
+        req,
+        message: `Customer checkout failed at ${data.step} (${methodLabel})${orderLabel}: ${data.errorMessage}`,
+        metadata: {
+          step: data.step,
+          paymentMethod: data.paymentMethod,
+          statusCode: data.statusCode,
+          device: data.device,
+          errorMessage: data.errorMessage,
+        },
+      }).catch(() => {});
+    } catch {}
+
+    return ApiResponse.success({ recorded: true }, "Client checkout error recorded");
   }
 }

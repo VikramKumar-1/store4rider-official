@@ -29,6 +29,7 @@ if (typeof window !== "undefined") {
 }
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
+import { reportCheckoutClientError } from "@/core/utils/checkoutTelemetry";
 import { useCartStore } from "@/stores/useCartStore";
 import { formatPrice, validateIndianMobile, buildCouponItemsPayload, checkCouponCartScopeEligibility, calculateCheckoutPricing, resolveCartItemUnitPrice, resolveActiveSpecialPrice } from "@store4riders/shared-utils";
 import TopBanner from "@/modules/homepage/components/TopBanner";
@@ -1481,7 +1482,14 @@ export const CheckoutPageModule = () => {
       const result = await syncOrderPaymentStatus(pendingDisplayOrderRef);
       applyPendingResolution(result, pendingDisplayOrderRef, true);
     } catch (err: any) {
-      toast.error(err?.response?.data?.error || "Could not reach bank status right now. Please try again.");
+      const errMsg = err?.response?.data?.error || "Could not reach bank status right now. Please try again.";
+      toast.error(errMsg);
+      reportCheckoutClientError({
+        step: "verify_payment",
+        orderNumber: pendingDisplayOrderRef,
+        errorMessage: errMsg,
+        statusCode: err?.response?.status,
+      });
     } finally {
       setIsCheckingPendingStatus(false);
     }
@@ -2129,10 +2137,20 @@ export const CheckoutPageModule = () => {
       customerGstin: formData.isB2b && formData.customerGstin ? formData.customerGstin.trim().toUpperCase() : undefined,
       businessName: formData.isB2b && formData.businessName ? formData.businessName.trim() : undefined,
     }, {
-      onError: () => {
+      onError: (err: any) => {
         submitLockRef.current = false;
         setIsProcessing(false);
         setIsRedirectingToGateway(false);
+        reportCheckoutClientError({
+          step: "place_order",
+          paymentMethod: paymentOption,
+          errorMessage:
+            err?.response?.data?.error ||
+            err?.response?.data?.message ||
+            err?.message ||
+            "Order creation failed",
+          statusCode: err?.response?.status,
+        });
       },
       onSuccess: (data: any) => {
         const resData = data?.data || data || {};
@@ -2173,6 +2191,12 @@ export const CheckoutPageModule = () => {
             setIsRedirectingToGateway(false);
             setIsProcessing(false);
             toast.info("Gateway redirect was interrupted or took too long. You can safely retry.");
+            reportCheckoutClientError({
+              step: "gateway_redirect",
+              paymentMethod: method,
+              orderNumber: ordId,
+              errorMessage: "Gateway redirect timed out (>15s) before leaving checkout",
+            });
           }, 15000);
           return;
         }
@@ -2319,12 +2343,18 @@ export const CheckoutPageModule = () => {
       }
       return null;
     } catch (err: any) {
-      toast.error(
+      const errMsg =
         err?.response?.data?.error ||
-          err?.response?.data?.message ||
-          err?.message ||
-          "Could not initialize order for Google Pay"
-      );
+        err?.response?.data?.message ||
+        err?.message ||
+        "Could not initialize order for Google Pay";
+      toast.error(errMsg);
+      reportCheckoutClientError({
+        step: "upi_init",
+        paymentMethod: "upi",
+        errorMessage: errMsg,
+        statusCode: err?.response?.status,
+      });
       return null;
     }
   };

@@ -879,21 +879,80 @@ export class OrderService {
       let gatewayResponse: any = null;
       
       if (paymentMethod !== "cod" || collectGatewayForCod) {
+        const gwStartedAt = Date.now();
         if (!cachedGatewayResult) {
           const gateway = PaymentGatewayFactory.create(actualGatewayType);
-          cachedGatewayResult = await gateway.createOrder(
-            {
-              ...orderData,
-              id: orderIdStr,
-              userEmail: user?.email,
-              snapmintMinOrderValue: settings.snapmintMinOrderValue,
-              ...(input.clientIp ? { clientIp: input.clientIp } : {}),
-            } as any,
-            gatewayAmount
-          );
+          try {
+            cachedGatewayResult = await gateway.createOrder(
+              {
+                ...orderData,
+                id: orderIdStr,
+                userEmail: user?.email,
+                snapmintMinOrderValue: settings.snapmintMinOrderValue,
+                ...(input.clientIp ? { clientIp: input.clientIp } : {}),
+              } as any,
+              gatewayAmount
+            );
+          } catch (gwErr: any) {
+            const durationMs = Date.now() - gwStartedAt;
+            logger.error(
+              {
+                event: "payment.session_init.failed",
+                orderId: orderIdStr,
+                orderNumber: orderData.orderNumber,
+                gateway: actualGatewayType,
+                paymentMethod,
+                isPartialCod: collectGatewayForCod,
+                amount: gatewayAmount,
+                durationMs,
+                error: gwErr?.message || "Gateway createOrder failed",
+              },
+              `Payment session init failed for ${orderData.orderNumber || orderIdStr} (${actualGatewayType}): ${gwErr?.message}`
+            );
+            void import("../audit-log/audit-log.service")
+              .then(({ AuditLogService }) =>
+                AuditLogService.record({
+                  category: "PAYMENT",
+                  action: "PAYMENT_SESSION_INIT_FAILED",
+                  severity: "critical",
+                  status: "failure",
+                  actorUserId: userId,
+                  resource: {
+                    type: "Payment",
+                    id: orderIdStr,
+                    label: orderData.orderNumber || orderIdStr,
+                  },
+                  message: `Failed to initialize ${actualGatewayType.toUpperCase()} session for ${orderData.orderNumber || orderIdStr}: ${gwErr?.message || "Unknown error"}`,
+                  metadata: {
+                    gateway: actualGatewayType,
+                    paymentMethod,
+                    isPartialCod: collectGatewayForCod,
+                    amount: gatewayAmount,
+                    durationMs,
+                  },
+                })
+              )
+              .catch(() => {});
+            throw gwErr;
+          }
         }
         gatewayOrderId = cachedGatewayResult.gatewayOrderId;
         gatewayResponse = cachedGatewayResult.gatewayResponse;
+
+        logger.info(
+          {
+            event: "payment.session_init.succeeded",
+            orderId: orderIdStr,
+            orderNumber: orderData.orderNumber,
+            gateway: actualGatewayType,
+            gatewayOrderId,
+            paymentMethod,
+            isPartialCod: collectGatewayForCod,
+            amount: gatewayAmount,
+            durationMs: Date.now() - gwStartedAt,
+          },
+          `Payment session initialized for ${orderData.orderNumber || orderIdStr} via ${actualGatewayType}`
+        );
         
         await PaymentRepository.create({
           orderId: orderIdStr,
@@ -1386,6 +1445,9 @@ export class OrderService {
     let finalOrderId = "";
     let guestOrderToken: string | undefined = undefined;
     let isExchangeFeePayment = false;
+    let resolvedFailureReason = "";
+    let isDuplicateEvent = false;
+    let skippedReason = "";
     let postCommitEmails: Array<[string, string, string]> = [];
     let postCommitDisputeAlert: { orderId: string; orderNumber: string; noteText: string; gateway: string } | null = null;
 
@@ -1435,12 +1497,14 @@ export class OrderService {
           if (typeof PaymentRepository.claimWebhookEvent === "function") {
             const claimed = await PaymentRepository.claimWebhookEvent(paymentIdStr, eventId, session);
             if (claimed === false) {
+              isDuplicateEvent = true;
               logger.info(`Webhook event ${eventId} already processed for payment ${paymentIdStr}`);
               return;
             }
           } else {
             const alreadyProcessed = await PaymentRepository.hasProcessedEvent(paymentIdStr, eventId);
             if (alreadyProcessed) {
+              isDuplicateEvent = true;
               logger.info(`Webhook event ${eventId} already processed for payment ${paymentIdStr}`);
               return;
             }
@@ -1601,7 +1665,6 @@ export class OrderService {
           logger.info(`Webhook recorded pending payment confirmation for order ${orderIdStr}`);
         }
         else if (eventName === "payment.failed") {
-          if (order.status !== "pending_payment") return;
           const isCancelledExit = Boolean(event?.payload?.isCancelled);
           const failureReason =
             event?.payload?.statusMessage ||
@@ -1611,6 +1674,11 @@ export class OrderService {
               : event?.payload?.status
               ? `Payment failed: ${event.payload.status}`
               : "Payment declined or cancelled by customer at gateway");
+          resolvedFailureReason = failureReason;
+          if (order.status !== "pending_payment") {
+            skippedReason = order.failureReason || `Order already in '${order.status}' status`;
+            return;
+          }
           await OrderRepository.updateStatus(orderIdStr, "failed", { failureReason }, session);
           await PaymentRepository.atomicStatusTransition(paymentIdStr, ["created", "pending"], "failed", {}, session);
           
@@ -1774,23 +1842,40 @@ export class OrderService {
       );
     }
 
+    const resolvedGatewayStatus = paymentEntity?.status ? String(paymentEntity.status) : undefined;
+    const resolvedUnmappedStatus = paymentEntity?.unmappedStatus ? String(paymentEntity.unmappedStatus) : undefined;
+    const effectiveFailureReason =
+      resolvedFailureReason ||
+      (paymentEntity?.statusMessage ? String(paymentEntity.statusMessage) : "") ||
+      (paymentEntity?.error_Message ? String(paymentEntity.error_Message) : "") ||
+      undefined;
+
     return {
       success: eventName === "payment.captured" && !stockFailed,
       isPending: eventName === "payment.pending",
       isCancelled: Boolean(paymentEntity?.isCancelled),
+      isDuplicate: isDuplicateEvent,
       isExchangeFee: isExchangeFeePayment,
       orderNumber: finalOrderNumber || gatewayOrderId,
       orderId: finalOrderId || gatewayOrderId,
       ...(guestOrderToken ? { guestOrderToken } : {}),
       eventName,
-      message:
-        eventName === "payment.captured"
-          ? stockFailed
-            ? "Insufficient stock"
-            : "Payment captured"
-          : eventName === "payment.pending"
-          ? "Payment pending bank confirmation"
-          : "Payment failed",
+      ...(resolvedGatewayStatus ? { gatewayStatus: resolvedGatewayStatus } : {}),
+      ...(resolvedUnmappedStatus ? { unmappedStatus: resolvedUnmappedStatus } : {}),
+      ...(effectiveFailureReason ? { failureReason: effectiveFailureReason } : {}),
+      ...(skippedReason ? { skippedReason } : {}),
+      message: isDuplicateEvent
+        ? "Duplicate webhook event skipped (already processed)"
+        : eventName === "payment.captured"
+        ? stockFailed
+          ? "Insufficient stock"
+          : "Payment captured"
+        : eventName === "payment.pending"
+        ? "Payment pending bank confirmation"
+        : eventName === "payment.failed"
+        ? effectiveFailureReason ||
+          (paymentEntity?.isCancelled ? "Payment cancelled by customer at gateway" : "Payment failed at gateway")
+        : `Webhook event: ${eventName}`,
     };
   }
 
@@ -5210,6 +5295,14 @@ export class OrderService {
 
       let expiredCount = 0;
       let recoveredCount = 0;
+      let expiredWithGatewaySessionCount = 0;
+      let expiredWithoutGatewaySessionCount = 0;
+      const sampleExpiredOrders: Array<{
+        orderNumber: string;
+        paymentMethod: string;
+        hasGatewaySession: boolean;
+        lastS2SStatus: string;
+      }> = [];
 
       for (const staleOrder of staleOrders) {
         const orderRef = staleOrder.orderNumber || String((staleOrder as any)._id || staleOrder.id || "");
@@ -5217,11 +5310,15 @@ export class OrderService {
         if (!orderDbId) continue;
 
         let shouldExpire = true;
+        let lastS2SStatus = "not_checked";
         const hasGatewaySession = Boolean(staleOrder.gatewayOrderId && String(staleOrder.gatewayOrderId).trim());
         // Include Partial COD orders (paymentMethod === "cod" with a PayU gatewayOrderId) in pre-expiry S2S verification
         if (hasGatewaySession || (staleOrder.paymentMethod && staleOrder.paymentMethod !== "cod")) {
           try {
             const syncResult = await this.syncPaymentStatus(orderRef);
+            lastS2SStatus = syncResult?.isConfirmed
+              ? "confirmed"
+              : syncResult?.gatewayStatus || "unconfirmed";
             if (syncResult?.isConfirmed) {
               recoveredCount++;
               shouldExpire = false;
@@ -5231,7 +5328,18 @@ export class OrderService {
                 shouldExpire = false;
               }
             }
-          } catch {
+          } catch (syncErr: any) {
+            lastS2SStatus = "s2s_error";
+            logger.warn(
+              {
+                event: "payment.stale_s2s_check_failed",
+                orderId: orderDbId,
+                orderNumber: orderRef,
+                gatewayOrderId: staleOrder.gatewayOrderId || undefined,
+                error: syncErr?.message || "Unknown S2S error",
+              },
+              `Pre-expiry S2S check failed for ${orderRef}: ${syncErr?.message || "Unknown"}`
+            );
             const createdAtMs = staleOrder.createdAt ? new Date(staleOrder.createdAt).getTime() : 0;
             if (createdAtMs && createdAtMs > twoHoursAgo.getTime()) {
               shouldExpire = false;
@@ -5248,11 +5356,46 @@ export class OrderService {
           );
           if (updated) {
             expiredCount++;
+            if (hasGatewaySession) {
+              expiredWithGatewaySessionCount++;
+            } else {
+              expiredWithoutGatewaySessionCount++;
+            }
+            if (sampleExpiredOrders.length < 15) {
+              sampleExpiredOrders.push({
+                orderNumber: orderRef,
+                paymentMethod: String(staleOrder.paymentMethod || "unknown"),
+                hasGatewaySession,
+                lastS2SStatus,
+              });
+            }
+            logger.info(
+              {
+                event: "payment.stale_expired",
+                orderId: orderDbId,
+                orderNumber: orderRef,
+                paymentMethod: staleOrder.paymentMethod,
+                hasGatewaySession,
+                gatewayOrderId: staleOrder.gatewayOrderId || undefined,
+                lastS2SStatus,
+              },
+              `Expired unpaid order ${orderRef} (hasGatewaySession=${hasGatewaySession}, lastS2SStatus=${lastS2SStatus})`
+            );
             if (hasGatewaySession || (staleOrder.paymentMethod && staleOrder.paymentMethod !== "cod")) {
               void this.dispatchPaymentFailedWhatsAppOnce(
                 updated,
                 "Checkout abandoned / Payment window expired (30m)"
-              ).catch(() => {});
+              ).catch((waErr: any) => {
+                logger.warn(
+                  {
+                    event: "payment.stale_whatsapp_failed",
+                    orderId: orderDbId,
+                    orderNumber: orderRef,
+                    error: waErr?.message,
+                  },
+                  `WhatsApp failure alert failed for ${orderRef}`
+                );
+              });
             }
           }
         }
@@ -5260,8 +5403,34 @@ export class OrderService {
 
       if (recoveredCount > 0 || expiredCount > 0) {
         logger.info(
+          {
+            event: "payment.stale_reconciliation.summary",
+            recoveredCount,
+            expiredCount,
+            expiredWithGatewaySessionCount,
+            expiredWithoutGatewaySessionCount,
+          },
           `Stale order reconciliation complete: recovered ${recoveredCount} captured orders, expired ${expiredCount} unpaid orders`
         );
+        void import("../audit-log/audit-log.service")
+          .then(({ AuditLogService }) =>
+            AuditLogService.record({
+              category: "PAYMENT",
+              action: "PAYMENT_STALE_RECONCILIATION",
+              severity: expiredWithGatewaySessionCount > 0 ? "warning" : "info",
+              status: "success",
+              resource: { type: "Payment", label: "30m Stale Reconciliation" },
+              message: `Stale reconciliation: recovered ${recoveredCount}, expired ${expiredCount} (with gateway session: ${expiredWithGatewaySessionCount}, without session: ${expiredWithoutGatewaySessionCount})`,
+              metadata: {
+                recoveredCount,
+                expiredCount,
+                expiredWithGatewaySessionCount,
+                expiredWithoutGatewaySessionCount,
+                sampleExpiredOrders,
+              },
+            })
+          )
+          .catch(() => {});
       }
       return expiredCount;
     } catch (error: any) {

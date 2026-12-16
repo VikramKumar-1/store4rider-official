@@ -4,6 +4,7 @@ import { ShipmentService } from "./shipment.service";
 import { ShippingSettingsModel } from "./models/shipping-settings.model";
 import { ShippingProviderFactory } from "../../core/shipping/ShippingProviderFactory";
 import { AppError } from "../../core/errors/AppError";
+import { logger } from "../../core/utils/logger";
 
 export class ShippingController {
   // -------------------------------------------------------------------------
@@ -346,6 +347,7 @@ export class ShippingController {
   }
 
   static async handleWebhook(req: NextRequest, provider: string) {
+    const startedAt = Date.now();
     const rawBody = await req.text();
     let payload: any = {};
     const trimmed = rawBody.trim();
@@ -367,7 +369,55 @@ export class ShippingController {
       headers[key.toLowerCase()] = val;
     });
 
-    await ShipmentService.handleWebhook(provider, payload, headers, rawBody);
-    return ApiResponse.success({}, "Webhook processed successfully");
+    const awbHint = String(
+      payload?.awb || payload?.awb_code || payload?.waybill || payload?.Shipment?.AWB || ""
+    ).trim();
+
+    try {
+      await ShipmentService.handleWebhook(provider, payload, headers, rawBody);
+      logger.info(
+        {
+          event: "shipping.webhook.processed",
+          provider,
+          awb: awbHint || undefined,
+          durationMs: Date.now() - startedAt,
+        },
+        `Processed ${provider.toUpperCase()} shipping webhook${awbHint ? ` (AWB: ${awbHint})` : ""}`
+      );
+      return ApiResponse.success({}, "Webhook processed successfully");
+    } catch (err: any) {
+      const statusCode = err?.statusCode || 500;
+      const logPayload = {
+        event: "shipping.webhook.failed",
+        provider,
+        awb: awbHint || undefined,
+        statusCode,
+        durationMs: Date.now() - startedAt,
+        error: err?.message || "Shipping webhook error",
+      };
+      if (statusCode >= 500) {
+        logger.error(logPayload, `${provider.toUpperCase()} shipping webhook error: ${err?.message}`);
+      } else {
+        logger.warn(logPayload, `${provider.toUpperCase()} shipping webhook rejected: ${err?.message}`);
+      }
+      try {
+        const { AuditLogService } = await import("../audit-log/audit-log.service");
+        void AuditLogService.record({
+          category: "SHIPPING",
+          action: "SHIPPING_WEBHOOK_ERROR",
+          severity: statusCode >= 500 ? "critical" : "warning",
+          status: "failure",
+          resource: {
+            type: "Shipment",
+            id: awbHint || provider,
+            label: awbHint || provider.toUpperCase(),
+          },
+          req,
+          message: `${provider.toUpperCase()} shipping webhook failed${awbHint ? ` (AWB: ${awbHint})` : ""}: ${err?.message || "Invalid webhook"}`,
+          metadata: { provider, statusCode, awb: awbHint || undefined },
+        }).catch(() => {});
+      } catch {}
+      throw err;
+    }
   }
 }

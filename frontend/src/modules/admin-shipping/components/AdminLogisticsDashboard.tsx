@@ -131,24 +131,19 @@ export function AdminLogisticsDashboard() {
     <div className="space-y-6">
       
       {/* Top Warehouse Header */}
-      <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-slate-800 text-white rounded-2xl px-6 py-5 shadow-md border border-slate-800/90 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="bg-gradient-to-r from-[#1E293B] via-[#26334A] to-[#1E293B] border border-slate-700/60 rounded-2xl px-5 py-3.5 shadow-[0_8px_24px_-6px_rgba(15,23,42,0.28)] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center text-amber-400 shadow-inner shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-white/15 border border-white/20 flex items-center justify-center text-white shrink-0">
             <Truck className="w-5 h-5" />
           </div>
-          <div>
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-lg sm:text-xl font-bold tracking-tight text-white">
-                Logistics Dispatch &amp; Tracking
-              </h1>
-              <span className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                Live Sync
-              </span>
-            </div>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Manage packing, courier AWB assignment, and real-time transit milestones
-            </p>
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-base sm:text-lg font-bold tracking-tight text-white">
+              Logistics Dispatch &amp; Tracking
+            </h2>
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-white/15 text-white border border-white/20">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              Live Sync
+            </span>
           </div>
         </div>
 
@@ -157,37 +152,43 @@ export function AdminLogisticsDashboard() {
           <button
             onClick={() => refetch()}
             disabled={isFetching}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold border border-white/15 transition-all shadow-xs disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-zinc-100 text-zinc-900 text-xs font-semibold border border-white/90 shadow-sm transition-colors disabled:opacity-50"
             title="Refresh order list"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? "animate-spin text-amber-400" : "text-slate-200"}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? "animate-spin text-[#6326E8]" : "text-[#4C3585]"}`} />
             <span>{isFetching ? "Updating..." : "Refresh"}</span>
           </button>
         </div>
       </div>
 
-      {/* 5 Warehouse Pipeline Status Cards */}
+      {/* 5 Warehouse Pipeline Status Cards — Crisp White + Vibrant Active Hero Gradient + Optimized Shadow */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3.5">
         
         {/* Card 1: To Pack */}
         <button
           type="button"
           onClick={() => handleFilterChange("NEW")}
-          className={`group p-4 rounded-2xl border text-left flex flex-col justify-between transition-all duration-200 ${
+          className={`relative overflow-hidden group p-4 rounded-2xl border text-left flex flex-col justify-between transition-colors ${
             activeFilter === "NEW"
-              ? "bg-amber-50/70 border-amber-400 shadow-sm ring-2 ring-amber-400/25"
-              : "bg-white border-slate-200/90 hover:border-slate-300 hover:shadow-md shadow-xs"
+              ? "bg-gradient-to-br from-[#8247FF] to-[#6326E8] border-[#6326E8] shadow-[0_10px_24px_-6px_rgba(116,56,245,0.42)]"
+              : "bg-white border-zinc-200/80 hover:border-purple-300 hover:bg-purple-50/35 shadow-[0_6px_20px_-6px_rgba(15,23,42,0.08),0_2px_6px_-2px_rgba(15,23,42,0.04)]"
           }`}
         >
-          <div className="flex items-center justify-between w-full">
-            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+          <svg aria-hidden="true" viewBox="0 0 120 80" className={`pointer-events-none absolute -right-1 -bottom-1 w-24 h-16 ${activeFilter === "NEW" ? "text-white/20" : "text-zinc-300/70 group-hover:text-purple-300/70 transition-colors"}`}>
+            <path d="M74 24 L94 14 L114 24 L114 54 L94 64 L74 54 Z" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+            <path d="M74 24 L94 34 L114 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+            <path d="M94 34 L94 64" fill="none" stroke="currentColor" strokeWidth="2" />
+            <path d="M84 19 L104 29" fill="none" stroke="currentColor" strokeWidth="1.75" strokeDasharray="3 2" />
+          </svg>
+          <div className="relative z-10 flex items-center justify-between w-full">
+            <span className={`text-[11px] font-bold uppercase tracking-[0.06em] ${activeFilter === "NEW" ? "text-white/90" : "text-zinc-500"}`}>
               To Pack
             </span>
-            <div className="w-8 h-8 rounded-xl bg-amber-100/80 text-amber-700 flex items-center justify-center group-hover:scale-105 transition-transform">
+            <div className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors ${activeFilter === "NEW" ? "bg-white text-[#7438F5] shadow-sm" : "bg-[#F4F5F8] text-zinc-600 group-hover:bg-purple-100 group-hover:text-[#7438F5]"}`}>
               <Package className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-2xl font-bold text-slate-900 mt-3 tabular-nums tracking-tight">
+          <div className={`relative z-10 text-[28px] font-extrabold mt-3 tabular-nums tracking-[-0.03em] leading-none ${activeFilter === "NEW" ? "text-white" : "text-zinc-950"}`}>
             {isLoading ? "-" : newOrdersCount}
           </div>
         </button>
@@ -196,21 +197,26 @@ export function AdminLogisticsDashboard() {
         <button
           type="button"
           onClick={() => handleFilterChange("PACKED")}
-          className={`group p-4 rounded-2xl border text-left flex flex-col justify-between transition-all duration-200 ${
+          className={`relative overflow-hidden group p-4 rounded-2xl border text-left flex flex-col justify-between transition-colors ${
             activeFilter === "PACKED"
-              ? "bg-sky-50/70 border-sky-400 shadow-sm ring-2 ring-sky-400/25"
-              : "bg-white border-slate-200/90 hover:border-slate-300 hover:shadow-md shadow-xs"
+              ? "bg-gradient-to-br from-[#14B8A6] to-[#0D9488] border-[#0D9488] shadow-[0_10px_24px_-6px_rgba(13,148,136,0.42)]"
+              : "bg-white border-zinc-200/80 hover:border-teal-300 hover:bg-teal-50/35 shadow-[0_6px_20px_-6px_rgba(15,23,42,0.08),0_2px_6px_-2px_rgba(15,23,42,0.04)]"
           }`}
         >
-          <div className="flex items-center justify-between w-full">
-            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+          <svg aria-hidden="true" viewBox="0 0 120 80" className={`pointer-events-none absolute -right-2 -bottom-2 w-24 h-16 ${activeFilter === "PACKED" ? "text-white/20" : "text-zinc-300/60 group-hover:text-teal-300/70 transition-colors"}`}>
+            <rect x="64" y="28" width="28" height="28" rx="6" fill="none" stroke="currentColor" strokeWidth="2" />
+            <rect x="82" y="16" width="28" height="28" rx="6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="3 3" />
+            <path d="M18 68 C 42 54, 52 38, 78 42" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+          </svg>
+          <div className="relative z-10 flex items-center justify-between w-full">
+            <span className={`text-[11px] font-bold uppercase tracking-[0.06em] ${activeFilter === "PACKED" ? "text-white/90" : "text-zinc-500"}`}>
               Packed &amp; Ready
             </span>
-            <div className="w-8 h-8 rounded-xl bg-sky-100/80 text-sky-700 flex items-center justify-center group-hover:scale-105 transition-transform">
+            <div className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors ${activeFilter === "PACKED" ? "bg-white text-teal-600 shadow-sm" : "bg-[#F4F5F8] text-zinc-600 group-hover:bg-teal-100 group-hover:text-teal-600"}`}>
               <Package className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-2xl font-bold text-slate-900 mt-3 tabular-nums tracking-tight">
+          <div className={`relative z-10 text-[28px] font-extrabold mt-3 tabular-nums tracking-[-0.03em] leading-none ${activeFilter === "PACKED" ? "text-white" : "text-zinc-950"}`}>
             {isLoading ? "-" : packedOrdersCount}
           </div>
         </button>
@@ -219,21 +225,26 @@ export function AdminLogisticsDashboard() {
         <button
           type="button"
           onClick={() => handleFilterChange("IN_TRANSIT")}
-          className={`group p-4 rounded-2xl border text-left flex flex-col justify-between transition-all duration-200 ${
+          className={`relative overflow-hidden group p-4 rounded-2xl border text-left flex flex-col justify-between transition-colors ${
             activeFilter === "IN_TRANSIT"
-              ? "bg-blue-50/70 border-blue-400 shadow-sm ring-2 ring-blue-400/25"
-              : "bg-white border-slate-200/90 hover:border-slate-300 hover:shadow-md shadow-xs"
+              ? "bg-gradient-to-br from-[#4F5DFB] to-[#3B47E6] border-[#3B47E6] shadow-[0_10px_24px_-6px_rgba(68,82,246,0.42)]"
+              : "bg-white border-zinc-200/80 hover:border-zinc-300 shadow-[0_6px_20px_-6px_rgba(15,23,42,0.08),0_2px_6px_-2px_rgba(15,23,42,0.04)]"
           }`}
         >
-          <div className="flex items-center justify-between w-full">
-            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+          <svg aria-hidden="true" viewBox="0 0 120 80" className={`pointer-events-none absolute -right-2 -bottom-2 w-24 h-16 ${activeFilter === "IN_TRANSIT" ? "text-white/20" : "text-zinc-300/60"}`}>
+            <path d="M8 62 C 35 62, 45 26, 76 34 S 105 18, 118 22" fill="none" stroke="currentColor" strokeWidth="2.5" strokeDasharray="4 4" strokeLinecap="round" />
+            <circle cx="76" cy="34" r="4" fill="currentColor" />
+            <circle cx="110" cy="22" r="5" fill="none" stroke="currentColor" strokeWidth="2" />
+          </svg>
+          <div className="relative z-10 flex items-center justify-between w-full">
+            <span className={`text-[11px] font-bold uppercase tracking-[0.06em] ${activeFilter === "IN_TRANSIT" ? "text-white/90" : "text-zinc-500"}`}>
               In Transit
             </span>
-            <div className="w-8 h-8 rounded-xl bg-blue-100/80 text-blue-700 flex items-center justify-center group-hover:scale-105 transition-transform">
+            <div className={`w-8 h-8 rounded-xl flex items-center justify-center ${activeFilter === "IN_TRANSIT" ? "bg-white text-[#4452F6] shadow-sm" : "bg-[#F4F5F8] text-zinc-600"}`}>
               <Truck className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-2xl font-bold text-slate-900 mt-3 tabular-nums tracking-tight">
+          <div className={`relative z-10 text-[28px] font-extrabold mt-3 tabular-nums tracking-[-0.03em] leading-none ${activeFilter === "IN_TRANSIT" ? "text-white" : "text-zinc-950"}`}>
             {isLoading ? "-" : inTransitCount}
           </div>
         </button>
@@ -242,21 +253,26 @@ export function AdminLogisticsDashboard() {
         <button
           type="button"
           onClick={() => handleFilterChange("DELIVERED")}
-          className={`group p-4 rounded-2xl border text-left flex flex-col justify-between transition-all duration-200 ${
+          className={`relative overflow-hidden group p-4 rounded-2xl border text-left flex flex-col justify-between transition-colors ${
             activeFilter === "DELIVERED"
-              ? "bg-emerald-50/70 border-emerald-400 shadow-sm ring-2 ring-emerald-400/25"
-              : "bg-white border-slate-200/90 hover:border-slate-300 hover:shadow-md shadow-xs"
+              ? "bg-gradient-to-br from-[#10B981] to-[#059669] border-[#059669] shadow-[0_10px_24px_-6px_rgba(16,185,129,0.42)]"
+              : "bg-white border-zinc-200/80 hover:border-zinc-300 shadow-[0_6px_20px_-6px_rgba(15,23,42,0.08),0_2px_6px_-2px_rgba(15,23,42,0.04)]"
           }`}
         >
-          <div className="flex items-center justify-between w-full">
-            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+          <svg aria-hidden="true" viewBox="0 0 120 80" className={`pointer-events-none absolute -right-2 -bottom-2 w-24 h-16 ${activeFilter === "DELIVERED" ? "text-white/20" : "text-zinc-300/60"}`}>
+            <circle cx="94" cy="46" r="22" fill="none" stroke="currentColor" strokeWidth="2" />
+            <circle cx="94" cy="46" r="32" fill="none" stroke="currentColor" strokeWidth="1.2" strokeDasharray="3 3" />
+            <path d="M84 46 L91 53 L105 39" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          <div className="relative z-10 flex items-center justify-between w-full">
+            <span className={`text-[11px] font-bold uppercase tracking-[0.06em] ${activeFilter === "DELIVERED" ? "text-white/90" : "text-zinc-500"}`}>
               Delivered
             </span>
-            <div className="w-8 h-8 rounded-xl bg-emerald-100/80 text-emerald-700 flex items-center justify-center group-hover:scale-105 transition-transform">
+            <div className={`w-8 h-8 rounded-xl flex items-center justify-center ${activeFilter === "DELIVERED" ? "bg-white text-emerald-600 shadow-sm" : "bg-[#F4F5F8] text-zinc-600"}`}>
               <CheckCircle2 className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-2xl font-bold text-slate-900 mt-3 tabular-nums tracking-tight">
+          <div className={`relative z-10 text-[28px] font-extrabold mt-3 tabular-nums tracking-[-0.03em] leading-none ${activeFilter === "DELIVERED" ? "text-white" : "text-zinc-950"}`}>
             {isLoading ? "-" : deliveredCount}
           </div>
         </button>
@@ -265,21 +281,26 @@ export function AdminLogisticsDashboard() {
         <button
           type="button"
           onClick={() => handleFilterChange("ISSUE")}
-          className={`group p-4 rounded-2xl border text-left flex flex-col justify-between transition-all duration-200 ${
+          className={`relative overflow-hidden group p-4 rounded-2xl border text-left flex flex-col justify-between transition-colors ${
             activeFilter === "ISSUE"
-              ? "bg-rose-50/70 border-rose-400 shadow-sm ring-2 ring-rose-400/25"
-              : "bg-white border-slate-200/90 hover:border-slate-300 hover:shadow-md shadow-xs"
+              ? "bg-gradient-to-br from-[#EF4444] to-[#DC2626] border-[#DC2626] shadow-[0_10px_24px_-6px_rgba(220,38,38,0.42)]"
+              : "bg-white border-zinc-200/80 hover:border-red-300 hover:bg-red-50/35 shadow-[0_6px_20px_-6px_rgba(15,23,42,0.08),0_2px_6px_-2px_rgba(15,23,42,0.04)]"
           }`}
         >
-          <div className="flex items-center justify-between w-full">
-            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+          <svg aria-hidden="true" viewBox="0 0 120 80" className={`pointer-events-none absolute -right-2 -bottom-2 w-24 h-16 ${activeFilter === "ISSUE" ? "text-white/20" : "text-zinc-300/60 group-hover:text-red-300/70 transition-colors"}`}>
+            <path d="M16 68 L44 48 L64 58 L98 22" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+            <circle cx="98" cy="22" r="4" fill="currentColor" />
+            <circle cx="98" cy="22" r="12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="3 3" />
+          </svg>
+          <div className="relative z-10 flex items-center justify-between w-full">
+            <span className={`text-[11px] font-bold uppercase tracking-[0.06em] ${activeFilter === "ISSUE" ? "text-white/90" : "text-zinc-500"}`}>
               Issues
             </span>
-            <div className="w-8 h-8 rounded-xl bg-rose-100/80 text-rose-700 flex items-center justify-center group-hover:scale-105 transition-transform">
+            <div className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors ${activeFilter === "ISSUE" ? "bg-white text-red-600 shadow-sm" : "bg-[#F4F5F8] text-zinc-600 group-hover:bg-red-100 group-hover:text-red-600"}`}>
               <AlertTriangle className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-2xl font-bold text-slate-900 mt-3 tabular-nums tracking-tight">
+          <div className={`relative z-10 text-[28px] font-extrabold mt-3 tabular-nums tracking-[-0.03em] leading-none ${activeFilter === "ISSUE" ? "text-white" : "text-zinc-950"}`}>
             {isLoading ? "-" : issuesCount}
           </div>
         </button>
@@ -287,25 +308,25 @@ export function AdminLogisticsDashboard() {
       </div>
 
       {/* Orders Table Container (min-h-[580px] keeps layout 100% stable, zero jump) */}
-      <div className="bg-white border border-slate-200/90 shadow-sm rounded-2xl overflow-hidden min-h-[580px] flex flex-col justify-between">
+      <div className="bg-white border border-zinc-200/80 shadow-[0_4px_20px_-4px_rgba(15,23,42,0.05)] rounded-2xl overflow-hidden min-h-[580px] flex flex-col justify-between">
         
         {/* Table Search & Status Chips */}
         <div>
-          <div className="p-3.5 border-b border-slate-200/80 bg-slate-50/50 flex flex-col xl:flex-row gap-3 justify-between items-stretch xl:items-center">
+          <div className="p-3.5 border-b border-zinc-200/80 bg-zinc-50/50 flex flex-col xl:flex-row gap-3 justify-between items-stretch xl:items-center">
             
             <div className="relative w-full sm:w-64 xl:w-72 shrink-0">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 placeholder="Search order #, customer, city, AWB..."
                 value={searchInputValue}
                 onChange={(e) => setSearchInputValue(e.target.value)}
-                className="w-full pl-8 pr-7 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:border-slate-400 focus:ring-2 focus:ring-slate-900/5 shadow-xs transition-all"
+                className="w-full pl-8 pr-7 py-2 bg-white border border-zinc-200 rounded-xl text-xs font-medium focus:outline-none focus:border-zinc-400 transition-colors"
               />
               {searchInputValue && (
                 <button
                   onClick={() => setSearchInputValue("")}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 text-xs font-bold"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 text-xs font-bold"
                 >
                   ✕
                 </button>
@@ -330,13 +351,13 @@ export function AdminLogisticsDashboard() {
                     key={filter.key}
                     type="button"
                     onClick={() => handleFilterChange(filter.key as FilterStatus)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all ${
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
                       isActive
-                        ? "bg-slate-900 text-white shadow-sm"
-                        : "bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200"
+                        ? "bg-zinc-900 text-white"
+                        : "bg-white text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 border border-zinc-200"
                     }`}
                   >
-                    <Icon className={`w-3.5 h-3.5 ${isActive ? "text-amber-400" : "text-slate-400"}`} />
+                    <Icon className={`w-3.5 h-3.5 ${isActive ? "text-white" : "text-zinc-400"}`} />
                     <span>{filter.label}</span>
                   </button>
                 );
@@ -837,10 +858,10 @@ export function AdminLogisticsDashboard() {
                             <button
                               type="button"
                               onClick={() => setSelectedQuickViewOrder(order)}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs border border-slate-200 transition-colors"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-zinc-50 text-zinc-700 font-semibold text-xs border border-zinc-200 transition-colors"
                               title="View order details"
                             >
-                              <Eye className="w-3 h-3 text-slate-500" />
+                              <Eye className="w-3 h-3 text-zinc-500" />
                               <span>View</span>
                             </button>
 
@@ -848,7 +869,7 @@ export function AdminLogisticsDashboard() {
                               <button
                                 type="button"
                                 onClick={() => setFulfillOrderId(order.id)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs shadow-sm transition-colors"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#4452F6] hover:bg-[#3745E5] text-white font-semibold text-xs transition-colors"
                                 title="Pack order and send to courier"
                               >
                                 <Package className="w-3 h-3" />

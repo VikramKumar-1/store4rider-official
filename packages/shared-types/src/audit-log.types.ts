@@ -104,4 +104,87 @@ export interface ISystemHealthReport {
     configured: boolean;
   }>;
   recentSystemErrors24h: number;
+  host?: {
+    heapUsedMb: number;
+    heapTotalMb: number;
+    eventLoopLagMs: number | null;
+    diskTotalGb: number | null;
+    diskUsedGb: number | null;
+    diskFreeGb: number | null;
+    diskUsedPct: number | null;
+  };
+  traffic?: {
+    inFlightRequests: number;
+    requestsLast15m: number;
+    rpm15m: number;
+    error4xxLast15m: number;
+    error5xxLast15m: number;
+    error5xxRatePct: number;
+    p50Ms: number;
+    p95Ms: number;
+    slowRequestsLast1h: number;
+    slowestRoutes: Array<{
+      route: string;
+      hits: number;
+      p95Ms: number;
+      errors4xx: number;
+      errors5xx: number;
+    }>;
+  };
+  queues?: {
+    email: { waiting: number; active: number; failed: number; status: "operational" | "degraded" | "unavailable" };
+    snapmintWebhook: { waiting: number; active: number; failed: number; status: "operational" | "degraded" | "unavailable" };
+    crons: {
+      reconcile30m: { lastRunAt: string | null; ok: boolean | null; summary: string | null };
+      reconcile2m: { lastRunAt: string | null; ok: boolean | null; summary: string | null };
+      reconcileEod: { lastRunAt: string | null; ok: boolean | null; summary: string | null };
+    };
+  };
+  dbQueries?: {
+    slowQueriesLast1h: number;
+    slowestQueries: Array<{
+      target: string;
+      hits: number;
+      maxMs: number;
+      avgMs: number;
+    }>;
+  };
+}
+
+export type LiveFlowStepStatus = "healthy" | "warning" | "broken" | "idle";
+
+export interface ILiveFlowStep {
+  id: string;
+  label: string;
+  endpoint: string;
+  status: LiveFlowStepStatus;
+  successCount: number;
+  clientErrorCount: number;
+  serverErrorCount: number;
+  avgDurationMs: number | null;
+  lastSuccessAt: string | null;
+  lastFailureAt: string | null;
+  summary: string;
+  issueDetail?: string;
+}
+
+export interface ILiveFlowPipeline {
+  id: "commerce" | "guest" | "auth";
+  title: string;
+  subtitle: string;
+  overallStatus: LiveFlowStepStatus;
+  steps: ILiveFlowStep[];
+}
+
+export interface ILiveFlowsReport {
+  checkedAt: string;
+  uptimeSeconds: number;
+  overallVerdict: string;
+  pipelines: ILiveFlowPipeline[];
+  recentIssues: Array<{
+    action: string;
+    message: string;
+    severity: string;
+    createdAt: string;
+  }>;
 }

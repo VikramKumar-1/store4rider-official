@@ -1,13 +1,18 @@
 import pino from "pino";
+import { getRequestContext } from "./requestContext";
 
 const isDev = process.env.NODE_ENV !== "production";
 
 /**
  * Singleton pino logger instance.
- * Uses pino-pretty in development for better readability.
+ * Uses pino-pretty in development for better readability and injects requestId when in an HTTP context.
  */
 export const logger = pino({
   level: process.env.LOG_LEVEL || "info",
+  mixin() {
+    const ctx = getRequestContext();
+    return ctx?.requestId ? { requestId: ctx.requestId } : {};
+  },
   redact: {
     paths: [
       "password",
@@ -21,6 +26,16 @@ export const logger = pino({
       "otp",
       "authorization",
       "cookie",
+      "hash",
+      "checksum",
+      "encResp",
+      "workingKey",
+      "accessCode",
+      "salt",
+      "cardNumber",
+      "cvv",
+      "vpa",
+      "upiId",
       "*.password",
       "*.currentPassword",
       "*.newPassword",
@@ -32,6 +47,16 @@ export const logger = pino({
       "*.otp",
       "*.authorization",
       "*.cookie",
+      "*.hash",
+      "*.checksum",
+      "*.encResp",
+      "*.workingKey",
+      "*.accessCode",
+      "*.salt",
+      "*.cardNumber",
+      "*.cvv",
+      "*.vpa",
+      "*.upiId",
       "req.headers.authorization",
       "req.headers.cookie",
       "headers.authorization",

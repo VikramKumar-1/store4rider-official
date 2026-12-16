@@ -296,4 +296,27 @@ export class OrderValidator {
     }
     return parsed;
   }
+
+  static async validateClientError(req: NextRequest) {
+    const { z } = require("zod");
+    const schema = z.object({
+      step: z.enum(["place_order", "gateway_redirect", "verify_payment", "upi_init", "checkout_error"]),
+      paymentMethod: z.string().trim().max(40).optional(),
+      orderNumber: z.string().trim().max(80).optional(),
+      errorMessage: z.string().trim().min(1).max(300),
+      statusCode: z.number().int().min(0).max(599).optional(),
+      device: z.enum(["mobile", "desktop", "unknown"]).optional(),
+    });
+    const body = await req.json().catch(() => ({}));
+    const parsed = schema.parse(body || {});
+    parsed.errorMessage = parsed.errorMessage.replace(/<[^>]*>?/gm, "").replace(/[<>{}$`\\]/g, "").trim();
+    return parsed as {
+      step: "place_order" | "gateway_redirect" | "verify_payment" | "upi_init" | "checkout_error";
+      paymentMethod?: string;
+      orderNumber?: string;
+      errorMessage: string;
+      statusCode?: number;
+      device?: "mobile" | "desktop" | "unknown";
+    };
+  }
 }
