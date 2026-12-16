@@ -243,9 +243,11 @@ export async function proxy(request: NextRequest) {
     return applySeoHeaders(NextResponse.next());
   }
 
-  // 2. Public storefront: block /admin in non-local environments
-  if (!isLocalhost && pathname.startsWith("/admin")) {
-    return new NextResponse("Not Found", { status: 404 });
+  // 2. Ensure /admin routes are never indexed by search engines
+  if (pathname.startsWith("/admin")) {
+    const res = NextResponse.next();
+    res.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
+    return res;
   }
 
   // 3. Dynamic Page Redirects (301/302) for storefront GET/HEAD requests
