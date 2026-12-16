@@ -189,6 +189,7 @@ export const runtimeMetrics = {
     let requestsLast15m = 0;
     let error4xxLast15m = 0;
     let error5xxLast15m = 0;
+    let rateLimited429Last15m = 0;
     let slowRequestsLast1h = 0;
 
     const routeAgg = new Map<string, { durations: number[]; errors4xx: number; errors5xx: number }>();
@@ -201,6 +202,7 @@ export const runtimeMetrics = {
       if (s.ts >= cutoff15m) {
         requestsLast15m += 1;
         last15mLatencies.push(s.durationMs);
+        if (s.statusCode === 429) rateLimited429Last15m += 1;
         if (s.statusCode >= 500) error5xxLast15m += 1;
         else if (s.statusCode >= 400) error4xxLast15m += 1;
       }
@@ -222,18 +224,23 @@ export const runtimeMetrics = {
     const error5xxRatePct =
       requestsLast15m > 0 ? Math.round((error5xxLast15m / requestsLast15m) * 1000) / 10 : 0;
 
-    const slowestRoutes = Array.from(routeAgg.entries())
-      .map(([route, agg]) => {
-        const sorted = [...agg.durations].sort((a, b) => a - b);
-        return {
-          route,
-          hits: agg.durations.length,
-          p95Ms: percentile(sorted, 95),
-          errors4xx: agg.errors4xx,
-          errors5xx: agg.errors5xx,
-        };
-      })
+    const routeMetrics = Array.from(routeAgg.entries()).map(([route, agg]) => {
+      const sorted = [...agg.durations].sort((a, b) => a - b);
+      return {
+        route,
+        hits: agg.durations.length,
+        p95Ms: percentile(sorted, 95),
+        errors4xx: agg.errors4xx,
+        errors5xx: agg.errors5xx,
+      };
+    });
+
+    const slowestRoutes = [...routeMetrics]
       .sort((a, b) => b.p95Ms - a.p95Ms)
+      .slice(0, 5);
+
+    const topHitRoutes = [...routeMetrics]
+      .sort((a, b) => b.hits - a.hits)
       .slice(0, 5);
 
     const eventLoopLagMs = eventLoopMonitor
@@ -268,11 +275,13 @@ export const runtimeMetrics = {
       rpm15m,
       error4xxLast15m,
       error5xxLast15m,
+      rateLimited429Last15m,
       error5xxRatePct,
       p50Ms,
       p95Ms,
       slowRequestsLast1h,
       slowestRoutes,
+      topHitRoutes,
       slowDbQueriesLast1h: slowDbSamples.length,
       slowestDbQueries,
       eventLoopLagMs,

@@ -119,11 +119,19 @@ export interface ISystemHealthReport {
     rpm15m: number;
     error4xxLast15m: number;
     error5xxLast15m: number;
+    rateLimited429Last15m?: number;
     error5xxRatePct: number;
     p50Ms: number;
     p95Ms: number;
     slowRequestsLast1h: number;
     slowestRoutes: Array<{
+      route: string;
+      hits: number;
+      p95Ms: number;
+      errors4xx: number;
+      errors5xx: number;
+    }>;
+    topHitRoutes?: Array<{
       route: string;
       hits: number;
       p95Ms: number;

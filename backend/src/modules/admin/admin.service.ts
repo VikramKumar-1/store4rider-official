@@ -1190,11 +1190,13 @@ export class AdminService {
         rpm15m: runtimeSnap.rpm15m,
         error4xxLast15m: runtimeSnap.error4xxLast15m,
         error5xxLast15m: runtimeSnap.error5xxLast15m,
+        rateLimited429Last15m: runtimeSnap.rateLimited429Last15m,
         error5xxRatePct: runtimeSnap.error5xxRatePct,
         p50Ms: runtimeSnap.p50Ms,
         p95Ms: runtimeSnap.p95Ms,
         slowRequestsLast1h: runtimeSnap.slowRequestsLast1h,
         slowestRoutes: runtimeSnap.slowestRoutes,
+        topHitRoutes: runtimeSnap.topHitRoutes,
       },
       queues: {
         email: emailQueueStats,

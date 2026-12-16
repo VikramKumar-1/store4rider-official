@@ -71,6 +71,9 @@ export function SystemHealthTab({ report, isLoading }: SystemHealthTabProps) {
   if (report.traffic && report.traffic.error5xxLast15m > 0) {
     alerts.push(`${report.traffic.error5xxLast15m} server error(s) in last 15m`);
   }
+  if (report.traffic && (report.traffic.rateLimited429Last15m || 0) >= 5) {
+    alerts.push(`${report.traffic.rateLimited429Last15m} rate-limited (429) spam/bot hits in last 15m`);
+  }
   if (report.queues && (report.queues.email.failed > 0 || report.queues.snapmintWebhook.failed > 0)) {
     alerts.push(
       `Queue failures: Email (${report.queues.email.failed}), Snapmint (${report.queues.snapmintWebhook.failed})`
@@ -303,12 +306,14 @@ export function SystemHealthTab({ report, isLoading }: SystemHealthTabProps) {
                     <div className="text-amber-700" title="HTTP 4xx: Bad input, wrong password, validation, or rate-limit">
                       4xx (Input/Auth): {report.traffic.error4xxLast15m}
                     </div>
-                    <div
-                      className={report.traffic.error5xxLast15m > 0 ? "text-red-600" : "text-emerald-700"}
-                      title="HTTP 5xx: Unexpected backend server crash"
-                    >
+                    <div className={report.traffic.error5xxLast15m > 0 ? "text-red-600" : "text-emerald-700"}>
                       5xx (Server Crash): {report.traffic.error5xxLast15m}
                     </div>
+                    {(report.traffic.rateLimited429Last15m || 0) > 0 && (
+                      <div className="text-red-600">
+                        429 (Blocked Spam): {report.traffic.rateLimited429Last15m}
+                      </div>
+                    )}
                   </div>
                 </div>
                 <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
@@ -406,6 +411,36 @@ export function SystemHealthTab({ report, isLoading }: SystemHealthTabProps) {
                   </div>
                 );
               })()}
+
+              {report.traffic.topHitRoutes && report.traffic.topHitRoutes.length > 0 && (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-[10px] uppercase text-slate-400 font-semibold">
+                        <th className="py-1.5 pr-3">Most-Hit APIs (Spike / Attack Watch, 1h)</th>
+                        <th className="py-1.5 px-2">Total Hits</th>
+                        <th className="py-1.5 px-2">Speed (p95)</th>
+                        <th className="py-1.5 pl-2">Errors (4xx / 5xx)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 font-mono text-[11px]">
+                      {report.traffic.topHitRoutes.map((r) => (
+                        <tr key={`hit-${r.route}`}>
+                          <td className="py-1.5 pr-3 text-slate-700 truncate max-w-[260px]">{r.route}</td>
+                          <td className="py-1.5 px-2 font-semibold text-slate-900">{r.hits}</td>
+                          <td className="py-1.5 px-2 text-slate-600">{r.p95Ms} ms</td>
+                          <td className="py-1.5 pl-2 text-slate-600">
+                            {r.errors4xx} /{" "}
+                            <span className={r.errors5xx > 0 ? "text-red-600 font-semibold" : ""}>
+                              {r.errors5xx}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
 
               {report.traffic.slowestRoutes.length > 0 && (
                 <div className="overflow-x-auto">
