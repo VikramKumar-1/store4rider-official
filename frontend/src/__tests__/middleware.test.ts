@@ -136,4 +136,18 @@ describe("Storefront Edge middleware bot shield and redirects", () => {
     expect(catalogRes.status).toBe(301);
     expect(catalogRes.headers.get("location")).toBe("https://www.store4riders.com/motorcycle-helmets");
   });
+
+  it("uses x-forwarded-host and x-forwarded-proto instead of internal localhost request.url for redirects", async () => {
+    const req = new NextRequest("http://localhost:3000/index.php/customer/account/login", {
+      headers: {
+        host: "localhost:3000",
+        "x-forwarded-host": "www.store4riders.com",
+        "x-forwarded-proto": "https",
+        "user-agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+      },
+    });
+    const res = await middleware(req);
+    expect(res.status).toBe(301);
+    expect(res.headers.get("location")).toBe("https://www.store4riders.com/login");
+  });
 });

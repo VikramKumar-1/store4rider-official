@@ -50,6 +50,8 @@ export function ProductVariantsTab() {
     attributeSetName: string;
     suggestedSizes: string[];
   } | null>(null);
+  const [bulkOldPrice, setBulkOldPrice] = useState<number | "">("");
+  const [bulkNewPrice, setBulkNewPrice] = useState<number | "">("");
   const {
     variants,
     setVariants,
@@ -57,6 +59,7 @@ export function ProductVariantsTab() {
     setColorSwatches,
     sku,
     basePrice,
+    setBasePrice,
     specialPrice,
     setVariantImageModalIndex,
     applySizePreset,
@@ -166,6 +169,58 @@ export function ProductVariantsTab() {
       })
     );
     toast.success(`✓ Color "${trimmed}" & auto Alt Texts applied to all ${variants.length} sizes!`);
+  };
+
+  const distinctVariantPrices = useMemo(
+    () =>
+      Array.from(
+        new Set(variants.map((v) => Number(v.price) || 0).filter((p) => p > 0))
+      ).sort((a, b) => a - b),
+    [variants]
+  );
+
+  const lowestVariantPrice = distinctVariantPrices[0] || 0;
+  const hasBasePriceMismatch =
+    lowestVariantPrice > 0 && Number(basePrice) > 0 && lowestVariantPrice !== Number(basePrice);
+
+  const hasAnyVariantSpecialPrice = useMemo(
+    () => variants.some((v) => v.specialPrice !== "" && v.specialPrice !== undefined && v.specialPrice !== null && Number(v.specialPrice) > 0),
+    [variants]
+  );
+
+  const handleApplyPriceToAll = (priceToApply: number | "") => {
+    const numPrice = Number(priceToApply);
+    if (!numPrice || numPrice <= 0) {
+      toast.error("Please enter a valid price (> ₹0)");
+      return;
+    }
+    setVariants((prev) => prev.map((item) => ({ ...item, price: numPrice })));
+    toast.success(`Applied ₹${numPrice.toLocaleString("en-IN")} to all ${variants.length} variants!`);
+  };
+
+  const handleReplaceVariantPrice = () => {
+    const oldVal = Number(bulkOldPrice);
+    const newVal = Number(bulkNewPrice);
+    if (!oldVal || oldVal <= 0 || !newVal || newVal <= 0) {
+      toast.error("Enter both Old Price and New Price (> ₹0)");
+      return;
+    }
+    const matchCount = variants.filter((v) => Number(v.price) === oldVal).length;
+    if (matchCount === 0) {
+      toast.error(`No variants currently have price ₹${oldVal.toLocaleString("en-IN")}`);
+      return;
+    }
+    setVariants((prev) =>
+      prev.map((item) => (Number(item.price) === oldVal ? { ...item, price: newVal } : item))
+    );
+    setBulkOldPrice("");
+    setBulkNewPrice("");
+    toast.success(`Updated ${matchCount} variant(s) from ₹${oldVal.toLocaleString("en-IN")} to ₹${newVal.toLocaleString("en-IN")}!`);
+  };
+
+  const handleClearAllSpecialPrices = () => {
+    setVariants((prev) => prev.map((item) => ({ ...item, specialPrice: "" })));
+    toast.success(`Cleared Special Price on all ${variants.length} variants!`);
   };
 
   
@@ -568,6 +623,98 @@ export function ProductVariantsTab() {
             description="Upload or paste image URL to convert into sharp WebP. If left blank, this product automatically inherits the category size chart."
           />
 
+          {/* Bulk Price Update Bar */}
+          {variants.length > 1 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-2.5 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-slate-700">Bulk Price Update:</span>
+                {distinctVariantPrices.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="text-[11px] text-slate-500">Click old price:</span>
+                    {distinctVariantPrices.map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => setBulkOldPrice(p)}
+                        className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold cursor-pointer transition-colors ${
+                          Number(bulkOldPrice) === p
+                            ? "bg-brand text-white border-brand"
+                            : "bg-white text-slate-700 border-slate-300 hover:border-brand"
+                        }`}
+                      >
+                        ₹{p.toLocaleString("en-IN")}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="number"
+                  min="0"
+                  value={bulkOldPrice}
+                  onKeyDown={(e) => {
+                    if (e.key === "-" || e.key === "e" || e.key === "E" || e.key === "+") e.preventDefault();
+                  }}
+                  onChange={(e) => setBulkOldPrice(e.target.value === "" ? "" : Math.max(0, Number(e.target.value)))}
+                  placeholder="Old ₹"
+                  aria-label="Old variant price"
+                  className="w-24 px-2.5 py-1 border border-slate-300 rounded-md bg-white text-xs"
+                />
+                <span className="text-slate-400 font-bold">→</span>
+                <input
+                  type="number"
+                  min="0"
+                  value={bulkNewPrice}
+                  onKeyDown={(e) => {
+                    if (e.key === "-" || e.key === "e" || e.key === "E" || e.key === "+") e.preventDefault();
+                  }}
+                  onChange={(e) => setBulkNewPrice(e.target.value === "" ? "" : Math.max(0, Number(e.target.value)))}
+                  placeholder="New ₹"
+                  aria-label="New variant price"
+                  className="w-24 px-2.5 py-1 border border-slate-300 rounded-md bg-white text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={handleReplaceVariantPrice}
+                  className="px-3 py-1 rounded-md bg-brand hover:bg-red-700 text-white font-semibold text-xs cursor-pointer transition-colors"
+                >
+                  Replace Matching
+                </button>
+                {Number(basePrice) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleApplyPriceToAll(basePrice)}
+                    className="px-2.5 py-1 rounded-md bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-semibold text-[11px] cursor-pointer transition-colors"
+                    title={`Set all ${variants.length} variants to Base Price (₹${Number(basePrice).toLocaleString("en-IN")})`}
+                  >
+                    Apply Base ₹{Number(basePrice).toLocaleString("en-IN")} to All
+                  </button>
+                )}
+              </div>
+              <span className="w-full text-[11px] text-slate-500">
+                Product page shows each variant&apos;s <strong>Price</strong> &amp; <strong>Special Price</strong> below (inheriting From/To offer dates from the Pricing tab). Category cards use <strong>Base Price</strong>.
+              </span>
+              {hasBasePriceMismatch && setBasePrice && (
+                <div className="w-full flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80 text-[11px] text-amber-800">
+                  <span>
+                    Category card <strong>Base Price</strong> is currently <strong>₹{Number(basePrice).toLocaleString("en-IN")}</strong> (lowest variant is <strong>₹{lowestVariantPrice.toLocaleString("en-IN")}</strong>).
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBasePrice(lowestVariantPrice);
+                      toast.success(`Updated Category Base Price to ₹${lowestVariantPrice.toLocaleString("en-IN")}. Click Save to publish.`);
+                    }}
+                    className="px-2.5 py-1 rounded-md bg-amber-600 hover:bg-amber-700 text-white font-semibold cursor-pointer transition-colors"
+                  >
+                    Set Base Price to ₹{lowestVariantPrice.toLocaleString("en-IN")}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
@@ -592,8 +739,36 @@ export function ProductVariantsTab() {
                   </th>
                   <th className="p-3">Size / Volume (ml/L)</th>
                   {showMotorcycleModelCol && <th className="p-3">Motorcycle Model</th>}
-                  <th className="p-3">Price (₹)</th>
-                  <th className="p-3">Special Price (₹)</th>
+                  <th className="p-3">
+                    <div className="flex items-center justify-between gap-1">
+                      <span>Price (₹)</span>
+                      {variants.length > 1 && Number(variants[0]?.price) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleApplyPriceToAll(variants[0].price)}
+                          className="text-[9.5px] text-brand hover:text-red-700 font-bold lowercase tracking-normal cursor-pointer underline"
+                          title={`Apply ₹${variants[0].price} to all ${variants.length} variants`}
+                        >
+                          ⚡ 1st to All
+                        </button>
+                      )}
+                    </div>
+                  </th>
+                  <th className="p-3">
+                    <div className="flex items-center justify-between gap-1">
+                      <span>Special Price (₹)</span>
+                      {hasAnyVariantSpecialPrice && (
+                        <button
+                          type="button"
+                          onClick={handleClearAllSpecialPrices}
+                          className="text-[9.5px] text-red-600 hover:text-red-800 font-bold lowercase tracking-normal cursor-pointer underline"
+                          title="Clear Special Price on all variants"
+                        >
+                          Clear All
+                        </button>
+                      )}
+                    </div>
+                  </th>
                   <th className="p-3">Stock</th>
                   <th className="p-3 text-right">Action</th>
                 </tr>

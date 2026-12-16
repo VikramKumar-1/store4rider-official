@@ -1,7 +1,8 @@
 "use client";
 
 import React from "react";
-import { IndianRupee, AlertCircle } from "lucide-react";
+import { IndianRupee, AlertCircle, ArrowRight } from "lucide-react";
+import { toast } from "sonner";
 import { useProductFormContext } from "../ProductFormContext";
 import { SearchableSelect } from "@/components/ui/SearchableSelect";
 
@@ -44,7 +45,36 @@ export function ProductPricingTab() {
     setHsnCode,
     shippingFee,
     setShippingFee,
+    variants = [],
+    setVariants,
+    existingProduct,
+    setActiveTab,
   } = useProductFormContext();
+
+  const hasVariants = Array.isArray(variants) && variants.length > 0;
+  const numericBasePrice = Number(basePrice) || 0;
+  const previousBasePrice = Number(existingProduct?.basePrice) || 0;
+  const matchingPrevBaseCount =
+    hasVariants && previousBasePrice > 0 && numericBasePrice > 0 && previousBasePrice !== numericBasePrice
+      ? variants.filter((v) => Number(v.price) === previousBasePrice).length
+      : 0;
+
+  const hasSpecialPrice = specialPrice !== "" && Number(specialPrice) > 0;
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const isSpecialPriceExpired = Boolean(hasSpecialPrice && specialPriceToDate && specialPriceToDate < todayStr);
+  const isSpecialPriceScheduled = Boolean(hasSpecialPrice && specialPriceFromDate && specialPriceFromDate > todayStr);
+
+  const handleSyncMatchingVariantPrices = () => {
+    if (!setVariants || matchingPrevBaseCount === 0) return;
+    setVariants((prev) =>
+      prev.map((item) =>
+        Number(item.price) === previousBasePrice ? { ...item, price: numericBasePrice } : item
+      )
+    );
+    toast.success(
+      `Updated ${matchingPrevBaseCount} variant(s) from ₹${previousBasePrice.toLocaleString("en-IN")} to ₹${numericBasePrice.toLocaleString("en-IN")}. Click Save to publish.`
+    );
+  };
 
   return (
     <div className="bg-white rounded-xl shadow-xs border border-slate-200 p-6 space-y-6">
@@ -83,7 +113,19 @@ export function ProductPricingTab() {
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1">Special / Sale Price (₹)</label>
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <label className="block text-sm font-medium text-slate-700">Special / Sale Price (₹)</label>
+            {isSpecialPriceExpired && (
+              <span className="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
+                Expired ({specialPriceToDate}) — hidden on storefront
+              </span>
+            )}
+            {!isSpecialPriceExpired && isSpecialPriceScheduled && (
+              <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
+                Starts {specialPriceFromDate}
+              </span>
+            )}
+          </div>
           <input
             type="number"
             min="0"
@@ -96,6 +138,45 @@ export function ProductPricingTab() {
             className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand focus:border-transparent"
           />
         </div>
+
+        {hasVariants && (
+          <div className="md:col-span-2 flex flex-wrap items-start justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-3 text-xs text-slate-600">
+            <span className="space-y-1 leading-relaxed">
+              <span className="block">
+                <strong className="text-slate-800">Why these fields exist on configurable products ({variants.length} variants):</strong>
+              </span>
+              <span className="block">
+                • <strong>Category cards &amp; new variants</strong> use <strong>Base Price</strong> &amp; <strong>Special Price</strong> above.
+              </span>
+              <span className="block">
+                • <strong>Product page</strong> uses each variant&apos;s own <strong>Price</strong> &amp; <strong>Special Price</strong> (variants inherit the From/To offer dates below automatically).
+              </span>
+              <span className="block">
+                • To update <strong>all variants</strong>, replace one price tier (e.g. ₹6,250 → ₹6,450), or clear Special Price on all rows, use{" "}
+                {matchingPrevBaseCount > 0 ? "Sync here or Bulk Price Update in Variants." : "Bulk Price Update in Variants."}
+              </span>
+            </span>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {matchingPrevBaseCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleSyncMatchingVariantPrices}
+                  className="px-2.5 py-1 rounded-md bg-brand hover:bg-red-700 text-white font-semibold transition-colors cursor-pointer"
+                >
+                  Sync ₹{previousBasePrice.toLocaleString("en-IN")} → ₹{numericBasePrice.toLocaleString("en-IN")} ({matchingPrevBaseCount} variants)
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setActiveTab?.("variants")}
+                className="inline-flex items-center gap-1 font-semibold text-brand hover:text-red-700 cursor-pointer"
+              >
+                <span>Edit in Variants</span>
+                <ArrowRight size={12} />
+              </button>
+            </div>
+          </div>
+        )}
 
         <div>
           <div className="flex items-center justify-between mb-1">

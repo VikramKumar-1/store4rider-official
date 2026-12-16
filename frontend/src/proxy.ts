@@ -53,9 +53,49 @@ export async function verifyAccessJwtWithJose(
   }
 }
 
+function getPublicOrigin(request: NextRequest, resolvedHost: string): string {
+  const cleanHost = resolvedHost.split(",")[0].trim();
+  const isInternalHost =
+    !cleanHost ||
+    cleanHost.startsWith("localhost") ||
+    cleanHost.startsWith("127.0.0.1");
+
+  if (isInternalHost && process.env.NODE_ENV === "production") {
+    return (
+      process.env.NEXT_PUBLIC_SITE_URL ||
+      process.env.NEXT_PUBLIC_APP_URL ||
+      "https://www.store4riders.com"
+    ).replace(/\/+$/, "");
+  }
+
+  if (cleanHost) {
+    const forwardedProto = (request.headers.get("x-forwarded-proto") || "")
+      .split(",")[0]
+      .trim()
+      .toLowerCase();
+    const proto =
+      forwardedProto === "http" || forwardedProto === "https"
+        ? forwardedProto
+        : isInternalHost
+        ? "http"
+        : "https";
+    return `${proto}://${cleanHost}`;
+  }
+
+  return request.nextUrl.origin;
+}
+
 export async function proxy(request: NextRequest) {
-  const host = (request.headers.get("host") || "").toLowerCase();
+  const host = (
+    request.headers.get("x-forwarded-host") ||
+    request.headers.get("host") ||
+    ""
+  )
+    .split(",")[0]
+    .trim()
+    .toLowerCase();
   const hostname = host.split(":")[0];
+  const publicOrigin = getPublicOrigin(request, host);
   const { pathname } = request.nextUrl;
   const lowerPath = pathname.toLowerCase();
 
@@ -89,7 +129,7 @@ export async function proxy(request: NextRequest) {
       "/checkout/cart": "/cart",
     };
     const finalPath = magentoPathMap[lowerStripped] || stripped;
-    const destinationUrl = new URL(`${finalPath}${request.nextUrl.search}`, request.url);
+    const destinationUrl = new URL(`${finalPath}${request.nextUrl.search}`, publicOrigin);
     return NextResponse.redirect(destinationUrl, 301);
   }
 
@@ -114,7 +154,7 @@ export async function proxy(request: NextRequest) {
   // 301 Permanent Redirect: Strip legacy .html (or .html/) extension from old Magento/HTML URLs
   if (/\.html\/*$/i.test(pathname)) {
     const cleanPath = pathname.replace(/\.html\/*$/i, "") || "/";
-    const destinationUrl = new URL(`${cleanPath}${request.nextUrl.search}`, request.url);
+    const destinationUrl = new URL(`${cleanPath}${request.nextUrl.search}`, publicOrigin);
     return NextResponse.redirect(destinationUrl, 301);
   }
 
@@ -170,7 +210,7 @@ export async function proxy(request: NextRequest) {
         const loginPath = host.startsWith("admin.")
           ? `/${secretPath}`
           : `/admin/${secretPath}`;
-        const loginUrl = new URL(loginPath, request.url);
+        const loginUrl = new URL(loginPath, publicOrigin);
         loginUrl.searchParams.set("expired", "true");
         loginUrl.searchParams.set("redirect", `${pathname}${request.nextUrl.search}`);
         return NextResponse.redirect(loginUrl);
@@ -182,7 +222,7 @@ export async function proxy(request: NextRequest) {
     if (userAccess && !userRefresh) {
       const status = await verifyAccessJwtWithJose(userAccess, "customer");
       if (status === "expired") {
-        const loginUrl = new URL("/login", request.url);
+        const loginUrl = new URL("/login", publicOrigin);
         loginUrl.searchParams.set("expired", "true");
         loginUrl.searchParams.set("redirect", `${pathname}${request.nextUrl.search}`);
         return NextResponse.redirect(loginUrl);
@@ -228,7 +268,7 @@ export async function proxy(request: NextRequest) {
               matched.toPath.includes("?")
                 ? matched.toPath
                 : `${matched.toPath}${request.nextUrl.search}`,
-              request.url
+              publicOrigin
             );
         return NextResponse.redirect(destination, matched.statusCode || 301);
       }
