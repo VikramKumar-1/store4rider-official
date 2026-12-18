@@ -10,6 +10,8 @@ const REDIRECT_SKIP_PREFIXES = [
   "/admin",
   "/api",
   "/revalidate-storefront",
+  "/ard.json",
+  "/.well-known",
   "/_next",
   "/login",
   "/register",
@@ -284,5 +286,5 @@ export async function proxy(request: NextRequest) {
 export const middleware = proxy;
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|icons/|api/|revalidate-storefront|sitemap\\.xml|robots\\.txt|manifest\\.webmanifest|manifest\\.json).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icons/|api/|revalidate-storefront|ard\\.json|\\.well-known/|sitemap\\.xml|robots\\.txt|manifest\\.webmanifest|manifest\\.json).*)"],
 };

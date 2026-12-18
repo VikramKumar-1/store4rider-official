@@ -156,7 +156,7 @@ export default async function RootLayout({
         <link rel="icon" href="/favicon.png" type="image/png" />
         <link rel="shortcut icon" href="/favicon.ico" />
         <link rel="apple-touch-icon" href="/favicon.png" />
-        <link rel="ard" href="/.well-known/ard.json" type="application/json" />
+        <link rel="ard" href="/ard.json" type="application/json" />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteSchema) }}
