@@ -17,7 +17,7 @@ import {
   normalizeCategorySlugList,
   resolveCategoriesWithDb,
   resolveCanonicalCategorySlugs,
-  shouldSkipUnchangedCsvCategories,
+  resolveCsvExistingCategoryUpdate,
 } from "../../modules/product/product.category-constants";
 import { BrandMatchCandidate, resolveBrandAliasMatch } from "./brandQuery";
 
@@ -1157,56 +1157,25 @@ export function buildExistingProductUpdateDoc(
   }
   const hasIncomingCatSlugs = Boolean(present.hasCategorySlugs && Array.isArray(p.categorySlugs) && p.categorySlugs.length > 0);
   if (hasIncomingCatSlugs || present.hasCategories) {
-    const skipUnchanged = shouldSkipUnchangedCsvCategories({
-      incomingCategorySlugs: hasIncomingCatSlugs ? p.categorySlugs : undefined,
-      incomingCategories: !hasIncomingCatSlugs ? p.magentoCategories : undefined,
+    const effectiveName = !present.hasName && existing.name ? existing.name : p.name;
+    const catUpdate = resolveCsvExistingCategoryUpdate({
+      name: effectiveName,
+      rawCategories: present.hasCategories ? p.magentoCategories : undefined,
+      explicitCategorySlugs: hasIncomingCatSlugs ? p.categorySlugs : undefined,
       existing: {
         categorySlugs: existing.categorySlugs,
         magentoCategories: existing.magentoCategories,
       },
+      dbCategories,
     });
-    if (!skipUnchanged) {
-      if (present.hasCategories && p.magentoCategories) {
-        updateDoc.magentoCategories = p.magentoCategories;
+    if (catUpdate) {
+      updateDoc.categorySlugs = catUpdate.categorySlugs;
+      if (catUpdate.categoryId) updateDoc.categoryId = catUpdate.categoryId;
+      if (catUpdate.categoryIds.length > 0 || dbCategories.length > 0) {
+        updateDoc.categoryIds = catUpdate.categoryIds;
       }
-      const effectiveName = !present.hasName && existing.name ? existing.name : p.name;
-      if (hasIncomingCatSlugs) {
-        const resolvedExplicit = resolveCategoriesWithDb({
-          name: effectiveName,
-          explicitCategorySlugs: p.categorySlugs,
-          dbCategories,
-        });
-        updateDoc.categorySlugs = resolvedExplicit.categorySlugs;
-        updateDoc.categoryId = resolvedExplicit.categorySlugs[0] || p.categoryId;
-        if (resolvedExplicit.categoryIds.length > 0) {
-          updateDoc.categoryIds = resolvedExplicit.categoryIds;
-        }
-      } else if (dbCategories.length > 0) {
-        const resolvedDb = resolveCategoriesWithDb({
-          name: effectiveName,
-          magentoCategories: p.magentoCategories,
-          dbCategories,
-        });
-        if (resolvedDb.categorySlugs.length > 0) {
-          updateDoc.categorySlugs = resolvedDb.categorySlugs;
-          updateDoc.categoryId = resolvedDb.categorySlugs[0] || p.categoryId;
-          if (resolvedDb.categoryIds.length > 0) {
-            updateDoc.categoryIds = resolvedDb.categoryIds;
-          }
-        }
-      } else {
-        const resolvedForExisting =
-          !present.hasName && existing.name && p.magentoCategories
-            ? resolveCanonicalCategorySlugs({
-                name: existing.name,
-                magentoCategories: p.magentoCategories,
-                categorySlugs: p.categorySlugs,
-              })
-            : p.categorySlugs;
-        if (resolvedForExisting && resolvedForExisting.length > 0) {
-          updateDoc.categorySlugs = resolvedForExisting;
-          updateDoc.categoryId = resolvedForExisting[0] || p.categoryId;
-        }
+      if (catUpdate.magentoCategories) {
+        updateDoc.magentoCategories = catUpdate.magentoCategories;
       }
     }
   }

@@ -46,7 +46,7 @@ import {
   parsePriceSeoCategory,
   resolveCategoriesWithDb,
   resolveCanonicalCategorySlugs,
-  shouldSkipUnchangedCsvCategories,
+  resolveCsvExistingCategoryUpdate,
 } from "./product.category-constants";
 import { supportsTransactions } from "../../core/database/transaction";
 import {
@@ -2333,7 +2333,12 @@ export class ProductService {
     magentoCategories?: string;
     categoryId?: string;
     categorySlugs?: string[];
-  }): Promise<{ categoryId?: string; categorySlugs: string[]; categoryIds: string[] }> {
+  }): Promise<{
+    categoryId?: string;
+    categorySlugs: string[];
+    categoryIds: string[];
+    categoryLookupSucceeded: boolean;
+  }> {
     const isHexId = (val: string) => /^[0-9a-fA-F]{24}$/.test(val);
     const seedSlugs = new Set<string>(
       Array.isArray(data.categorySlugs)
@@ -2377,6 +2382,7 @@ export class ProductService {
       }
     }
 
+    let categoryLookupSucceeded = hexIds.size === 0 && slugCandidates.size === 0;
     if (hexIds.size > 0 || slugCandidates.size > 0) {
       try {
         const { CategoryModel } = await import("../category/category.model");
@@ -2392,6 +2398,7 @@ export class ProductService {
           .select("_id slug")
           .lean()
           .exec();
+        categoryLookupSucceeded = true;
 
         if (!resolvedCategoryId && matchedCats.length > 0) {
           resolvedCategoryId = String((matchedCats[0] as any)._id);
@@ -2420,6 +2427,7 @@ export class ProductService {
       categoryId: resolvedCategoryId,
       categorySlugs: Array.from(seedSlugs),
       categoryIds: Array.from(resolvedCategoryIds),
+      categoryLookupSucceeded,
     };
   }
 
@@ -2481,10 +2489,20 @@ export class ProductService {
         data.categorySlugs = enriched.categorySlugs;
         if (enriched.categoryIds.length > 0) {
           data.categoryIds = enriched.categoryIds;
+        } else if (enriched.categorySlugs.length === 0 || enriched.categoryLookupSucceeded) {
+          data.categoryIds = [];
         }
       }
-      if (!data.categoryId && enriched.categoryId && (data.categorySlugs !== undefined || !existingDoc.categoryId)) {
-        data.categoryId = enriched.categoryId;
+      if (data.categoryId === undefined) {
+        if (enriched.categoryId && (data.categorySlugs !== undefined || !existingDoc.categoryId)) {
+          data.categoryId = enriched.categoryId;
+        } else if (
+          data.categorySlugs !== undefined &&
+          enriched.categorySlugs.length === 0 &&
+          existingDoc.categoryId
+        ) {
+          data.categoryId = "";
+        }
       }
     }
 
@@ -2949,43 +2967,22 @@ export class ProductService {
                   }
                 }
 
-                const skipUnchanged = shouldSkipUnchangedCsvCategories({
-                  incomingCategorySlugs:
-                    parsedExplicitCatSlugs.length > 0 ? parsedExplicitCatSlugs : undefined,
-                  incomingCategories: parsedExplicitCatSlugs.length === 0 ? rawCats : undefined,
+                const catUpdate = resolveCsvExistingCategoryUpdate({
+                  name: updateData.name || existingCatCtx?.name || "",
+                  rawCategories: rawCats,
+                  explicitCategorySlugs: parsedExplicitCatSlugs,
                   existing: existingCatCtx,
+                  dbCategories: bulkDbCategories,
                 });
 
-                if (!skipUnchanged) {
-                  const effectiveName = updateData.name || existingCatCtx?.name || "";
-                  if (parsedExplicitCatSlugs.length > 0) {
-                    const resolvedExplicit = resolveCategoriesWithDb({
-                      name: effectiveName,
-                      explicitCategorySlugs: parsedExplicitCatSlugs,
-                      dbCategories: bulkDbCategories,
-                    });
-                    if (resolvedExplicit.categorySlugs.length > 0) {
-                      updateData.categorySlugs = resolvedExplicit.categorySlugs;
-                      updateData.categoryId = resolvedExplicit.categorySlugs[0];
-                      if (resolvedExplicit.categoryIds.length > 0) {
-                        updateData.categoryIds = resolvedExplicit.categoryIds;
-                      }
-                    }
-                    if (rawCats) updateData.magentoCategories = rawCats;
-                  } else if (rawCats) {
-                    updateData.magentoCategories = rawCats;
-                    const resolvedDb = resolveCategoriesWithDb({
-                      name: effectiveName,
-                      magentoCategories: rawCats,
-                      dbCategories: bulkDbCategories,
-                    });
-                    if (resolvedDb.categorySlugs.length > 0) {
-                      updateData.categoryId = resolvedDb.categorySlugs[0];
-                      updateData.categorySlugs = resolvedDb.categorySlugs;
-                      if (resolvedDb.categoryIds.length > 0) {
-                        updateData.categoryIds = resolvedDb.categoryIds;
-                      }
-                    }
+                if (catUpdate) {
+                  updateData.categorySlugs = catUpdate.categorySlugs;
+                  if (catUpdate.categoryId) updateData.categoryId = catUpdate.categoryId;
+                  if (catUpdate.categoryIds.length > 0 || bulkDbCategories.length > 0) {
+                    updateData.categoryIds = catUpdate.categoryIds;
+                  }
+                  if (catUpdate.magentoCategories) {
+                    updateData.magentoCategories = catUpdate.magentoCategories;
                   }
                 }
               }

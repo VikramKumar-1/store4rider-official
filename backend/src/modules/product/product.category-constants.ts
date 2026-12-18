@@ -2803,10 +2803,10 @@ export function formatCategoryPathsFromSlugs(
 }
 
 /**
- * Smart diff helper for CSV updates: returns true when the incoming CSV category cell
- * is unchanged relative to the existing product (so editing price/qty in an exported CSV
+ * Smart diff helper for CSV updates: returns true when the incoming CSV category cells
+ * are unchanged relative to the existing product (so editing price/qty in an exported CSV
  * never accidentally overwrites Admin UI category curation, while genuinely edited CSV
- * category values DO apply).
+ * `category_slugs` OR `categories` values DO apply).
  */
 export function shouldSkipUnchangedCsvCategories(params: {
   incomingCategorySlugs?: string[];
@@ -2815,27 +2815,133 @@ export function shouldSkipUnchangedCsvCategories(params: {
     categorySlugs?: string[];
     magentoCategories?: string;
   } | null;
+  dbCategories?: CategoryDocLike[];
 }): boolean {
   const { existing } = params;
   if (!existing) return false;
   const existingSlugs = normalizeCategorySlugList(existing.categorySlugs);
   if (existingSlugs.length === 0) return false;
 
-  if (Array.isArray(params.incomingCategorySlugs) && params.incomingCategorySlugs.length > 0) {
+  const dbCategories = Array.isArray(params.dbCategories) ? params.dbCategories : [];
+  const hasSlugs = Array.isArray(params.incomingCategorySlugs) && params.incomingCategorySlugs.length > 0;
+  if (hasSlugs) {
     const incomingSet = new Set(normalizeCategorySlugList(params.incomingCategorySlugs));
     const existingSet = new Set(existingSlugs);
-    if (incomingSet.size === existingSet.size && [...incomingSet].every((s) => existingSet.has(s))) {
-      return true;
-    }
-    return false;
+    const slugsMatch =
+      incomingSet.size === existingSet.size && [...incomingSet].every((s) => existingSet.has(s));
+    if (!slugsMatch) return false;
+    // Only category_slugs was provided and it matches DB -> unchanged
+    if (!params.incomingCategories) return true;
   }
 
-  if (params.incomingCategories && existing.magentoCategories) {
-    return (
-      normalizeCategoryPathCompareString(params.incomingCategories) ===
-      normalizeCategoryPathCompareString(existing.magentoCategories)
-    );
+  if (params.incomingCategories) {
+    const normIncoming = normalizeCategoryPathCompareString(params.incomingCategories);
+    if (!normIncoming) return hasSlugs;
+
+    const baselines: string[] = [];
+    if (existing.magentoCategories) {
+      baselines.push(normalizeCategoryPathCompareString(existing.magentoCategories));
+    }
+    baselines.push(normalizeCategoryPathCompareString(existingSlugs.join(",")));
+    if (dbCategories.length > 0 || !existing.magentoCategories) {
+      baselines.push(
+        normalizeCategoryPathCompareString(
+          formatCategoryPathsFromSlugs(existingSlugs, dbCategories).join(",")
+        )
+      );
+    }
+    return baselines.some((b) => Boolean(b) && b === normIncoming);
   }
 
   return false;
+}
+
+/**
+ * Shared CSV category-update resolver used by both `bulkUpdateFromCsv` and `csvMigrationHelper`:
+ * - Protects Admin UI edits when incoming CSV category cells are unchanged.
+ * - Applies edits cleanly whether Admin edited `category_slugs`, edited ONLY `categories`
+ *   in an exported CSV (leaving `category_slugs` untouched), or used a legacy Magento CSV.
+ */
+export function resolveCsvExistingCategoryUpdate(params: {
+  name?: string;
+  rawCategories?: string;
+  explicitCategorySlugs?: string[];
+  existing?: {
+    categorySlugs?: string[];
+    magentoCategories?: string;
+  } | null;
+  dbCategories?: CategoryDocLike[];
+}): {
+  categoryId?: string;
+  categorySlugs: string[];
+  categoryIds: string[];
+  magentoCategories?: string;
+} | null {
+  const explicitSlugs = Array.isArray(params.explicitCategorySlugs)
+    ? normalizeCategorySlugList(params.explicitCategorySlugs)
+    : [];
+  const rawCats = typeof params.rawCategories === "string" ? params.rawCategories.trim() : "";
+  if (explicitSlugs.length === 0 && !rawCats) return null;
+
+  const dbCategories = Array.isArray(params.dbCategories) ? params.dbCategories : [];
+  const skip = shouldSkipUnchangedCsvCategories({
+    incomingCategorySlugs: explicitSlugs.length > 0 ? explicitSlugs : undefined,
+    incomingCategories: rawCats || undefined,
+    existing: params.existing,
+    dbCategories,
+  });
+  if (skip) return null;
+
+  const slugsDiffer =
+    explicitSlugs.length > 0 &&
+    !shouldSkipUnchangedCsvCategories({
+      incomingCategorySlugs: explicitSlugs,
+      existing: params.existing,
+      dbCategories,
+    });
+
+  const effectiveName = params.name || "";
+  if (slugsDiffer) {
+    const resolvedExplicit = resolveCategoriesWithDb({
+      name: effectiveName,
+      explicitCategorySlugs: explicitSlugs,
+      dbCategories,
+    });
+    if (resolvedExplicit.categorySlugs.length === 0) return null;
+    return {
+      categoryId: resolvedExplicit.categorySlugs[0],
+      categorySlugs: resolvedExplicit.categorySlugs,
+      categoryIds: resolvedExplicit.categoryIds,
+      ...(rawCats ? { magentoCategories: rawCats } : {}),
+    };
+  }
+
+  if (!rawCats) return null;
+
+  if (dbCategories.length > 0) {
+    const resolvedDb = resolveCategoriesWithDb({
+      name: effectiveName,
+      magentoCategories: rawCats,
+      dbCategories,
+    });
+    if (resolvedDb.categorySlugs.length === 0) return null;
+    return {
+      categoryId: resolvedDb.categorySlugs[0],
+      categorySlugs: resolvedDb.categorySlugs,
+      categoryIds: resolvedDb.categoryIds,
+      magentoCategories: rawCats,
+    };
+  }
+
+  const canonical = resolveCanonicalCategorySlugs({
+    name: effectiveName,
+    magentoCategories: rawCats,
+  });
+  if (canonical.length === 0) return null;
+  return {
+    categoryId: canonical[0],
+    categorySlugs: canonical,
+    categoryIds: [],
+    magentoCategories: rawCats,
+  };
 }

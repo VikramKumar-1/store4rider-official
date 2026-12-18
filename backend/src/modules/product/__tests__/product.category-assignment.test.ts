@@ -831,4 +831,86 @@ describe("DB-Backed Category Resolution, Bluetooth Helmets & Price-SEO Aliases",
       })
     ).toBe(false);
   });
+
+  it("applies edits when Admin modifies only the categories column in an exported CSV while skipping truly unchanged exports", async () => {
+    const {
+      formatCategoryPathsFromSlugs,
+      resolveCsvExistingCategoryUpdate,
+    } = await import("../product.category-constants");
+
+    const existing = {
+      categorySlugs: ["motorcycle-helmets", "full-face-helmets", "helmets-between-rs-5000-6000"],
+      magentoCategories: "Root Test 01/Motorcycle Helmets,Root Test 01/Motorcycle Helmets/Full Face Helmet",
+    };
+    const exportedCats = formatCategoryPathsFromSlugs(existing.categorySlugs, mockDbCats).join(",");
+
+    // 1. Re-uploading exported CSV unchanged (even with stale price slug in category_slugs) skips cleanly
+    expect(
+      resolveCsvExistingCategoryUpdate({
+        name: "Axor Apex Turbine Gloss Helmet",
+        rawCategories: exportedCats,
+        explicitCategorySlugs: existing.categorySlugs,
+        existing,
+        dbCategories: mockDbCats,
+      })
+    ).toBeNull();
+
+    // 2. Editing ONLY categories column while leaving category_slugs untouched still applies the edit
+    const editedCatsOnly = `${exportedCats},Motorcycle Helmets/Full Face Helmets/Axor Apex Dual Visor Full Face Helmets`;
+    const appliedFromCats = resolveCsvExistingCategoryUpdate({
+      name: "Axor Apex Turbine Gloss Helmet",
+      rawCategories: editedCatsOnly,
+      explicitCategorySlugs: existing.categorySlugs,
+      existing,
+      dbCategories: mockDbCats,
+    });
+    expect(appliedFromCats).not.toBeNull();
+    expect(appliedFromCats!.categorySlugs).toContain("axor-apex-dual-visor-full-face-helmets");
+    expect(appliedFromCats!.categoryIds).toContain(CAT_APEX_ID);
+
+    // 3. Editing category_slugs directly applies explicit slugs
+    const appliedFromSlugs = resolveCsvExistingCategoryUpdate({
+      name: "Axor Apex Turbine Gloss Helmet",
+      rawCategories: exportedCats,
+      explicitCategorySlugs: ["motorcycle-helmets", "full-face-helmets", "mt-blade-2-helmets"],
+      existing,
+      dbCategories: mockDbCats,
+    });
+    expect(appliedFromSlugs).not.toBeNull();
+    expect(appliedFromSlugs!.categorySlugs).toContain("mt-blade-2-helmets");
+    expect(appliedFromSlugs!.categoryIds).toContain(CAT_MT_BLADE_ID);
+  });
+
+  it("clears categoryIds and primary categoryId when Admin clears or replaces mapped categories in updateProduct", async () => {
+    vi.clearAllMocks();
+    updateMock.mockImplementation(async (_id, payload) => ({
+      _id,
+      ...payload,
+    }));
+    findByIdMock.mockResolvedValue({
+      _id: "6b2222222222222222222222",
+      name: "Axor Apex Turbine Helmet",
+      sku: "AXOR-APEX-CLR",
+      slug: "axor-apex-turbine-helmet",
+      categoryId: CAT_APEX_ID,
+      categorySlugs: ["axor-apex-dual-visor-full-face-helmets"],
+      categoryIds: [CAT_APEX_ID],
+    });
+    categoryFindMock.mockReturnValue(makeExecChain([]));
+
+    // 1. Clearing all categories clears categoryIds and primary categoryId
+    await ProductService.updateProduct("6b2222222222222222222222", {
+      categorySlugs: [],
+    });
+    expect(updateMock.mock.calls[0][1].categorySlugs).toEqual([]);
+    expect(updateMock.mock.calls[0][1].categoryIds).toEqual([]);
+    expect(updateMock.mock.calls[0][1].categoryId).toBe("");
+
+    // 2. Replacing with unmapped slug when CategoryModel lookup succeeds clears stale categoryIds
+    await ProductService.updateProduct("6b2222222222222222222222", {
+      categorySlugs: ["temporary-unmapped-slug"],
+    });
+    expect(updateMock.mock.calls[1][1].categorySlugs).toEqual(["temporary-unmapped-slug"]);
+    expect(updateMock.mock.calls[1][1].categoryIds).toEqual([]);
+  });
 });

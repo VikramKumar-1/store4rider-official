@@ -106,3 +106,6 @@ store4rider-web
 Store4Riders_Technical_Proposal_Snapmint_Edgistify.pdf
 frontend/.next-e2e/
 .next-e2e/
+# Local category backfill dry-run reports and rollback snapshots (never commit DB snapshots)
+category-backfill-report-*.json
+category-backfill-snapshot-*.json
