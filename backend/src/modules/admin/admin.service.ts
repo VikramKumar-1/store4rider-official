@@ -56,6 +56,40 @@ export class AdminService {
     return issueMap;
   }
 
+  /**
+   * Builds a map of orderId -> primary forward shipment, always preferring an active
+   * forward shipment over CANCELLED/FAILED/reverse/exchange-replacement shipments.
+   */
+  private static buildPreferredForwardShipmentMap(shipments: any[]): Map<string, any> {
+    const shipmentMap = new Map<string, any>();
+    for (const sh of shipments || []) {
+      if (!sh || !sh.orderId) continue;
+      if (sh.shipmentType === "reverse") continue;
+      if (String(sh.idempotencyKey || "").startsWith("exchange_fwd_")) continue;
+
+      const oid = String(sh.orderId);
+      const existing = shipmentMap.get(oid);
+      if (!existing) {
+        shipmentMap.set(oid, sh);
+        continue;
+      }
+
+      const existingTerminalBad = ["CANCELLED", "FAILED"].includes(String(existing.status || "").toUpperCase());
+      const candidateTerminalBad = ["CANCELLED", "FAILED"].includes(String(sh.status || "").toUpperCase());
+
+      if (existingTerminalBad && !candidateTerminalBad) {
+        shipmentMap.set(oid, sh);
+      } else if (existingTerminalBad === candidateTerminalBad) {
+        const existingMs = existing.createdAt ? new Date(existing.createdAt).getTime() : 0;
+        const candidateMs = sh.createdAt ? new Date(sh.createdAt).getTime() : 0;
+        if (candidateMs >= existingMs) {
+          shipmentMap.set(oid, sh);
+        }
+      }
+    }
+    return shipmentMap;
+  }
+
   private static resolveLogisticsFulfillmentStatus(
     order: any,
     shipment: any,
@@ -103,17 +137,14 @@ export class AdminService {
     const candidateIds = candidateOrders.map((o) => String(o._id));
     const [candidateShipments, candidatePaymentIssueMap] = await Promise.all([
       ShipmentModel.find({ orderId: { $in: candidateIds } })
-        .select("orderId status")
+        .select("orderId status shipmentType idempotencyKey createdAt")
         .sort({ createdAt: 1 })
         .lean()
         .exec(),
       this.getUnsettledPaymentIssueMap(candidateIds),
     ]);
 
-    const candidateShipmentMap = new Map<string, any>();
-    for (const sh of candidateShipments) {
-      candidateShipmentMap.set(String(sh.orderId), sh);
-    }
+    const candidateShipmentMap = this.buildPreferredForwardShipmentMap(candidateShipments);
 
     return candidateOrders
       .filter((ord) => {
@@ -297,7 +328,7 @@ export class AdminService {
     const [last24Shipments, last24PaymentIssueMap] = await Promise.all([
       last24OrderIds.length > 0
         ? ShipmentModel.find({ orderId: { $in: last24OrderIds } })
-            .select("orderId provider courierName status")
+            .select("orderId provider courierName status shipmentType idempotencyKey createdAt")
             .sort({ createdAt: 1 })
             .lean()
             .exec()
@@ -305,10 +336,7 @@ export class AdminService {
       this.getUnsettledPaymentIssueMap(last24OrderIds),
     ]);
 
-    const last24ShipmentMap = new Map<string, any>();
-    for (const sh of last24Shipments) {
-      last24ShipmentMap.set(String(sh.orderId), sh);
-    }
+    const last24ShipmentMap = this.buildPreferredForwardShipmentMap(last24Shipments);
 
     let last24New = 0;
     let last24Packed = 0;
@@ -524,7 +552,7 @@ export class AdminService {
     const [pageShipments, pagePaymentIssueMap] = await Promise.all([
       pageOrderIds.length > 0
         ? ShipmentModel.find({ orderId: { $in: pageOrderIds } })
-            .select("orderId awb provider courierName status trackingUrl labelUrl pickupScheduledDate createdAt updatedAt")
+            .select("orderId awb provider courierName status shipmentType idempotencyKey trackingUrl labelUrl pickupScheduledDate createdAt updatedAt")
             .sort({ createdAt: 1 })
             .lean()
             .exec()
@@ -532,10 +560,7 @@ export class AdminService {
       this.getUnsettledPaymentIssueMap(pageOrderIds),
     ]);
 
-    const pageShipmentMap = new Map<string, any>();
-    for (const sh of pageShipments) {
-      pageShipmentMap.set(String(sh.orderId), sh);
-    }
+    const pageShipmentMap = this.buildPreferredForwardShipmentMap(pageShipments);
 
     // Auto-sync up to 5 SHIPMENT_CREATED courier shipments on this page that don't have an AWB yet
     // (throttled per-shipment in Redis for 20s and bounded by 2.5s timeout so the table never stalls).

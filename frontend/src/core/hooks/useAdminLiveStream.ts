@@ -138,6 +138,12 @@ export function useAdminLiveStream() {
                 if (data.payload?.orderId) {
                   queryClient.invalidateQueries({ queryKey: ["admin-order", String(data.payload.orderId)] });
                   queryClient.invalidateQueries({ queryKey: ["shipments", "order", String(data.payload.orderId)] });
+                  queryClient.invalidateQueries({ queryKey: ["order", String(data.payload.orderId)] });
+                }
+                if (data.payload?.orderNumber) {
+                  queryClient.invalidateQueries({ queryKey: ["admin-order", String(data.payload.orderNumber)] });
+                  queryClient.invalidateQueries({ queryKey: ["shipments", "order", String(data.payload.orderNumber)] });
+                  queryClient.invalidateQueries({ queryKey: ["order", String(data.payload.orderNumber)] });
                 }
                 const shipSt = String(data.payload?.status || "").toUpperCase();
                 const shipmentToastId = `shipment-live-${data.payload?.shipmentId || data.payload?.awb || data.payload?.orderId || "update"}`;

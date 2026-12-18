@@ -121,24 +121,63 @@ export function revalidateStorefrontPaths(paths: Array<string | undefined | null
 
   if (cleanPaths.length === 0) return;
 
-  const { token } = useAuthStore.getState();
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    "x-auth-scope": "admin",
-  };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
+  const rawApiBase = (
+    process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api/v1"
+  ).replace(/\/+$/, "");
+  const apiBase = rawApiBase.includes("/v1")
+    ? rawApiBase
+    : rawApiBase.endsWith("/api")
+    ? `${rawApiBase}/v1`
+    : `${rawApiBase}/api/v1`;
 
-  for (let i = 0; i < cleanPaths.length; i += MAX_REVALIDATE_PATHS) {
-    const chunk = cleanPaths.slice(i, i + MAX_REVALIDATE_PATHS);
-    void fetch("/api/revalidate", {
+  const postRevalidateChunk = async (
+    chunk: string[],
+    accessToken?: string | null
+  ): Promise<Response> => {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      "x-auth-scope": "admin",
+    };
+    if (accessToken) {
+      headers.Authorization = `Bearer ${accessToken}`;
+    }
+    return fetch("/api/revalidate", {
       method: "POST",
       headers,
       credentials: "include",
       body: JSON.stringify({ paths: chunk }),
-    }).catch(() => {
-      // Non-blocking: ISR TTL will still refresh within 1-5 minutes if offline
     });
-  }
+  };
+
+  void (async () => {
+    let activeToken = useAuthStore.getState().token;
+    let refreshedOnce = false;
+
+    for (let i = 0; i < cleanPaths.length; i += MAX_REVALIDATE_PATHS) {
+      const chunk = cleanPaths.slice(i, i + MAX_REVALIDATE_PATHS);
+      try {
+        let res = await postRevalidateChunk(chunk, activeToken);
+        if (res.status === 401 && !refreshedOnce) {
+          refreshedOnce = true;
+          const refreshRes = await fetch(`${apiBase}/auth/refresh`, {
+            method: "POST",
+            credentials: "include",
+            headers: { "x-auth-scope": "admin" },
+          });
+          if (refreshRes.ok) {
+            const refreshJson = await refreshRes.json().catch(() => null);
+            const newToken =
+              refreshJson?.data?.accessToken || useAuthStore.getState().token;
+            if (newToken) {
+              activeToken = newToken;
+              useAuthStore.getState().setToken(newToken);
+            }
+            res = await postRevalidateChunk(chunk, activeToken);
+          }
+        }
+      } catch {
+        // Non-blocking: backend server-side revalidation or short ISR TTL serves as backup
+      }
+    }
+  })();
 }

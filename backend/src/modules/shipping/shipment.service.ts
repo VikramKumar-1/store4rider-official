@@ -36,6 +36,330 @@ import {
 
 export class ShipmentService {
   /**
+   * Non-fatally probes the courier provider for a pre-pickup forward shipment's live status
+   * and marks it CANCELLED locally if it was already cancelled on the courier's own dashboard.
+   */
+  private static async probeAndMarkRemoteCancellation(
+    shipment: any,
+    options?: { markPendingSuperseded?: boolean; supersededReason?: string }
+  ): Promise<boolean> {
+    if (!shipment || shipment.shipmentType === "reverse") return false;
+    const upperStatus = String(shipment.status || "").toUpperCase();
+    if (["CANCELLED", "FAILED", "DELIVERED", "RTO_DELIVERED", "LOST", "DAMAGED", "DESTROYED", "DISPOSED_OFF"].includes(upperStatus)) {
+      return upperStatus === "CANCELLED";
+    }
+    if (["PENDING", "UNKNOWN"].includes(upperStatus)) {
+      if (!options?.markPendingSuperseded) return false;
+      shipment.status = "CANCELLED";
+      shipment.providerStatus = options.supersededReason || "Superseded by new shipment";
+      await shipment.save();
+      return true;
+    }
+    if (!["SHIPMENT_CREATED", "AWB_ASSIGNED", "READY_TO_SHIP"].includes(upperStatus)) {
+      return false;
+    }
+
+    const providerKey = String(shipment.provider || "").trim().toLowerCase();
+    if (!providerKey || providerKey === "manual") return false;
+
+    let remotelyCancelled = false;
+    try {
+      const providerInstance: any = ShippingProviderFactory.create(providerKey);
+      if (!providerInstance) return false;
+
+      if (providerKey === "shiprocket") {
+        const orderIdToQuery = shipment.providerOrderId || shipment.providerShipmentId || shipment.shipmentId;
+        if (orderIdToQuery && typeof providerInstance.getOrderDetails === "function") {
+          const details = await providerInstance.getOrderDetails(String(orderIdToQuery)).catch(() => null);
+          if (details) {
+            const rawShipments = details?.shipments;
+            const shipmentList = Array.isArray(rawShipments) ? rawShipments : rawShipments ? [rawShipments] : [];
+            const matchingShip = shipment.providerShipmentId
+              ? shipmentList.find((s: any) => String(s?.id || s?.shipment_id || "") === String(shipment.providerShipmentId))
+              : shipmentList[0];
+            const rawSrStatus = String(
+              matchingShip?.status || details?.status || details?.shipment_status || ""
+            ).trim();
+            if (Number(details?.status_code) === 5 || this.normalizeCourierStatus(rawSrStatus) === "CANCELLED") {
+              remotelyCancelled = true;
+            }
+          }
+        }
+      } else if (providerKey === "delhivery") {
+        if (shipment.awb && typeof providerInstance.getTrackingInfo === "function") {
+          const track = await providerInstance.getTrackingInfo(String(shipment.awb)).catch(() => null);
+          if (track?.success && this.normalizeCourierStatus(track.currentStatus) === "CANCELLED") {
+            remotelyCancelled = true;
+          }
+        } else if (typeof providerInstance.getShipmentByReference === "function") {
+          let refToQuery = shipment.providerOrderId;
+          if (!refToQuery && shipment.orderId) {
+            const ord: any = await OrderModel.findById(shipment.orderId).select("orderNumber").lean().exec().catch(() => null);
+            refToQuery = ord?.orderNumber;
+          }
+          if (refToQuery) {
+            const refRes = await providerInstance.getShipmentByReference(String(refToQuery)).catch(() => null);
+            if (refRes?.status && this.normalizeCourierStatus(refRes.status) === "CANCELLED") {
+              remotelyCancelled = true;
+            }
+          }
+        }
+      } else if (providerKey === "xpressbees") {
+        const xbId = shipment.providerShipmentId || shipment.shipmentId;
+        if (xbId && typeof providerInstance.getShipmentDetails === "function") {
+          const details = await providerInstance.getShipmentDetails(String(xbId)).catch(() => null);
+          if (details?.status && this.normalizeCourierStatus(details.status) === "CANCELLED") {
+            remotelyCancelled = true;
+          }
+        }
+        if (!remotelyCancelled && shipment.awb && typeof providerInstance.getTrackingInfo === "function") {
+          const track = await providerInstance.getTrackingInfo(String(shipment.awb)).catch(() => null);
+          if (track?.success && this.normalizeCourierStatus(track.currentStatus) === "CANCELLED") {
+            remotelyCancelled = true;
+          }
+        }
+      }
+    } catch {
+      return false;
+    }
+
+    if (!remotelyCancelled) return false;
+
+    shipment.status = "CANCELLED";
+    shipment.providerStatus = `Cancelled in ${providerKey.toUpperCase()} Dashboard`;
+    await shipment.save();
+
+    const linkedOrder = shipment.orderId
+      ? await OrderModel.findById(shipment.orderId).lean().exec().catch(() => null)
+      : null;
+    await this.handleForwardShipmentCancelled(
+      shipment,
+      linkedOrder,
+      `Shipment cancelled in ${providerKey.toUpperCase()} Dashboard`
+    );
+    return true;
+  }
+
+  /**
+   * Non-fatally reconciles any older pre-pickup forward shipments on an order after a new
+   * forward shipment has been created/linked so stale cancelled shipments do not stay active.
+   */
+  private static async reconcileOlderPrePickupShipments(orderId: string, activeShipmentId: string): Promise<void> {
+    if (!orderId || typeof ShipmentModel.find !== "function") return;
+    try {
+      const query: any = ShipmentModel.find({
+        orderId: String(orderId),
+        _id: { $ne: activeShipmentId },
+        shipmentType: { $ne: "reverse" },
+        status: { $in: ["PENDING", "UNKNOWN", "SHIPMENT_CREATED", "AWB_ASSIGNED", "READY_TO_SHIP"] },
+      });
+      const olderShipments =
+        query && typeof query.exec === "function"
+          ? await query.exec()
+          : await query;
+      if (!Array.isArray(olderShipments) || olderShipments.length === 0) return;
+
+      for (const oldShip of olderShipments) {
+        if (!oldShip || String(oldShip._id) === String(activeShipmentId)) continue;
+        if (String(oldShip.idempotencyKey || "").startsWith("exchange_fwd_")) continue;
+        await this.probeAndMarkRemoteCancellation(oldShip, {
+          markPendingSuperseded: true,
+          supersededReason: "Superseded by newly linked shipment",
+        }).catch(() => false);
+      }
+    } catch {
+      // Non-fatal cleanup
+    }
+  }
+
+  /**
+   * Resolves an Order from raw courier reference strings, stripping leading '#' and
+   * common clone / re-shipment suffixes (-R1, -1, _1, (1), -DUP, -NEW, -RESHIP).
+   */
+  private static async resolveOrderFromWebhookRefs(rawRefs: Array<string | undefined>): Promise<any> {
+    const orderNumberCandidates = new Set<string>();
+    const objectIdCandidates = new Set<string>();
+
+    for (const raw of rawRefs) {
+      const trimmed = String(raw || "").trim();
+      if (!trimmed) continue;
+
+      const withoutHash = trimmed.replace(/^#+/, "").trim();
+      for (const candidate of [trimmed, withoutHash]) {
+        if (!candidate) continue;
+        orderNumberCandidates.add(candidate);
+
+        if (mongoose.Types.ObjectId.isValid(candidate)) {
+          objectIdCandidates.add(candidate);
+        }
+
+        const stripped = candidate
+          .replace(/\s*\(\d+\)\s*$/i, "")
+          .replace(/(?:-(?:REV|EX|R\d+|RESHIP|NEW|DUP|COPY|WH\d+|\d+))+$/i, "")
+          .replace(/(?:_(?:R\d+|RESHIP|NEW|DUP|COPY|\d+))+$/i, "")
+          .trim();
+        if (stripped) {
+          orderNumberCandidates.add(stripped);
+        }
+
+        const canonicalMatch = candidate.match(/(OD-S4R-[A-Z0-9]+)/i);
+        if (canonicalMatch?.[1]) {
+          orderNumberCandidates.add(canonicalMatch[1].toUpperCase());
+          orderNumberCandidates.add(canonicalMatch[1]);
+        }
+      }
+    }
+
+    if (orderNumberCandidates.size === 0 && objectIdCandidates.size === 0) {
+      return null;
+    }
+
+    const orClauses: any[] = [];
+    for (const num of orderNumberCandidates) {
+      orClauses.push({ orderNumber: num });
+    }
+    for (const oid of objectIdCandidates) {
+      orClauses.push({ _id: oid });
+    }
+
+    return OrderModel.findOne({ $or: orClauses });
+  }
+
+  /**
+   * Checks whether an existing shipment document is compatible with an incoming webhook
+   * rather than being a superseded/cancelled/other-warehouse shipment caught via orderId fallback.
+   */
+  private static isCompatibleWebhookShipment(
+    candidate: any,
+    params: {
+      providerKey: string;
+      awb?: string;
+      shipmentIdRef?: string;
+      srOrderId?: string;
+      isReverseOrderRef: boolean;
+      isExchangeOrderRef: boolean;
+      matchedByDirectId: boolean;
+    }
+  ): boolean {
+    if (!candidate) return false;
+    const {
+      providerKey,
+      awb,
+      shipmentIdRef,
+      srOrderId,
+      isReverseOrderRef,
+      isExchangeOrderRef,
+      matchedByDirectId,
+    } = params;
+
+    const candStatus = String(candidate.status || "").toUpperCase();
+    const candPid = String(candidate.providerShipmentId || candidate.shipmentId || "").trim();
+    const candAwb = String(candidate.awb || "").trim();
+    const candProviderOrderId = String(candidate.providerOrderId || "").trim();
+    const candProvider = String(candidate.provider || "").trim().toLowerCase();
+    const candIsReverse = candidate.shipmentType === "reverse";
+    const candIsExchangeFwd = Boolean(String(candidate.idempotencyKey || "").startsWith("exchange_fwd_"));
+
+    // Never allow a webhook with a different AWB or shipment_id to hijack a different shipment
+    if (awb && candAwb && candAwb !== awb) return false;
+    if (shipmentIdRef && candPid && candPid !== shipmentIdRef) return false;
+
+    if (matchedByDirectId) {
+      return true;
+    }
+
+    // Fallback (orderId / orderRef) must never resurrect cancelled/failed shipments or cross providers
+    if (["CANCELLED", "FAILED"].includes(candStatus)) return false;
+    if (isReverseOrderRef !== candIsReverse) return false;
+    if (isExchangeOrderRef !== candIsExchangeFwd) return false;
+    if (candProvider && candProvider !== providerKey && !["PENDING", "UNKNOWN"].includes(candStatus)) {
+      return false;
+    }
+    if (srOrderId && candProviderOrderId && candProviderOrderId !== srOrderId && !["PENDING", "UNKNOWN"].includes(candStatus)) {
+      return false;
+    }
+
+    return true;
+  }
+
+  /**
+   * Resolves or auto-registers a Warehouse document from courier pickup location fields.
+   */
+  private static async resolveOrAutoRegisterWarehouse(params: {
+    providerKey: string;
+    providerRaw: string;
+    pickupLocationName?: string;
+    pickupLocationId?: string;
+    pickupPincode?: string;
+    pickupState?: string;
+    pickupCity?: string;
+  }): Promise<any> {
+    const {
+      providerKey,
+      providerRaw,
+      pickupLocationName,
+      pickupLocationId,
+      pickupPincode,
+      pickupState,
+      pickupCity,
+    } = params;
+
+    if (!pickupLocationName && !pickupLocationId && !pickupPincode) {
+      return null;
+    }
+
+    const whQueries: any[] = [];
+    if (providerKey === "shiprocket" && pickupLocationName) {
+      whQueries.push({ shiprocketLocationId: pickupLocationName });
+    }
+    if (providerKey === "delhivery" && pickupLocationName) {
+      whQueries.push({ delhiveryWarehouseName: pickupLocationName });
+    }
+    if (providerKey === "xpressbees" && pickupLocationId) {
+      whQueries.push({ xpressbeesWarehouseId: pickupLocationId });
+    }
+    if (pickupLocationName) {
+      const escapedPickupName = pickupLocationName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      whQueries.push({ name: new RegExp(`^${escapedPickupName}$`, "i") });
+      whQueries.push({ warehouseCode: new RegExp(`^${escapedPickupName}$`, "i") });
+    }
+    if (pickupPincode) {
+      whQueries.push({ pincode: String(pickupPincode).trim() });
+    }
+
+    let matchedWarehouse: any = null;
+    if (whQueries.length > 0) {
+      matchedWarehouse = await WarehouseModel.findOne({ $or: whQueries }).lean();
+    }
+
+    if (!matchedWarehouse && pickupLocationName && pickupState) {
+      try {
+        matchedWarehouse = await WarehouseModel.create({
+          name: pickupLocationName,
+          warehouseCode: pickupLocationName.toUpperCase().replace(/[^A-Z0-9]/g, "_").slice(0, 15) || "WH_" + Date.now(),
+          contactPerson: "Courier Dispatch Hub",
+          phone: "0000000000",
+          email: "logistics@store4riders.com",
+          addressLine1: pickupLocationName,
+          city: pickupCity || pickupState,
+          state: pickupState,
+          pincode: pickupPincode ? String(pickupPincode).trim() : "411001",
+          shiprocketLocationId: providerRaw === "shiprocket" ? pickupLocationName : undefined,
+          delhiveryWarehouseName: providerRaw === "delhivery" ? pickupLocationName : undefined,
+          xpressbeesWarehouseId: providerRaw === "xpressbees" ? pickupLocationId : undefined,
+          isDefault: false,
+          isActive: true,
+        });
+        logger.info(`[ShipmentService] Auto-registered warehouse '${pickupLocationName}' in '${pickupState}' from ${providerRaw} webhook`);
+      } catch (err: any) {
+        logger.warn(`[ShipmentService] Could not auto-create warehouse: ${err.message}`);
+      }
+    }
+
+    return matchedWarehouse;
+  }
+
+  /**
    * Ensure an order's status and gateway payment are settled before packing or dispatching.
    * Pure COD orders without gateway records remain dispatchable when confirmed;
    * online and partial-COD orders require a captured payment record if payment records exist.
@@ -125,7 +449,7 @@ export class ShipmentService {
     }
 
     // Check if an active forward shipment already exists for this order (ignore CANCELLED / FAILED)
-    const existingShipment = await ShipmentModel.findOne(
+    let existingShipment = await ShipmentModel.findOne(
       {
         orderId: String(order._id),
         shipmentType: { $ne: "reverse" },
@@ -135,19 +459,47 @@ export class ShipmentService {
       { sort: { createdAt: -1 } }
     );
     if (existingShipment && existingShipment.provider === "shiprocket" && existingShipment.providerShipmentId) {
-      return {
-        shipment: existingShipment,
-        message: "Order already pushed to Shiprocket",
-      };
+      const existingWhId = existingShipment.warehouseId ? String(existingShipment.warehouseId) : "";
+      const requestedDiffWarehouse = Boolean(warehouseId && existingWhId && String(warehouseId) !== existingWhId);
+      const existingStatusUpper = String(existingShipment.status || "").toUpperCase();
+      const shouldProbeRemoteCancel =
+        requestedDiffWarehouse ||
+        ["SHIPMENT_CREATED", "AWB_ASSIGNED", "READY_TO_SHIP"].includes(existingStatusUpper);
+
+      if (shouldProbeRemoteCancel) {
+        const wasCancelledRemotely = await this.probeAndMarkRemoteCancellation(existingShipment);
+        if (wasCancelledRemotely) {
+          existingShipment = null;
+        }
+      }
+
+      if (existingShipment && requestedDiffWarehouse) {
+        throw new AppError(
+          `An active SHIPROCKET shipment already exists for this order${existingShipment.awb ? ` (AWB: ${existingShipment.awb})` : ""}. Cancel it first before pushing from another warehouse.`,
+          400
+        );
+      }
+
+      if (existingShipment) {
+        return {
+          shipment: existingShipment,
+          message: "Order already pushed to Shiprocket",
+        };
+      }
     }
     if (
       existingShipment &&
       !["PENDING", "UNKNOWN"].includes(String(existingShipment.status || "").toUpperCase())
     ) {
-      throw new AppError(
-        `An active ${String(existingShipment.provider || "courier").toUpperCase()} shipment already exists for this order. Cancel it first before pushing to Shiprocket.`,
-        400
-      );
+      const wasCancelledRemotely = await this.probeAndMarkRemoteCancellation(existingShipment);
+      if (wasCancelledRemotely) {
+        existingShipment = null;
+      } else {
+        throw new AppError(
+          `An active ${String(existingShipment.provider || "courier").toUpperCase()} shipment already exists for this order. Cancel it first before pushing to Shiprocket.`,
+          400
+        );
+      }
     }
 
     const priorCancelledSrCount =
@@ -231,7 +583,31 @@ export class ShipmentService {
     };
 
     const providerInstance = ShippingProviderFactory.create("shiprocket");
-    const result = await providerInstance.createShipment(input);
+    let result: any;
+    try {
+      result = await providerInstance.createShipment(input);
+    } catch (createErr: any) {
+      const errMsg = String(createErr?.message || "");
+      if (/already\s*exist|duplicate\s*order|order\s*id\s*exists/i.test(errMsg)) {
+        const retryOrderNumber = `${order.orderNumber}-R${Math.max(1, priorCancelledSrCount + 1)}`;
+        try {
+          result = await providerInstance.createShipment({ ...input, orderNumber: retryOrderNumber });
+        } catch (retryErr: any) {
+          const retryMsg = String(retryErr?.message || "");
+          if (/already\s*exist|duplicate\s*order|order\s*id\s*exists/i.test(retryMsg)) {
+            const uniqueSuffix = Date.now().toString().slice(-4);
+            result = await providerInstance.createShipment({
+              ...input,
+              orderNumber: `${order.orderNumber}-R${uniqueSuffix}`,
+            });
+          } else {
+            throw retryErr;
+          }
+        }
+      } else {
+        throw createErr;
+      }
+    }
 
     // Save or update Shipment in DB
     let shipment = existingShipment;
@@ -403,7 +779,7 @@ export class ShipmentService {
       weight: finalWeight,
     };
 
-    const existingActiveDirect = await ShipmentModel.findOne(
+    let existingActiveDirect = await ShipmentModel.findOne(
       {
         orderId: String(order._id),
         shipmentType: { $ne: "reverse" },
@@ -416,10 +792,28 @@ export class ShipmentService {
       existingActiveDirect &&
       !["PENDING", "UNKNOWN"].includes(String(existingActiveDirect.status || "").toUpperCase())
     ) {
-      throw new AppError(
-        `An active ${String(existingActiveDirect.provider || "courier").toUpperCase()} shipment already exists for this order. Cancel it first before creating a new shipment.`,
-        400
-      );
+      const wasCancelledRemotely = await this.probeAndMarkRemoteCancellation(existingActiveDirect);
+      if (wasCancelledRemotely) {
+        existingActiveDirect = null;
+      } else {
+        throw new AppError(
+          `An active ${String(existingActiveDirect.provider || "courier").toUpperCase()} shipment already exists for this order. Cancel it first before creating a new shipment.`,
+          400
+        );
+      }
+    }
+
+    const priorCancelledDirectCount =
+      typeof ShipmentModel.countDocuments === "function"
+        ? await ShipmentModel.countDocuments({
+            orderId: String(order._id),
+            provider,
+            shipmentType: { $ne: "reverse" },
+            status: "CANCELLED",
+          })
+        : 0;
+    if (priorCancelledDirectCount > 0) {
+      input.orderNumber = `${order.orderNumber}-R${priorCancelledDirectCount}`;
     }
 
     const providerInstance = ShippingProviderFactory.create(provider);
@@ -547,6 +941,412 @@ export class ShipmentService {
       success: true,
       shipment,
       message: "Manual shipment recorded and order marked as shipped",
+    };
+  }
+
+  /**
+   * Action 4: Discover or manually link an externally-created Shiprocket shipment
+   * (e.g. created directly in Shiprocket Dashboard after a warehouse stockout) to an order.
+   */
+  static async linkShiprocketShipment(params: {
+    orderId: string;
+    shiprocketOrderId?: string;
+    shipmentId?: string;
+    awb?: string;
+    warehouseId?: string;
+  }): Promise<{ success: boolean; shipment: any; message: string }> {
+    const cleanOrderId = String(params.orderId || "").trim();
+    let order: any = null;
+    if (/^OD-/i.test(cleanOrderId)) {
+      order = await OrderModel.findOne({ orderNumber: cleanOrderId });
+    } else if (mongoose.Types.ObjectId.isValid(cleanOrderId)) {
+      order = await OrderModel.findById(cleanOrderId);
+    } else {
+      try {
+        order = await OrderModel.findById(cleanOrderId);
+      } catch {
+        order = null;
+      }
+      if (!order) {
+        order = await OrderModel.findOne({ orderNumber: cleanOrderId });
+      }
+    }
+    if (!order) {
+      throw new NotFoundError("Order");
+    }
+
+    await this.assertOrderDispatchable(order);
+
+    const cleanSrOrderId = String(params.shiprocketOrderId || "").trim();
+    const cleanShipmentId = String(params.shipmentId || "").trim();
+    const cleanAwb = String(params.awb || "").trim();
+    const cleanWarehouseId = String(params.warehouseId || "").trim();
+
+    const { ShiprocketProvider } = await import("../../core/shipping/ShiprocketProvider");
+    const srProvider = new ShiprocketProvider();
+
+    let srOrder: any = null;
+    let srShipmentObj: any = null;
+    let awbMeta: any = null;
+
+    if (cleanSrOrderId) {
+      srOrder = await srProvider.getOrderDetails(cleanSrOrderId).catch(() => null);
+      if (!srOrder) {
+        const searched = await srProvider.searchOrders(cleanSrOrderId);
+        srOrder = searched[0] || null;
+      }
+    } else if (cleanShipmentId) {
+      srShipmentObj = await srProvider.getShipmentDetails(cleanShipmentId).catch(() => null);
+      if (srShipmentObj?.order_id) {
+        srOrder = await srProvider.getOrderDetails(String(srShipmentObj.order_id)).catch(() => null);
+      }
+    } else if (cleanAwb) {
+      awbMeta = await srProvider.getTrackingMetadataByAwb(cleanAwb);
+      if (awbMeta?.orderId) {
+        srOrder = await srProvider.getOrderDetails(awbMeta.orderId).catch(() => null);
+      }
+      if (!srOrder) {
+        const searched = await srProvider.searchOrders(cleanAwb);
+        srOrder = searched[0] || null;
+      }
+    } else {
+      // Auto-discover active Shiprocket orders matching this orderNumber
+      const candidates = await srProvider.searchOrders(order.orderNumber);
+      const existingCancelledRows =
+        typeof ShipmentModel.find === "function"
+          ? await (async () => {
+              const q: any = ShipmentModel.find({
+                orderId: String(order._id),
+                provider: "shiprocket",
+                status: "CANCELLED",
+              });
+              return q && typeof q.lean === "function" ? q.lean().exec() : q;
+            })().catch(() => [])
+          : [];
+      const cancelledPidSet = new Set(
+        (Array.isArray(existingCancelledRows) ? existingCancelledRows : [])
+          .map((s: any) => String(s?.providerShipmentId || s?.shipmentId || "").trim())
+          .filter(Boolean)
+      );
+      const cancelledOrdSet = new Set(
+        (Array.isArray(existingCancelledRows) ? existingCancelledRows : [])
+          .map((s: any) => String(s?.providerOrderId || "").trim())
+          .filter(Boolean)
+      );
+
+      const expectedOrderNorm = String(order.orderNumber || "").trim().toUpperCase();
+      const matching = (candidates || []).filter((c: any) => {
+        if (!c) return false;
+        const statusCode = Number(c.status_code);
+        const mapped = this.normalizeCourierStatus(String(c.status || ""));
+        if (statusCode === 5 || mapped === "CANCELLED") return false;
+
+        const candRef = String(c.channel_order_id || c.order_id || "").trim().replace(/^#+/, "").toUpperCase();
+        const stripped = candRef
+          .replace(/\s*\(\d+\)\s*$/i, "")
+          .replace(/(?:-(?:R\d+|RESHIP|NEW|DUP|COPY|WH\d+|\d+))+$/i, "")
+          .replace(/(?:_(?:R\d+|RESHIP|NEW|DUP|COPY|\d+))+$/i, "")
+          .trim();
+        const canonical = candRef.match(/(OD-S4R-[A-Z0-9]+)/i)?.[1]?.toUpperCase();
+        const matchesRef =
+          candRef === expectedOrderNorm ||
+          stripped === expectedOrderNorm ||
+          canonical === expectedOrderNorm;
+        if (!matchesRef) return false;
+
+        const rawShips = c.shipments;
+        const shipArr = Array.isArray(rawShips) ? rawShips : rawShips ? [rawShips] : [];
+        const activeShipInCandidate = shipArr.find(
+          (s: any) => this.normalizeCourierStatus(String(s?.status || "")) !== "CANCELLED"
+        );
+        const candSid = String(activeShipInCandidate?.id || activeShipInCandidate?.shipment_id || "").trim();
+        const candOid = String(c.id || "").trim();
+        if (candSid && cancelledPidSet.has(candSid)) return false;
+        if (!candSid && candOid && cancelledOrdSet.has(candOid)) return false;
+        return true;
+      });
+
+      matching.sort((a: any, b: any) => (Number(b?.id) || 0) - (Number(a?.id) || 0));
+      const chosen = matching[0];
+      if (chosen?.id) {
+        srOrder = (await srProvider.getOrderDetails(String(chosen.id)).catch(() => null)) || chosen;
+      }
+    }
+
+    if (!srShipmentObj && srOrder?.shipments) {
+      const shipList = Array.isArray(srOrder.shipments) ? srOrder.shipments : [srOrder.shipments];
+      srShipmentObj =
+        (cleanShipmentId
+          ? shipList.find((s: any) => String(s?.id || s?.shipment_id || "") === cleanShipmentId)
+          : undefined) ||
+        (cleanAwb
+          ? shipList.find((s: any) => String(s?.awb || s?.awb_code || "").trim() === cleanAwb)
+          : undefined) ||
+        shipList.find((s: any) => this.normalizeCourierStatus(String(s?.status || "")) !== "CANCELLED") ||
+        shipList[0];
+    }
+
+    const resolvedSrOrderId = String(srOrder?.id || srOrder?.order_id || awbMeta?.orderId || cleanSrOrderId || "").trim() || undefined;
+    const resolvedChannelOrderId = String(srOrder?.channel_order_id || srOrder?.order_id || "").trim();
+    const resolvedSrShipmentId =
+      String(srShipmentObj?.id || srShipmentObj?.shipment_id || awbMeta?.shipmentId || cleanShipmentId || "").trim() || undefined;
+    const resolvedAwb =
+      String(srShipmentObj?.awb || srShipmentObj?.awb_code || srOrder?.awb_code || awbMeta?.awb || cleanAwb || "").trim() || undefined;
+    const resolvedCourier =
+      String(srShipmentObj?.courier || srShipmentObj?.courier_name || srOrder?.courier_name || awbMeta?.courierName || "").trim() || undefined;
+    const resolvedStatusText =
+      String(srShipmentObj?.status || srOrder?.status || srOrder?.shipment_status || awbMeta?.currentStatus || "").trim();
+    const resolvedPickupLocation =
+      String(srOrder?.pickup_location || srOrder?.pickup_address?.pickup_location || awbMeta?.origin || "").trim() || undefined;
+    const resolvedPickupPincode =
+      String(srOrder?.pickup_address?.pin_code || srOrder?.pickup_pincode || "").trim() || undefined;
+    const resolvedLabelUrl =
+      String(srShipmentObj?.label_url || srOrder?.label_url || "").trim() || undefined;
+
+    if (!resolvedSrShipmentId && !resolvedAwb && !resolvedSrOrderId) {
+      throw new AppError(
+        `No active Shiprocket shipment found for Order #${order.orderNumber}. Enter the Shiprocket Order ID, Shipment ID, or AWB manually.`,
+        404
+      );
+    }
+
+    if (
+      Number(srOrder?.status_code) === 5 ||
+      this.normalizeCourierStatus(resolvedStatusText) === "CANCELLED"
+    ) {
+      throw new AppError(
+        "The matched Shiprocket order/shipment is CANCELLED. Please provide the active Shiprocket Order ID, Shipment ID, or AWB.",
+        400
+      );
+    }
+
+    // Prevent cross-order mislinking if Shiprocket order references a different OD-S4R order
+    const canonicalChannelOrder = resolvedChannelOrderId.match(/(OD-S4R-[A-Z0-9]+)/i)?.[1];
+    if (
+      canonicalChannelOrder &&
+      order.orderNumber &&
+      canonicalChannelOrder.toUpperCase() !== String(order.orderNumber).trim().toUpperCase()
+    ) {
+      throw new ValidationError(
+        `Shiprocket order "${resolvedChannelOrderId}" belongs to a different order (${canonicalChannelOrder}), not #${order.orderNumber}.`
+      );
+    }
+
+    // Ensure the same AWB / Shiprocket shipment isn't already linked to a different order
+    const conflictClauses: any[] = [];
+    if (resolvedAwb) conflictClauses.push({ awb: resolvedAwb });
+    if (resolvedSrShipmentId) {
+      conflictClauses.push({ providerShipmentId: resolvedSrShipmentId });
+      conflictClauses.push({ shipmentId: resolvedSrShipmentId });
+    }
+    if (conflictClauses.length > 0) {
+      const existingByIdentity = await ShipmentModel.findOne({ $or: conflictClauses });
+      if (existingByIdentity && String(existingByIdentity.orderId) !== String(order._id)) {
+        const { ConflictError } = await import("../../core/errors/AppError");
+        throw new ConflictError(
+          `Shiprocket shipment (${resolvedAwb || resolvedSrShipmentId}) is already linked to another order.`
+        );
+      }
+    }
+
+    // Resolve warehouse
+    let targetWarehouse: any = null;
+    if (cleanWarehouseId) {
+      targetWarehouse = await WarehouseRepository.findById(cleanWarehouseId);
+    }
+    if (!targetWarehouse && (resolvedPickupLocation || resolvedPickupPincode)) {
+      targetWarehouse = await this.resolveOrAutoRegisterWarehouse({
+        providerKey: "shiprocket",
+        providerRaw: "shiprocket",
+        pickupLocationName: resolvedPickupLocation,
+        pickupPincode: resolvedPickupPincode,
+        pickupState: srOrder?.pickup_address?.state,
+        pickupCity: srOrder?.pickup_address?.city,
+      });
+    }
+    if (!targetWarehouse && order.warehouseId) {
+      targetWarehouse = await WarehouseRepository.findById(order.warehouseId);
+    }
+
+    // Check if this exact Shiprocket shipment already exists on this order
+    const sameOrderMatchClauses: any[] = [];
+    if (resolvedAwb) sameOrderMatchClauses.push({ awb: resolvedAwb });
+    if (resolvedSrShipmentId) {
+      sameOrderMatchClauses.push({ providerShipmentId: resolvedSrShipmentId });
+      sameOrderMatchClauses.push({ shipmentId: resolvedSrShipmentId });
+    }
+
+    let shipment: any =
+      sameOrderMatchClauses.length > 0
+        ? await ShipmentModel.findOne({
+            orderId: String(order._id),
+            $or: sameOrderMatchClauses,
+            status: { $nin: ["CANCELLED", "FAILED"] },
+          })
+        : null;
+
+    const isNewRecord = !shipment;
+    if (!shipment) {
+      const resolvedDims = await this.resolveOrderPackageDimensions(order).catch(() => ({
+        weight: 0.5,
+        length: 15,
+        breadth: 15,
+        height: 10,
+      }));
+      shipment = new ShipmentModel({
+        orderId: String(order._id),
+        warehouseId: targetWarehouse ? String(targetWarehouse._id) : undefined,
+        provider: "shiprocket",
+        shipmentType: "forward",
+        status: resolvedAwb ? "AWB_ASSIGNED" : "SHIPMENT_CREATED",
+        providerOrderId: resolvedSrOrderId,
+        providerShipmentId: resolvedSrShipmentId,
+        shipmentId: resolvedSrShipmentId,
+        awb: resolvedAwb,
+        courierName: resolvedCourier || (resolvedAwb ? "Shiprocket" : undefined),
+        labelUrl: resolvedLabelUrl,
+        trackingUrl: resolvedAwb ? this.resolveProviderTrackingUrl("shiprocket", resolvedAwb) : undefined,
+        providerStatus: resolvedStatusText || (resolvedAwb ? "AWB Linked from Shiprocket" : "Linked from Shiprocket Dashboard"),
+        totalWeight: resolvedDims.weight,
+        customerShippingCharge: order.pricing?.shipping || 0,
+        codFee: order.paymentMethod === "cod" ? (order.pricing?.codAmountToCollect || 0) : 0,
+        idempotencyKey: `sr_link_${order._id}_${resolvedSrShipmentId || resolvedAwb || resolvedSrOrderId || Date.now()}`,
+      });
+    } else {
+      if (targetWarehouse) shipment.warehouseId = String(targetWarehouse._id);
+      if (resolvedSrOrderId && !shipment.providerOrderId) shipment.providerOrderId = resolvedSrOrderId;
+      if (resolvedSrShipmentId && !shipment.providerShipmentId) shipment.providerShipmentId = resolvedSrShipmentId;
+      if (resolvedSrShipmentId && !shipment.shipmentId) shipment.shipmentId = resolvedSrShipmentId;
+      if (resolvedAwb && !shipment.awb) shipment.awb = resolvedAwb;
+      if (resolvedCourier) shipment.courierName = resolvedCourier;
+      if (resolvedLabelUrl && !shipment.labelUrl) shipment.labelUrl = resolvedLabelUrl;
+      if (shipment.awb && !shipment.trackingUrl) {
+        shipment.trackingUrl = this.resolveProviderTrackingUrl("shiprocket", shipment.awb);
+      }
+      if (resolvedStatusText) shipment.providerStatus = resolvedStatusText;
+    }
+
+    // Hydrate live tracking & transitions if AWB is already assigned
+    let liveTracking: any = null;
+    if (shipment.awb) {
+      liveTracking = await srProvider.getTrackingInfo(shipment.awb).catch(() => null);
+    }
+
+    const mappedStatus =
+      (liveTracking?.success ? this.normalizeCourierStatus(liveTracking.currentStatus) : null) ||
+      this.normalizeCourierStatus(resolvedStatusText) ||
+      (shipment.awb ? "AWB_ASSIGNED" : null);
+
+    if (mappedStatus && mappedStatus !== "CANCELLED") {
+      await this.applyNormalizedShipmentTransition({
+        shipment,
+        mappedStatus,
+        isReverse: false,
+        isExchangeFwd: false,
+        order,
+        providerKey: "shiprocket",
+        scanLocation: liveTracking?.events?.[0]?.location,
+        scanMessage: liveTracking?.events?.[0]?.activity,
+        rawStatusText: liveTracking?.currentStatus || resolvedStatusText,
+      });
+    } else if (shipment.awb && ["PENDING", "SHIPMENT_CREATED"].includes(String(shipment.status || "").toUpperCase())) {
+      shipment.status = "AWB_ASSIGNED";
+    }
+
+    const parsedEtd = this.parseValidEtdDate(liveTracking?.estimatedDelivery || srOrder?.etd || awbMeta?.estimatedDelivery);
+    if (parsedEtd) {
+      shipment.estimatedDeliveryDate = parsedEtd;
+    }
+
+    await ensureShipmentPartialIndexes?.();
+    await shipment.save();
+
+    if (liveTracking?.success && Array.isArray(liveTracking.events) && liveTracking.events.length > 0 && mongoose.connection?.readyState === 1) {
+      try {
+        const { ShippingTrackingEventModel } = await import("./models/shipping-tracking-event.model");
+        for (const ev of liveTracking.events.slice(0, 25)) {
+          const parsedTs = ev.timestamp ? new Date(ev.timestamp) : new Date();
+          const evTs = Number.isNaN(parsedTs.getTime()) ? new Date() : parsedTs;
+          const evState = this.normalizeCourierStatus(String(ev.providerStatus || ev.status || "")) || shipment.status;
+          await ShippingTrackingEventModel.updateOne(
+            {
+              shipmentId: String(shipment._id),
+              internalState: evState,
+              eventTimestamp: evTs,
+            },
+            {
+              $setOnInsert: {
+                shipmentId: String(shipment._id),
+                awb: shipment.awb,
+                provider: "shiprocket",
+                internalState: evState,
+                providerState: ev.providerStatus || ev.status || shipment.status,
+                location: ev.location || "",
+                message: ev.activity || ev.description || ev.status,
+                eventTimestamp: evTs,
+              },
+            },
+            { upsert: true }
+          );
+        }
+      } catch {
+        // Non-fatal timeline history insert
+      }
+    }
+
+    await this.reconcileOlderPrePickupShipments(String(order._id), String(shipment._id));
+
+    // Sync Order warehouse & status
+    let orderChanged = false;
+    if (targetWarehouse && String(order.warehouseId || "") !== String(targetWarehouse._id)) {
+      order.warehouseId = String(targetWarehouse._id);
+      order.invoiceUrl = undefined;
+      orderChanged = true;
+    }
+    if (["pending", "confirmed", "processing"].includes(String(order.status || "").toLowerCase())) {
+      order.status = "packed";
+      orderChanged = true;
+    }
+    const linkNoteText = shipment.awb
+      ? `Linked Shiprocket shipment (AWB: ${shipment.awb}${shipment.courierName ? ` • ${shipment.courierName}` : ""})`
+      : `Linked Shiprocket order/shipment (Shipment ID: ${shipment.providerShipmentId || shipment.providerOrderId})`;
+    if (!order.notes) order.notes = [];
+    if (!order.notes.some((n: any) => n?.text === linkNoteText)) {
+      order.notes.push({
+        text: linkNoteText,
+        author: "admin",
+        timestamp: new Date(),
+      });
+      orderChanged = true;
+    }
+    if (orderChanged) {
+      await order.save();
+    }
+
+    if (shipment.awb) {
+      this.notifySnapmintTrackingIfEligible(shipment, order);
+    }
+
+    try {
+      const { adminEventHub } = await import("../../core/events/adminEventHub");
+      if (isNewRecord) {
+        adminEventHub.publish("SHIPMENT_CREATED", {
+          shipmentId: String(shipment._id),
+          orderId: String(order._id),
+          orderNumber: order.orderNumber,
+          provider: "shiprocket",
+          awb: shipment.awb,
+        });
+      }
+      this.publishShipmentUpdatedEvent(shipment, order.orderNumber);
+    } catch {}
+
+    return {
+      success: true,
+      shipment,
+      message: shipment.awb
+        ? `Linked Shiprocket shipment (AWB: ${shipment.awb})`
+        : `Linked Shiprocket shipment (ID: ${shipment.providerShipmentId || shipment.providerOrderId})`,
     };
   }
 
@@ -1948,6 +2748,20 @@ export class ShipmentService {
         }
         if (refToQuery) {
           const refResult = await dlvProvider.getShipmentByReference(refToQuery);
+          if (refResult?.status && this.normalizeCourierStatus(refResult.status) === "CANCELLED") {
+            shipment.status = "CANCELLED";
+            shipment.providerStatus = String(refResult.status || "Cancelled in Delhivery Dashboard");
+            await shipment.save();
+            const linkedOrder = shipment.orderId
+              ? await OrderModel.findById(shipment.orderId).lean().exec().catch(() => null)
+              : null;
+            await this.handleForwardShipmentCancelled(
+              shipment,
+              linkedOrder,
+              "Shipment cancelled in Delhivery Dashboard"
+            );
+            return shipment;
+          }
           foundAwb = refResult?.awb;
           foundCourier = foundAwb ? "Delhivery Surface" : undefined;
         }
@@ -1957,6 +2771,20 @@ export class ShipmentService {
         const xbId = shipment.providerShipmentId || shipment.shipmentId;
         if (xbId) {
           const xbDetails = await xbProvider.getShipmentDetails(xbId);
+          if (xbDetails?.status && this.normalizeCourierStatus(xbDetails.status) === "CANCELLED") {
+            shipment.status = "CANCELLED";
+            shipment.providerStatus = String(xbDetails.status || "Cancelled in Xpressbees Dashboard");
+            await shipment.save();
+            const linkedOrder = shipment.orderId
+              ? await OrderModel.findById(shipment.orderId).lean().exec().catch(() => null)
+              : null;
+            await this.handleForwardShipmentCancelled(
+              shipment,
+              linkedOrder,
+              "Shipment cancelled in Xpressbees Dashboard"
+            );
+            return shipment;
+          }
           foundAwb = xbDetails?.awb;
           foundCourier = xbDetails?.courierName;
         }
@@ -2562,278 +3390,393 @@ export class ShipmentService {
     }
 
     try {
-      // Resolve Order in DB (strip optional -REV-xxxx, -EX-xxxx, or -R1/-R2 suffix)
-      let order: any = null;
-    if (orderRef) {
-      const baseOrderRef = String(orderRef).replace(/-(REV|EX|R\d+)(-\d+)?$/i, "");
-      order = await OrderModel.findOne({
-        $or: [
-          { orderNumber: orderRef },
-          { orderNumber: baseOrderRef },
-          ...(mongoose.Types.ObjectId.isValid(orderRef) ? [{ _id: orderRef }] : []),
-        ],
-      });
-    }
-
-    // Resolve Shipment in DB
-    let shipment: any = null;
-    const shipmentQuery: any[] = [];
-    if (awb) shipmentQuery.push({ awb });
-    if (shipmentIdRef) {
-      shipmentQuery.push({ providerShipmentId: shipmentIdRef });
-      shipmentQuery.push({ shipmentId: shipmentIdRef });
-    }
-    if (orderRef) shipmentQuery.push({ providerOrderId: orderRef });
-    if (srOrderId && srOrderId !== orderRef) shipmentQuery.push({ providerOrderId: srOrderId });
-    if (order) shipmentQuery.push({ orderId: String(order._id) });
-    if (orderRef && !order) shipmentQuery.push({ orderId: orderRef });
-
-    if (shipmentQuery.length > 0) {
-      shipment = await ShipmentModel.findOne({ $or: shipmentQuery }, undefined, {
-        sort: { createdAt: -1 },
-      });
-    }
-
-    if (!shipment && order) {
-      shipment = await ShipmentModel.findOne({ orderId: String(order._id) }, undefined, {
-        sort: { createdAt: -1 },
-      });
-    }
-
-    if (!order && shipment?.orderId) {
-      order = await OrderModel.findById(shipment.orderId);
-    }
-
-    // Match or Register Warehouse selected in Courier Dashboard
-    let matchedWarehouse: any = null;
-    if (pickupLocationName || pickupLocationId || pickupPincode) {
-      const whQueries: any[] = [];
-      if (providerKey === "shiprocket" && pickupLocationName) {
-        whQueries.push({ shiprocketLocationId: pickupLocationName });
-      }
-      if (providerKey === "delhivery" && pickupLocationName) {
-        whQueries.push({ delhiveryWarehouseName: pickupLocationName });
-      }
-      if (providerKey === "xpressbees" && pickupLocationId) {
-        whQueries.push({ xpressbeesWarehouseId: pickupLocationId });
-      }
-      if (pickupLocationName) {
-        const escapedPickupName = pickupLocationName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        whQueries.push({ name: new RegExp(`^${escapedPickupName}$`, "i") });
-        whQueries.push({ warehouseCode: new RegExp(`^${escapedPickupName}$`, "i") });
-      }
-      if (pickupPincode) {
-        whQueries.push({ pincode: String(pickupPincode).trim() });
-      }
-
-      if (whQueries.length > 0) {
-        matchedWarehouse = await WarehouseModel.findOne({ $or: whQueries }).lean();
-      }
-
-      // Auto-register warehouse if new pickup location & state arrived from courier
-      if (!matchedWarehouse && pickupLocationName && pickupState) {
-        try {
-          matchedWarehouse = await WarehouseModel.create({
-            name: pickupLocationName,
-            warehouseCode: pickupLocationName.toUpperCase().replace(/[^A-Z0-9]/g, "_").slice(0, 15) || "WH_" + Date.now(),
-            contactPerson: "Courier Dispatch Hub",
-            phone: "0000000000",
-            email: "logistics@store4riders.com",
-            addressLine1: pickupLocationName,
-            city: pickupCity || pickupState,
-            state: pickupState,
-            pincode: pickupPincode ? String(pickupPincode).trim() : "411001",
-            shiprocketLocationId: provider === "shiprocket" ? pickupLocationName : undefined,
-            delhiveryWarehouseName: provider === "delhivery" ? pickupLocationName : undefined,
-            xpressbeesWarehouseId: provider === "xpressbees" ? pickupLocationId : undefined,
-            isDefault: false,
-            isActive: true,
-          });
-          logger.info(`[ShipmentService] Auto-registered warehouse '${pickupLocationName}' in '${pickupState}' from ${provider} webhook`);
-        } catch (err: any) {
-          logger.warn(`[ShipmentService] Could not auto-create warehouse: ${err.message}`);
-        }
-      }
-    }
-
-    if (shipment) {
-      const wasAwbMissing = !shipment.awb;
-      if (awb && !shipment.awb) shipment.awb = awb;
-      if (courierName) shipment.courierName = courierName;
-      if (shipment.awb && !shipment.trackingUrl) {
-        shipment.trackingUrl = this.resolveProviderTrackingUrl(providerKey, shipment.awb);
-      }
-      shipment.providerStatus = rawProviderStatusText || payload.current_status || payload.status || shipment.providerStatus;
-
-      const parsedWebhookEtd = this.parseValidEtdDate(rawEtd);
-      if (parsedWebhookEtd) {
-        shipment.estimatedDeliveryDate = parsedWebhookEtd;
-      }
-
-      if (matchedWarehouse) {
-        shipment.warehouseId = String(matchedWarehouse._id);
-      }
-
-      const isReverseShipment = shipment.shipmentType === "reverse";
-      const isExchangeForwardShipment = Boolean(
-        shipment.idempotencyKey?.startsWith("exchange_fwd_") ||
-        (order?.exchangeDetails?.replacementShipmentId &&
-          String(order.exchangeDetails.replacementShipmentId) === String(shipment._id))
+      // Resolve Order in DB (handles leading '#' and Shiprocket clone/re-ship suffixes like -R1, -1, _1, (1), -DUP)
+      const isReverseOrderRef = /-REV(-\d+)?$/i.test(String(orderRef || ""));
+      const isExchangeOrderRef = /-EX(-\d+)?$/i.test(String(orderRef || ""));
+      let order: any = await this.resolveOrderFromWebhookRefs(
+        providerKey === "shiprocket"
+          ? [safePayload.channel_order_id, safePayload.order_id, safePayload.reference_number]
+          : [orderRef]
       );
 
-      const prevWebhookStatus = shipment.status;
-      const prevWebhookEtdMs = shipment.estimatedDeliveryDate ? new Date(shipment.estimatedDeliveryDate).getTime() : 0;
-      const prevWebhookAwb = shipment.awb || "";
-      const prevWebhookCourier = shipment.courierName || "";
-
-      const mappedStatus = this.normalizeCourierStatus(currentStatusRaw);
-      if (mappedStatus) {
-        await this.applyNormalizedShipmentTransition({
-          shipment,
-          mappedStatus,
-          isReverse: isReverseShipment,
-          isExchangeFwd: isExchangeForwardShipment,
-          order,
-          providerKey,
-          scanLocation,
-          scanMessage,
-          rawStatusText: rawProviderStatusText,
-        });
-      } else if (
-        wasAwbMissing &&
-        shipment.awb &&
-        ["PENDING", "SHIPMENT_CREATED"].includes(String(shipment.status || "").toUpperCase())
-      ) {
-        shipment.status = "AWB_ASSIGNED";
+      // 1. Strict identity lookup FIRST (AWB, shipment_id, providerOrderId) so a delayed webhook
+      //    for an older warehouse shipment never hits a newer shipment (and vice versa).
+      let shipment: any = null;
+      const strictIdentityClauses: any[] = [];
+      if (awb) strictIdentityClauses.push({ awb });
+      if (shipmentIdRef) {
+        strictIdentityClauses.push({ providerShipmentId: shipmentIdRef });
+        strictIdentityClauses.push({ shipmentId: shipmentIdRef });
+      }
+      if (srOrderId) {
+        strictIdentityClauses.push({ providerOrderId: srOrderId });
       }
 
-      await shipment.save();
-      logger.info(`[ShipmentService] Updated shipment status from ${provider} webhook to ${shipment.status}`);
-
-      if (wasAwbMissing && shipment.awb && order) {
-        const assignedAwb = shipment.awb;
-        const assignedCourier = shipment.courierName || providerKey.toUpperCase();
-        if (isReverseShipment) {
-          await OrderModel.findByIdAndUpdate(order._id, {
-            $set: {
-              "exchangeDetails.reverseAwb": assignedAwb,
-              "exchangeDetails.reverseCourier": assignedCourier,
-              ...(shipment.trackingUrl ? { "exchangeDetails.reverseTrackingUrl": shipment.trackingUrl } : {}),
-            },
-          });
-        } else if (isExchangeForwardShipment) {
-          await OrderModel.findByIdAndUpdate(order._id, {
-            $set: {
-              "exchangeDetails.replacementAwb": assignedAwb,
-              "exchangeDetails.replacementCourier": assignedCourier,
-              ...(shipment.trackingUrl ? { "exchangeDetails.replacementTrackingUrl": shipment.trackingUrl } : {}),
-            },
-          });
-          void this.notifyExchangeMilestone(order, {
-            subject: EmailSubjects.exchangeDispatched(order.orderNumber, assignedAwb),
-            title: "Replacement Gear Dispatched",
-            stageLabel: "Replacement Dispatched",
-            details: `${assignedCourier} (AWB: ${assignedAwb})`,
-            paragraphs: [
-              `Your replacement gear for Order #${order.orderNumber} has been dispatched via ${assignedCourier}.`,
-            ],
-            highlightBox: `Courier: ${assignedCourier} | Tracking AWB: ${assignedAwb}`,
-            ctaLabel: shipment.trackingUrl ? "Track Replacement Live" : undefined,
-            ctaUrl: shipment.trackingUrl || undefined,
-            tone: "success",
-          }).catch(() => {});
-        } else {
-          if (["pending", "confirmed", "processing"].includes(String(order.status || "").toLowerCase())) {
-            await OrderModel.findByIdAndUpdate(order._id, {
-              $set: { status: "packed" },
-              $push: {
-                notes: {
-                  text: `AWB ${assignedAwb} assigned via ${providerKey.toUpperCase()} (${assignedCourier})`,
-                  author: "system",
-                  timestamp: new Date(),
-                },
-              },
-            });
+      if (strictIdentityClauses.length > 0) {
+        const strictCandidate = await ShipmentModel.findOne(
+          { $or: strictIdentityClauses },
+          undefined,
+          { sort: { createdAt: -1 } }
+        );
+        if (strictCandidate) {
+          const candPid = String(strictCandidate.providerShipmentId || strictCandidate.shipmentId || "").trim();
+          const candAwb = String(strictCandidate.awb || "").trim();
+          const matchedByDirectId = Boolean(
+            (awb && candAwb && candAwb === awb) ||
+              (shipmentIdRef && candPid && candPid === shipmentIdRef)
+          );
+          if (
+            this.isCompatibleWebhookShipment(strictCandidate, {
+              providerKey,
+              awb,
+              shipmentIdRef,
+              srOrderId,
+              isReverseOrderRef,
+              isExchangeOrderRef,
+              matchedByDirectId,
+            })
+          ) {
+            shipment = strictCandidate;
           }
         }
       }
 
-      const nextWebhookEtdMs = shipment.estimatedDeliveryDate ? new Date(shipment.estimatedDeliveryDate).getTime() : 0;
-      if (
-        shipment.status !== prevWebhookStatus ||
-        nextWebhookEtdMs !== prevWebhookEtdMs ||
-        (shipment.awb || "") !== prevWebhookAwb ||
-        (shipment.courierName || "") !== prevWebhookCourier
-      ) {
-        this.notifySnapmintTrackingIfEligible(shipment, order);
+      // 2. Fallback lookup by Order ID ONLY for active, non-conflicting pre-AWB shipments
+      if (!shipment && (order || orderRef)) {
+        const fallbackClauses: any[] = [];
+        if (order) fallbackClauses.push({ orderId: String(order._id) });
+        if (orderRef) fallbackClauses.push({ providerOrderId: orderRef });
+        if (orderRef && !order) fallbackClauses.push({ orderId: orderRef });
+
+        const fallbackCandidate = await ShipmentModel.findOne(
+          {
+            $or: fallbackClauses,
+            status: { $nin: ["CANCELLED", "FAILED"] },
+          },
+          undefined,
+          { sort: { createdAt: -1 } }
+        );
+        if (
+          fallbackCandidate &&
+          this.isCompatibleWebhookShipment(fallbackCandidate, {
+            providerKey,
+            awb,
+            shipmentIdRef,
+            srOrderId,
+            isReverseOrderRef,
+            isExchangeOrderRef,
+            matchedByDirectId: false,
+          })
+        ) {
+          shipment = fallbackCandidate;
+        }
       }
 
-      if (mongoose.connection?.readyState === 1 && (mappedStatus || (wasAwbMissing && shipment.awb))) {
-        try {
-          const { ShippingTrackingEventModel } = await import("./models/shipping-tracking-event.model");
-          const webhookScans: Array<{
-            internalState: string;
-            providerState: string;
-            location: string;
-            message: string;
-            eventTimestamp: Date;
-          }> = [];
+      if (!order && shipment?.orderId) {
+        order = await OrderModel.findById(shipment.orderId);
+      }
 
-          if (providerKey === "shiprocket" && Array.isArray(safePayload.scans) && safePayload.scans.length > 0) {
-            for (const scan of safePayload.scans.slice(0, 25)) {
-              const scanActivity = String(scan?.activity || "").trim();
-              const scanDate = scan?.date ? new Date(scan.date) : null;
-              if (!scanActivity || !scanDate || Number.isNaN(scanDate.getTime())) continue;
-              const scanInternal = this.normalizeCourierStatus(scanActivity) || shipment.status;
-              webhookScans.push({
-                internalState: scanInternal,
-                providerState: scanActivity,
-                location: String(scan?.location || "").trim(),
-                message: scanActivity,
-                eventTimestamp: scanDate,
+      // Match or Register Warehouse selected in Courier Dashboard
+      const matchedWarehouse = await this.resolveOrAutoRegisterWarehouse({
+        providerKey,
+        providerRaw: provider,
+        pickupLocationName,
+        pickupLocationId,
+        pickupPincode,
+        pickupState,
+        pickupCity,
+      });
+
+      const mappedStatus = this.normalizeCourierStatus(currentStatusRaw);
+      let isNewlyCreatedFromWebhook = false;
+
+      // 3. Auto-create & link a NEW ShipmentModel when a shipment is created directly in
+      //    Shiprocket (or courier dashboard) after an earlier warehouse shipment was cancelled/superseded.
+      const hasLinkablePayload = Boolean(
+        awb ||
+        shipmentIdRef ||
+        srOrderId ||
+        (mappedStatus && mappedStatus !== "CANCELLED")
+      );
+      const shouldSkipPhantomCancel = mappedStatus === "CANCELLED" && !awb && !shipmentIdRef;
+
+      if (!shipment && order && hasLinkablePayload && !shouldSkipPhantomCancel) {
+        const resolvedDims = await this.resolveOrderPackageDimensions(order).catch(() => ({
+          weight: 0.5,
+          length: 15,
+          breadth: 15,
+          height: 10,
+        }));
+        const createdDoc = new ShipmentModel({
+          orderId: String(order._id),
+          warehouseId: matchedWarehouse
+            ? String(matchedWarehouse._id)
+            : order.warehouseId
+            ? String(order.warehouseId)
+            : undefined,
+          provider: providerKey,
+          shipmentType: isReverseOrderRef ? "reverse" : "forward",
+          status: "SHIPMENT_CREATED",
+          providerOrderId: srOrderId || (orderRef ? String(orderRef) : undefined),
+          providerShipmentId: shipmentIdRef || undefined,
+          shipmentId: shipmentIdRef || undefined,
+          courierName: courierName || undefined,
+          providerStatus: rawProviderStatusText || "Linked from Courier Dashboard",
+          totalWeight: resolvedDims.weight,
+          customerShippingCharge: order.pricing?.shipping || 0,
+          codFee: order.paymentMethod === "cod" ? (order.pricing?.codAmountToCollect || 0) : 0,
+          idempotencyKey: `${isExchangeOrderRef ? "exchange_fwd_" : ""}wh_${providerKey}_${order._id}_${shipmentIdRef || awb || srOrderId || Date.now()}`,
+        });
+        await ensureShipmentPartialIndexes?.();
+        try {
+          await createdDoc.save();
+          shipment = createdDoc;
+          isNewlyCreatedFromWebhook = true;
+        } catch (saveErr: any) {
+          if (saveErr?.code === 11000) {
+            const raceOr: any[] = [];
+            if (awb) raceOr.push({ provider: providerKey, awb });
+            if (shipmentIdRef) raceOr.push({ provider: providerKey, providerShipmentId: shipmentIdRef });
+            if (raceOr.length > 0) {
+              shipment = await ShipmentModel.findOne({ $or: raceOr });
+            }
+          } else {
+            throw saveErr;
+          }
+        }
+      }
+
+      if (shipment) {
+        const wasAwbMissing = !shipment.awb;
+        if (awb && !shipment.awb) shipment.awb = awb;
+        if (shipmentIdRef && !shipment.providerShipmentId) {
+          shipment.providerShipmentId = shipmentIdRef;
+        }
+        if (shipmentIdRef && !shipment.shipmentId) {
+          shipment.shipmentId = shipmentIdRef;
+        }
+        if (srOrderId && !shipment.providerOrderId) {
+          shipment.providerOrderId = srOrderId;
+        }
+        if (courierName) shipment.courierName = courierName;
+        if (shipment.awb && !shipment.trackingUrl) {
+          shipment.trackingUrl = this.resolveProviderTrackingUrl(providerKey, shipment.awb);
+        }
+        shipment.providerStatus = rawProviderStatusText || payload.current_status || payload.status || shipment.providerStatus;
+
+        const parsedWebhookEtd = this.parseValidEtdDate(rawEtd);
+        if (parsedWebhookEtd) {
+          shipment.estimatedDeliveryDate = parsedWebhookEtd;
+        }
+
+        if (matchedWarehouse) {
+          shipment.warehouseId = String(matchedWarehouse._id);
+        }
+
+        const isReverseShipment = shipment.shipmentType === "reverse";
+        const isExchangeForwardShipment = Boolean(
+          shipment.idempotencyKey?.startsWith("exchange_fwd_") ||
+          (order?.exchangeDetails?.replacementShipmentId &&
+            String(order.exchangeDetails.replacementShipmentId) === String(shipment._id))
+        );
+
+        const prevWebhookStatus = shipment.status;
+        const prevWebhookEtdMs = shipment.estimatedDeliveryDate ? new Date(shipment.estimatedDeliveryDate).getTime() : 0;
+        const prevWebhookAwb = shipment.awb || "";
+        const prevWebhookCourier = shipment.courierName || "";
+
+        if (mappedStatus) {
+          await this.applyNormalizedShipmentTransition({
+            shipment,
+            mappedStatus,
+            isReverse: isReverseShipment,
+            isExchangeFwd: isExchangeForwardShipment,
+            order,
+            providerKey,
+            scanLocation,
+            scanMessage,
+            rawStatusText: rawProviderStatusText,
+          });
+        } else if (
+          wasAwbMissing &&
+          shipment.awb &&
+          ["PENDING", "SHIPMENT_CREATED"].includes(String(shipment.status || "").toUpperCase())
+        ) {
+          shipment.status = "AWB_ASSIGNED";
+        }
+
+        await shipment.save();
+        logger.info(`[ShipmentService] Updated shipment status from ${provider} webhook to ${shipment.status}`);
+
+        if (
+          isNewlyCreatedFromWebhook &&
+          order &&
+          !isReverseShipment &&
+          !isExchangeForwardShipment &&
+          !["CANCELLED", "FAILED"].includes(String(shipment.status || "").toUpperCase())
+        ) {
+          // Ensure order advances to packed if still confirmed/processing and log the newly linked shipment
+          const ordStatusLower = String(order.status || "").toLowerCase();
+          const linkNoteText = shipment.awb
+            ? `New ${providerKey.toUpperCase()} shipment linked (AWB: ${shipment.awb}${shipment.courierName ? ` • ${shipment.courierName}` : ""})`
+            : `New ${providerKey.toUpperCase()} shipment linked (Shipment ID: ${shipment.providerShipmentId || shipment.providerOrderId || shipment._id})`;
+          const hasLinkNote = Array.isArray(order.notes) && order.notes.some((n: any) => n?.text === linkNoteText);
+          const linkUpdateOps: any = {};
+          if (["pending", "confirmed", "processing"].includes(ordStatusLower)) {
+            linkUpdateOps.$set = { status: "packed" };
+          }
+          if (!hasLinkNote && !(wasAwbMissing && shipment.awb && ["pending", "confirmed", "processing"].includes(ordStatusLower))) {
+            linkUpdateOps.$push = {
+              notes: {
+                text: linkNoteText,
+                author: "system",
+                timestamp: new Date(),
+              },
+            };
+          }
+          if (Object.keys(linkUpdateOps).length > 0 && order._id) {
+            await OrderModel.findByIdAndUpdate(order._id, linkUpdateOps);
+          }
+
+          // Reconcile any older pre-pickup forward shipment that was cancelled on another dashboard without a webhook
+          await this.reconcileOlderPrePickupShipments(String(order._id), String(shipment._id));
+
+          try {
+            const { adminEventHub } = await import("../../core/events/adminEventHub");
+            adminEventHub.publish("SHIPMENT_CREATED", {
+              shipmentId: String(shipment._id),
+              orderId: String(order._id),
+              orderNumber: order.orderNumber,
+              provider: providerKey,
+              awb: shipment.awb,
+            });
+          } catch {}
+        }
+
+        if (wasAwbMissing && shipment.awb && order) {
+          const assignedAwb = shipment.awb;
+          const assignedCourier = shipment.courierName || providerKey.toUpperCase();
+          if (isReverseShipment) {
+            await OrderModel.findByIdAndUpdate(order._id, {
+              $set: {
+                "exchangeDetails.reverseAwb": assignedAwb,
+                "exchangeDetails.reverseCourier": assignedCourier,
+                ...(shipment.trackingUrl ? { "exchangeDetails.reverseTrackingUrl": shipment.trackingUrl } : {}),
+              },
+            });
+          } else if (isExchangeForwardShipment) {
+            await OrderModel.findByIdAndUpdate(order._id, {
+              $set: {
+                "exchangeDetails.replacementAwb": assignedAwb,
+                "exchangeDetails.replacementCourier": assignedCourier,
+                ...(shipment.trackingUrl ? { "exchangeDetails.replacementTrackingUrl": shipment.trackingUrl } : {}),
+              },
+            });
+            void this.notifyExchangeMilestone(order, {
+              subject: EmailSubjects.exchangeDispatched(order.orderNumber, assignedAwb),
+              title: "Replacement Gear Dispatched",
+              stageLabel: "Replacement Dispatched",
+              details: `${assignedCourier} (AWB: ${assignedAwb})`,
+              paragraphs: [
+                `Your replacement gear for Order #${order.orderNumber} has been dispatched via ${assignedCourier}.`,
+              ],
+              highlightBox: `Courier: ${assignedCourier} | Tracking AWB: ${assignedAwb}`,
+              ctaLabel: shipment.trackingUrl ? "Track Replacement Live" : undefined,
+              ctaUrl: shipment.trackingUrl || undefined,
+              tone: "success",
+            }).catch(() => {});
+          } else {
+            if (["pending", "confirmed", "processing"].includes(String(order.status || "").toLowerCase())) {
+              await OrderModel.findByIdAndUpdate(order._id, {
+                $set: { status: "packed" },
+                $push: {
+                  notes: {
+                    text: `AWB ${assignedAwb} assigned via ${providerKey.toUpperCase()} (${assignedCourier})`,
+                    author: "system",
+                    timestamp: new Date(),
+                  },
+                },
               });
             }
           }
+        }
 
-          if (webhookScans.length === 0) {
-            webhookScans.push({
-              internalState: shipment.status,
-              providerState: shipment.providerStatus || currentStatusRaw || shipment.status,
-              location: scanLocation || "",
-              message: scanMessage || shipment.providerStatus || shipment.status,
-              eventTimestamp: scanTimestamp || new Date(),
-            });
-          }
+        const nextWebhookEtdMs = shipment.estimatedDeliveryDate ? new Date(shipment.estimatedDeliveryDate).getTime() : 0;
+        if (
+          shipment.status !== prevWebhookStatus ||
+          nextWebhookEtdMs !== prevWebhookEtdMs ||
+          (shipment.awb || "") !== prevWebhookAwb ||
+          (shipment.courierName || "") !== prevWebhookCourier
+        ) {
+          this.notifySnapmintTrackingIfEligible(shipment, order);
+        }
 
-          for (const ev of webhookScans) {
-            await ShippingTrackingEventModel.updateOne(
-              {
-                shipmentId: String(shipment._id),
-                internalState: ev.internalState,
-                eventTimestamp: ev.eventTimestamp,
-              },
-              {
-                $setOnInsert: {
+        if (mongoose.connection?.readyState === 1 && (mappedStatus || (wasAwbMissing && shipment.awb))) {
+          try {
+            const { ShippingTrackingEventModel } = await import("./models/shipping-tracking-event.model");
+            const webhookScans: Array<{
+              internalState: string;
+              providerState: string;
+              location: string;
+              message: string;
+              eventTimestamp: Date;
+            }> = [];
+
+            if (providerKey === "shiprocket" && Array.isArray(safePayload.scans) && safePayload.scans.length > 0) {
+              for (const scan of safePayload.scans.slice(0, 25)) {
+                const scanActivity = String(scan?.activity || "").trim();
+                const scanDate = scan?.date ? new Date(scan.date) : null;
+                if (!scanActivity || !scanDate || Number.isNaN(scanDate.getTime())) continue;
+                const scanInternal = this.normalizeCourierStatus(scanActivity) || shipment.status;
+                webhookScans.push({
+                  internalState: scanInternal,
+                  providerState: scanActivity,
+                  location: String(scan?.location || "").trim(),
+                  message: scanActivity,
+                  eventTimestamp: scanDate,
+                });
+              }
+            }
+
+            if (webhookScans.length === 0) {
+              webhookScans.push({
+                internalState: shipment.status,
+                providerState: shipment.providerStatus || currentStatusRaw || shipment.status,
+                location: scanLocation || "",
+                message: scanMessage || shipment.providerStatus || shipment.status,
+                eventTimestamp: scanTimestamp || new Date(),
+              });
+            }
+
+            for (const ev of webhookScans) {
+              await ShippingTrackingEventModel.updateOne(
+                {
                   shipmentId: String(shipment._id),
-                  awb: shipment.awb,
-                  provider: providerKey,
                   internalState: ev.internalState,
-                  providerState: ev.providerState,
-                  location: ev.location,
-                  message: ev.message,
                   eventTimestamp: ev.eventTimestamp,
                 },
-              },
-              { upsert: true }
-            );
+                {
+                  $setOnInsert: {
+                    shipmentId: String(shipment._id),
+                    awb: shipment.awb,
+                    provider: providerKey,
+                    internalState: ev.internalState,
+                    providerState: ev.providerState,
+                    location: ev.location,
+                    message: ev.message,
+                    eventTimestamp: ev.eventTimestamp,
+                  },
+                },
+                { upsert: true }
+              );
+            }
+          } catch {
+            // Non-fatal timeline history insert
           }
-        } catch {
-          // Non-fatal timeline history insert
         }
-      }
 
-      this.publishShipmentUpdatedEvent(shipment, order?.orderNumber);
-    }
+        this.publishShipmentUpdatedEvent(shipment, order?.orderNumber);
+      }
 
       // Sync Order warehouse and invalidate cached invoice URL (skip overriding main order warehouse on reverse pickup webhooks)
       if (order && matchedWarehouse && shipment?.shipmentType !== "reverse") {

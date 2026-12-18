@@ -4,7 +4,7 @@ import { BrandsDirectoryModule } from "@/modules/brands";
 import RootLoading from "../loading";
 import { getRobotsMetadata, getSiteUrl } from "@/core/utils/seo-schema";
 
-export const revalidate = 1800;
+export const revalidate = 60;
 
 const rawApiBase = (
   process.env.API_URL ||
@@ -20,7 +20,7 @@ const API_BASE = rawApiBase.includes("/v1")
 const getBrandsPageSeo = cache(async () => {
   try {
     const res = await fetch(`${API_BASE}/brands/page-seo`, {
-      next: { revalidate: 1800 },
+      next: { revalidate: 60 },
       signal: AbortSignal.timeout(2500),
     });
     if (!res.ok) return null;
@@ -34,7 +34,7 @@ const getBrandsPageSeo = cache(async () => {
 const getPublicBrands = cache(async () => {
   try {
     const res = await fetch(`${API_BASE}/brands`, {
-      next: { revalidate: 1800 },
+      next: { revalidate: 60 },
       signal: AbortSignal.timeout(3000),
     });
     if (!res.ok) return undefined;

@@ -1667,8 +1667,12 @@ export class OrderService {
         else if (eventName === "payment.failed") {
           const isCancelledExit = Boolean(event?.payload?.isCancelled);
           const failureReason =
-            event?.payload?.statusMessage ||
-            event?.payload?.error_Message ||
+            this.formatGatewayFailureReason({
+              gatewayLabel: gatewayType.toUpperCase(),
+              isCancelled: isCancelledExit,
+              gatewayErrMsg: event?.payload?.statusMessage || event?.payload?.error_Message,
+              rawSubStatus: event?.payload?.unmappedStatus || event?.payload?.reason || event?.payload?.status,
+            }) ||
             (isCancelledExit
               ? "Payment cancelled or exited by customer before completion"
               : event?.payload?.status
@@ -1844,10 +1848,12 @@ export class OrderService {
 
     const resolvedGatewayStatus = paymentEntity?.status ? String(paymentEntity.status) : undefined;
     const resolvedUnmappedStatus = paymentEntity?.unmappedStatus ? String(paymentEntity.unmappedStatus) : undefined;
+    const rawFallbackErr = String(paymentEntity?.statusMessage || paymentEntity?.error_Message || "").trim();
+    const safeFallbackErr =
+      rawFallbackErr && rawFallbackErr.toLowerCase() !== "no error" ? rawFallbackErr : "";
     const effectiveFailureReason =
       resolvedFailureReason ||
-      (paymentEntity?.statusMessage ? String(paymentEntity.statusMessage) : "") ||
-      (paymentEntity?.error_Message ? String(paymentEntity.error_Message) : "") ||
+      safeFallbackErr ||
       undefined;
 
     return {
@@ -1880,6 +1886,40 @@ export class OrderService {
   }
 
 
+  /**
+   * Formats a human-readable gateway decline or cancellation reason while discarding placeholder values like "NO ERROR".
+   */
+  private static formatGatewayFailureReason(opts: {
+    gatewayLabel: string;
+    isCancelled: boolean;
+    gatewayErrMsg?: string;
+    rawSubStatus?: string;
+  }): string | undefined {
+    const cleanSub = String(opts.rawSubStatus || "").trim();
+    const rawErr = String(opts.gatewayErrMsg || "").trim();
+    const errLower = rawErr.toLowerCase();
+    const cleanErr =
+      rawErr && errLower !== "no error" && errLower !== "-" && errLower !== "--" ? rawErr : "";
+
+    if (cleanErr) {
+      if (cleanErr.toLowerCase().startsWith(opts.gatewayLabel.toLowerCase())) {
+        return cleanErr;
+      }
+      return cleanSub ? `${opts.gatewayLabel} (${cleanSub}): ${cleanErr}` : `${opts.gatewayLabel}: ${cleanErr}`;
+    }
+
+    if (opts.isCancelled) {
+      if (cleanSub.toLowerCase() === "bounced") {
+        return `${opts.gatewayLabel} (bounced): Customer exited checkout before completing payment`;
+      }
+      return cleanSub
+        ? `${opts.gatewayLabel} (${cleanSub}): Payment cancelled or exited by customer before completion`
+        : `${opts.gatewayLabel}: Payment cancelled or exited by customer before completion`;
+    }
+
+    return undefined;
+  }
+
   private static evaluateGatewaySyncResponse(gateway: string, gatewayOrderId: string, liveStatus: any, expectedAmount?: number) {
     let isSuccess = false;
     let isPending = false;
@@ -1906,8 +1946,15 @@ export class OrderService {
           isNotInitiated = true;
         } else {
           const rawStatus = String(transObj?.status || "").trim().toLowerCase();
-          const rawUnmapped = String(transObj?.unmappedstatus || "").trim().toLowerCase();
-          const errMsg = String(transObj?.error_Message || transObj?.field9 || "").trim();
+          const unmappedDisplay = String(transObj?.unmappedstatus || "").trim();
+          const rawUnmapped = unmappedDisplay.toLowerCase();
+          const primaryErr = String(transObj?.error_Message || "").trim();
+          const secondaryErr = String(transObj?.field9 || "").trim();
+          const pickValidPayuErr = (val: string) => {
+            const lower = val.toLowerCase();
+            return val && lower !== "no error" && lower !== "-" && lower !== "--" ? val : "";
+          };
+          const errMsg = pickValidPayuErr(primaryErr) || pickValidPayuErr(secondaryErr);
           const errLower = errMsg.toLowerCase();
 
           const pendingSet = new Set(["pending", "in progress", "in_progress", "auth"]);
@@ -1963,8 +2010,13 @@ export class OrderService {
               failureReason = "Amount mismatch detected";
             }
           }
-          if (!isSuccess && !isPending && !isCancelled && errMsg && errLower !== "no error") {
-            failureReason = errMsg;
+          if (!isSuccess && !isPending && !isNotInitiated && !failureReason) {
+            failureReason = this.formatGatewayFailureReason({
+              gatewayLabel: "PayU",
+              isCancelled,
+              gatewayErrMsg: errMsg,
+              rawSubStatus: unmappedDisplay || rawStatus,
+            });
           }
         }
       }
@@ -2030,8 +2082,13 @@ export class OrderService {
           failureReason = "Amount mismatch detected";
         }
       }
-      if (!isSuccess && !isPending && !isCancelled && !isNotInitiated && ccErrMsg && !failureReason) {
-        failureReason = ccErrMsg;
+      if (!isSuccess && !isPending && !isNotInitiated && !failureReason) {
+        failureReason = this.formatGatewayFailureReason({
+          gatewayLabel: "CCAvenue",
+          isCancelled,
+          gatewayErrMsg: ccErrMsg,
+          rawSubStatus: ccPayload?.order_status || ccStatus,
+        });
       }
     } else if (gateway === "snapmint") {
       const snapPayload =
@@ -2085,8 +2142,13 @@ export class OrderService {
           failureReason = "Amount mismatch detected";
         }
       }
-      if (!isSuccess && !isPending && !isCancelled && !isNotInitiated && snapErrMsg && !failureReason) {
-        failureReason = snapErrMsg;
+      if (!isSuccess && !isPending && !isNotInitiated && !failureReason) {
+        failureReason = this.formatGatewayFailureReason({
+          gatewayLabel: "Snapmint",
+          isCancelled,
+          gatewayErrMsg: snapErrMsg,
+          rawSubStatus: snapStatus,
+        });
       }
     } else if (gateway === "upi" || gateway === "gpay") {
       const upiStatus = String(liveStatus?.status || "").trim().toUpperCase();
@@ -4786,10 +4848,17 @@ export class OrderService {
     const dbId = String((order as any)._id || order.id || orderId);
     const updatedOrder = await OrderRepository.updateWarehouse(dbId, warehouseId, note);
 
-    // Also update any existing forward shipment
+    // Also update any active forward shipment (never overwrite cancelled/reverse/delivered warehouse history)
     try {
       const { ShipmentModel } = await import("../shipping/shipment.model");
-      await ShipmentModel.updateMany({ orderId: dbId }, { $set: { warehouseId: String(warehouse._id) } });
+      await ShipmentModel.updateMany(
+        {
+          orderId: dbId,
+          shipmentType: { $ne: "reverse" },
+          status: { $nin: ["CANCELLED", "FAILED", "DELIVERED", "RTO_DELIVERED"] },
+        },
+        { $set: { warehouseId: String(warehouse._id) } }
+      );
     } catch {}
 
     // Regenerate invoice with updated warehouse
@@ -5302,6 +5371,7 @@ export class OrderService {
         paymentMethod: string;
         hasGatewaySession: boolean;
         lastS2SStatus: string;
+        failureReason: string;
       }> = [];
 
       for (const staleOrder of staleOrders) {
@@ -5311,6 +5381,7 @@ export class OrderService {
 
         let shouldExpire = true;
         let lastS2SStatus = "not_checked";
+        let resolvedFailureReason = "Checkout abandoned / Payment window expired (30m)";
         const hasGatewaySession = Boolean(staleOrder.gatewayOrderId && String(staleOrder.gatewayOrderId).trim());
         // Include Partial COD orders (paymentMethod === "cod" with a PayU gatewayOrderId) in pre-expiry S2S verification
         if (hasGatewaySession || (staleOrder.paymentMethod && staleOrder.paymentMethod !== "cod")) {
@@ -5327,6 +5398,13 @@ export class OrderService {
               if (createdAtMs && createdAtMs > twoHoursAgo.getTime()) {
                 shouldExpire = false;
               }
+            } else if (
+              !syncResult?.isNotInitiated &&
+              syncResult?.gatewayStatus !== "not_initiated" &&
+              (syncResult?.isCancelled || syncResult?.gatewayStatus === "cancelled" || syncResult?.gatewayStatus === "failed") &&
+              syncResult?.failureReason
+            ) {
+              resolvedFailureReason = syncResult.failureReason;
             }
           } catch (syncErr: any) {
             lastS2SStatus = "s2s_error";
@@ -5352,7 +5430,7 @@ export class OrderService {
             orderDbId,
             "pending_payment",
             "failed",
-            { failureReason: "Checkout abandoned / Payment window expired (30m)" }
+            { failureReason: resolvedFailureReason }
           );
           if (updated) {
             expiredCount++;
@@ -5367,6 +5445,7 @@ export class OrderService {
                 paymentMethod: String(staleOrder.paymentMethod || "unknown"),
                 hasGatewaySession,
                 lastS2SStatus,
+                failureReason: resolvedFailureReason,
               });
             }
             logger.info(
@@ -5378,13 +5457,14 @@ export class OrderService {
                 hasGatewaySession,
                 gatewayOrderId: staleOrder.gatewayOrderId || undefined,
                 lastS2SStatus,
+                failureReason: resolvedFailureReason,
               },
-              `Expired unpaid order ${orderRef} (hasGatewaySession=${hasGatewaySession}, lastS2SStatus=${lastS2SStatus})`
+              `Expired unpaid order ${orderRef}: ${resolvedFailureReason} (hasGatewaySession=${hasGatewaySession}, lastS2SStatus=${lastS2SStatus})`
             );
             if (hasGatewaySession || (staleOrder.paymentMethod && staleOrder.paymentMethod !== "cod")) {
               void this.dispatchPaymentFailedWhatsAppOnce(
                 updated,
-                "Checkout abandoned / Payment window expired (30m)"
+                resolvedFailureReason
               ).catch((waErr: any) => {
                 logger.warn(
                   {

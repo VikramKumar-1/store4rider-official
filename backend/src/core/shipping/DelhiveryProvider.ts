@@ -418,20 +418,47 @@ export class DelhiveryProvider implements ShippingProvider {
   }
 
   async cancelShipment(shipmentId: string, awb: string, _providerOrderId?: string): Promise<boolean> {
-    const cleanAwb = String(awb || "").trim();
+    const cleanAwb = String(awb || shipmentId || "").trim();
     if (!cleanAwb) {
       throw new AppError("AWB is required to cancel Delhivery shipment", 400);
     }
     const headers = this.getHeaders();
     try {
-      await shippingPost(`${this.baseUrl}/api/p/edit`, {
+      const response = await shippingPost(`${this.baseUrl}/api/p/edit`, {
         waybill: cleanAwb,
         cancellation: true
       }, { headers });
+      const data = response.data;
+      if (data && data.status === false) {
+        const remark = String(data.rmk || data.error || data.message || "");
+        if (/already\s*cancel|cancel/i.test(remark)) {
+          return true;
+        }
+        const liveTrack = await this.getTrackingInfo(cleanAwb).catch(() => null);
+        if (liveTrack?.success && /cancel/i.test(String(liveTrack.currentStatus || ""))) {
+          return true;
+        }
+        throw new AppError(remark || "Failed to cancel Delhivery shipment", 400);
+      }
       return true;
     } catch (error: any) {
-      logger.error(`Delhivery Cancel Error: ${error.response?.data?.message || error.message}`);
-      throw new AppError("Failed to cancel Delhivery shipment", 500);
+      if (error instanceof AppError) throw error;
+      const msg = String(
+        error.response?.data?.rmk ||
+        error.response?.data?.error ||
+        error.response?.data?.message ||
+        error.message ||
+        ""
+      );
+      if (/already\s*cancel/i.test(msg)) {
+        return true;
+      }
+      const liveTrack = await this.getTrackingInfo(cleanAwb).catch(() => null);
+      if (liveTrack?.success && /cancel/i.test(String(liveTrack.currentStatus || ""))) {
+        return true;
+      }
+      logger.error(`Delhivery Cancel Error: ${msg}`);
+      throw new AppError(msg || "Failed to cancel Delhivery shipment", 500);
     }
   }
 

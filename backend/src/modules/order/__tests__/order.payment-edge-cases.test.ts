@@ -289,6 +289,82 @@ describe("OrderService Payment & Reconciliation Edge Cases", () => {
 
       syncSpy.mockRestore();
     });
+
+    it("cleanupAbandonedOrders preserves S2S userCancelled and bounced reasons instead of overwriting with generic 30m expiry", async () => {
+      const fortyMinsAgo = new Date(Date.now() - 40 * 60 * 1000);
+      vi.mocked(OrderRepository.findStalePendingOrders).mockResolvedValue([
+        { _id: "ord_cancel_s2s", orderNumber: "OD-S4R-177", paymentMethod: "payu", gatewayOrderId: "T_177", status: "pending_payment", createdAt: fortyMinsAgo },
+        { _id: "ord_bounce_s2s", orderNumber: "OD-S4R-179", paymentMethod: "payu", gatewayOrderId: "T_179", status: "pending_payment", createdAt: fortyMinsAgo },
+        { _id: "ord_not_init_s2s", orderNumber: "OD-S4R-180", paymentMethod: "payu", gatewayOrderId: "T_180", status: "pending_payment", createdAt: fortyMinsAgo },
+      ] as any);
+
+      const syncSpy = vi
+        .spyOn(OrderService, "syncPaymentStatus")
+        .mockResolvedValueOnce({
+          status: "pending_payment",
+          orderNumber: "OD-S4R-177",
+          isConfirmed: false,
+          isPending: false,
+          isCancelled: true,
+          isNotInitiated: false,
+          gatewayStatus: "cancelled",
+          failureReason: "PayU (userCancelled): Transaction failed due to customer pressing cancel button.",
+          message: "Payment was cancelled at the payment gateway.",
+        } as any)
+        .mockResolvedValueOnce({
+          status: "pending_payment",
+          orderNumber: "OD-S4R-179",
+          isConfirmed: false,
+          isPending: false,
+          isCancelled: true,
+          isNotInitiated: false,
+          gatewayStatus: "cancelled",
+          failureReason: "PayU (bounced): Customer exited checkout before completing payment",
+          message: "Payment was cancelled at the payment gateway.",
+        } as any)
+        .mockResolvedValueOnce({
+          status: "pending_payment",
+          orderNumber: "OD-S4R-180",
+          isConfirmed: false,
+          isPending: false,
+          isCancelled: false,
+          isNotInitiated: true,
+          gatewayStatus: "not_initiated",
+          message: "No payment was initiated at the payment gateway yet.",
+        } as any);
+
+      vi.mocked(OrderRepository.atomicStatusTransition)
+        .mockResolvedValueOnce({ _id: "ord_cancel_s2s", status: "failed" } as any)
+        .mockResolvedValueOnce({ _id: "ord_bounce_s2s", status: "failed" } as any)
+        .mockResolvedValueOnce({ _id: "ord_not_init_s2s", status: "failed" } as any);
+
+      const expiredCount = await OrderService.cleanupAbandonedOrders();
+
+      expect(expiredCount).toBe(3);
+      expect(OrderRepository.atomicStatusTransition).toHaveBeenNthCalledWith(
+        1,
+        "ord_cancel_s2s",
+        "pending_payment",
+        "failed",
+        { failureReason: "PayU (userCancelled): Transaction failed due to customer pressing cancel button." }
+      );
+      expect(OrderRepository.atomicStatusTransition).toHaveBeenNthCalledWith(
+        2,
+        "ord_bounce_s2s",
+        "pending_payment",
+        "failed",
+        { failureReason: "PayU (bounced): Customer exited checkout before completing payment" }
+      );
+      expect(OrderRepository.atomicStatusTransition).toHaveBeenNthCalledWith(
+        3,
+        "ord_not_init_s2s",
+        "pending_payment",
+        "failed",
+        { failureReason: "Checkout abandoned / Payment window expired (30m)" }
+      );
+
+      syncSpy.mockRestore();
+    });
   });
 
   describe("Industry Hardening: Atomic Webhook Claim, Snapmint S2S Auth & Sync Oversell Guard", () => {
@@ -503,7 +579,44 @@ describe("OrderService Payment & Reconciliation Edge Cases", () => {
         expect(res.isNotInitiated).toBe(false);
         expect(res.isCancelled).toBe(true);
         expect(res.gatewayStatus).toBe("cancelled");
+        expect(res.failureReason).toContain(unmappedstatus);
+        expect(res.failureReason).not.toContain("NO ERROR");
       }
+
+      // PayU verify_payment userCancelled with real error_Message + bounced with "NO ERROR" placeholder
+      vi.mocked(OrderRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "ord_uc_1",
+        orderNumber: "OD-UC-1",
+        status: "pending_payment",
+        paymentMethod: "payu",
+        gatewayOrderId: "TXN_UC_1",
+      } as any);
+      vi.mocked(PaymentRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "pay_uc_1",
+        gateway: "payu",
+        gatewayOrderId: "TXN_UC_1",
+        amount: 4950,
+        status: "created",
+      } as any);
+      vi.mocked(PaymentGatewayFactory.create).mockReturnValue({
+        getPaymentStatus: vi.fn().mockResolvedValue({
+          status: 1,
+          transaction_details: {
+            TXN_UC_1: {
+              status: "failure",
+              unmappedstatus: "userCancelled",
+              error_Message: "Transaction failed due to customer pressing cancel button.",
+              mihpayid: "MP_UC_1",
+            },
+          },
+        }),
+      } as any);
+
+      const ucRes = await OrderService.syncPaymentStatus("TXN_UC_1");
+      expect(ucRes.isCancelled).toBe(true);
+      expect(ucRes.failureReason).toBe(
+        "PayU (userCancelled): Transaction failed due to customer pressing cancel button."
+      );
     });
 
     it("treats CCAvenue 'unknown' + 'Order Not Found' status as not_initiated rather than pending or failed", async () => {

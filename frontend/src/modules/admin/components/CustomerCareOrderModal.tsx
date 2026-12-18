@@ -177,7 +177,14 @@ export const CustomerCareOrderModal: React.FC<CustomerCareOrderModalProps> = ({ 
         : "bg-slate-50 text-slate-800 border-slate-200";
   }
 
-  const latestShipment = shipments && shipments.length > 0 ? shipments[0] : null;
+  const latestShipment =
+    shipments && shipments.length > 0
+      ? shipments.find(
+          (s: any) =>
+            s?.shipmentType !== "reverse" &&
+            !["CANCELLED", "FAILED"].includes(String(s?.status || "").toUpperCase())
+        ) || shipments[0]
+      : null;
 
   const handleCopy = (text: string, label: string) => {
     if (!text) return;
@@ -660,9 +667,24 @@ export const CustomerCareOrderModal: React.FC<CustomerCareOrderModalProps> = ({ 
                           )}
                         </div>
 
-                        <div>
-                          <span className="text-slate-400 block text-[10px] uppercase font-bold">Courier Status</span>
-                          <span className="font-bold uppercase text-brand">{shipment.status?.replace(/_/g, " ")}</span>
+                        <div className="flex items-center gap-2">
+                          <div>
+                            <span className="text-slate-400 block text-[10px] uppercase font-bold">Courier Status</span>
+                            <span className={`font-bold uppercase ${["CANCELLED", "FAILED"].includes(String(shipment.status || "").toUpperCase()) ? "text-rose-600" : "text-brand"}`}>
+                              {shipment.status?.replace(/_/g, " ")}
+                            </span>
+                          </div>
+                          {(shipment._id || shipment.id) && !["CANCELLED", "FAILED", "DELIVERED"].includes(String(shipment.status || "").toUpperCase()) && (
+                            <button
+                              type="button"
+                              onClick={() => handleSyncCourier(shipment._id || shipment.id)}
+                              disabled={isSyncingTracking}
+                              className="p-1.5 rounded-lg bg-slate-50 border border-slate-200 hover:bg-slate-100 text-slate-600 disabled:opacity-50"
+                              title="Sync this shipment with carrier"
+                            >
+                              <ArrowPathIcon className={`w-3.5 h-3.5 ${isSyncingTracking ? "animate-spin" : ""}`} />
+                            </button>
+                          )}
                         </div>
                       </div>
 

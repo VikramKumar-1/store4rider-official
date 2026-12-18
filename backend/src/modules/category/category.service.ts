@@ -308,6 +308,12 @@ export class CategoryService {
     } catch {
       // Non-blocking cache clear
     }
+    try {
+      const { triggerStorefrontRevalidation } = await import("../../core/utils/storefrontRevalidate");
+      triggerStorefrontRevalidation(["/", "/products", "/sale"]);
+    } catch {
+      // Non-blocking storefront revalidation
+    }
   }
 
   private static buildTree(categories: any[], parentId?: string, visited = new Set<string>()): any[] {

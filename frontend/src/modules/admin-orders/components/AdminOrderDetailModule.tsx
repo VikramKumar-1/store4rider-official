@@ -25,7 +25,12 @@ import {
 import { useWarehouses } from "@/core/hooks/useWarehouses";
 import { useGenerateInvoice } from "@/core/hooks/useOrderActions";
 import { useOrderShipments } from "@/core/hooks/useShipments";
-import { usePushToShiprocket, useCancelShipment } from "@/core/hooks/useAdminShipments";
+import {
+  usePushToShiprocket,
+  useCancelShipment,
+  useSyncTracking,
+  useLinkShiprocketShipment,
+} from "@/core/hooks/useAdminShipments";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
 import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
 import {
@@ -56,7 +61,9 @@ import {
   ClipboardDocumentIcon,
   TruckIcon,
   PrinterIcon,
-  PencilSquareIcon
+  PencilSquareIcon,
+  ArrowPathIcon,
+  LinkIcon
 } from "@heroicons/react/24/outline";
 import { useRouter } from "next/navigation";
 import { useAuthStore } from "@/stores/useAuthStore";
@@ -121,16 +128,19 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
   const { data: publicSettings } = usePublicSettings();
   const { data: warehouses } = useWarehouses();
   const { data: orderShipments } = useOrderShipments(orderId);
+  const forwardShipments = (orderShipments || []).filter(
+    (s: any) =>
+      s.shipmentType !== "reverse" &&
+      !String(s.idempotencyKey || "").startsWith("exchange_fwd_")
+  );
+  const activeForwardShipments = forwardShipments.filter(
+    (s: any) => !["CANCELLED", "FAILED"].includes(String(s.status || "").toUpperCase())
+  );
   const latestShipment =
-    orderShipments && orderShipments.length > 0
-      ? orderShipments.find(
-          (s: any) =>
-            s.shipmentType !== "reverse" &&
-            !String(s.idempotencyKey || "").startsWith("exchange_fwd_")
-        ) ||
-        orderShipments.find((s: any) => s.shipmentType !== "reverse") ||
-        null
-      : null;
+    activeForwardShipments[0] ||
+    forwardShipments[0] ||
+    (orderShipments || []).find((s: any) => s.shipmentType !== "reverse") ||
+    null;
   const updateStatusMutation = useAdminUpdateOrderStatus();
   const addNoteMutation = useAdminAddOrderNote();
   const refundOrderMutation = useAdminRefundOrder();
@@ -146,6 +156,11 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
   const deleteOrderMutation = useAdminDeleteOrder();
   const pushToShiprocketMutation = usePushToShiprocket();
   const cancelShipmentMutation = useCancelShipment();
+  const syncTrackingMutation = useSyncTracking();
+  const linkShiprocketMutation = useLinkShiprocketShipment();
+  const [showLinkShiprocket, setShowLinkShiprocket] = useState(false);
+  const [linkSrOrderId, setLinkSrOrderId] = useState("");
+  const [linkSrAwb, setLinkSrAwb] = useState("");
   const router = useRouter();
   const queryClient = useQueryClient();
 
@@ -1327,7 +1342,7 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                       <p className={`text-[11px] ${isRtoOrNdr ? "text-rose-800 font-semibold" : "text-emerald-700"}`}>
                         Courier: <span className="capitalize font-semibold">{latestShipment.courierName || latestShipment.provider}</span> • Status: {latestShipment.providerStatus || latestShipment.status}
                       </p>
-                      {(latestShipment.labelUrl || (isCancellable && latestShipmentId && !isCustomerCare)) && (
+                      {(latestShipment.labelUrl || !isCustomerCare) && (
                         <div className={`pt-2 border-t flex flex-wrap items-center justify-between gap-2 ${isRtoOrNdr ? "border-rose-200" : "border-emerald-200"}`}>
                           {latestShipment.labelUrl ? (
                             <a
@@ -1342,39 +1357,72 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                               <span>Print Shipping Label (PDF)</span>
                             </a>
                           ) : <span />}
-                          {isCancellable && latestShipmentId && !isCustomerCare && (
-                            <button
-                              type="button"
-                              disabled={cancelShipmentMutation.isPending}
-                              onClick={() => {
-                                askConfirm({
-                                  title: `Cancel Shipment for #${order.orderNumber}?`,
-                                  message: "This will cancel the shipment with the courier and mark the order ready to re-dispatch from another warehouse.",
-                                  confirmLabel: "Cancel Shipment",
-                                  variant: "danger",
-                                  onConfirm: async () => {
-                                    try {
-                                      await cancelShipmentMutation.mutateAsync({
-                                        shipmentId: latestShipmentId,
-                                        reason: "Warehouse unavailable / re-routing",
-                                      });
-                                      toast.success("Shipment cancelled. You can now dispatch from another warehouse.");
-                                    } catch (err: any) {
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {latestShipmentId && (
+                              <button
+                                type="button"
+                                disabled={syncTrackingMutation.isPending}
+                                onClick={() => {
+                                  syncTrackingMutation.mutate(latestShipmentId, {
+                                    onSuccess: (synced: any) => {
+                                      if (String(synced?.status || "").toUpperCase() === "CANCELLED") {
+                                        toast.info("Shipment was cancelled in courier dashboard. Order is ready to re-dispatch.");
+                                      } else if (synced?.awb) {
+                                        toast.success(`Synced tracking (AWB: ${synced.awb})`);
+                                      } else {
+                                        toast.info(synced?.message || "Courier status synced.");
+                                      }
+                                    },
+                                    onError: (err: any) => {
                                       toast.error(
                                         err?.response?.data?.error ||
                                           err?.response?.data?.message ||
                                           err?.message ||
-                                          "Failed to cancel shipment"
+                                          "Failed to sync courier status"
                                       );
-                                    }
-                                  },
-                                });
-                              }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-colors disabled:opacity-50"
-                            >
-                              {cancelShipmentMutation.isPending ? "Cancelling..." : "Cancel Shipment"}
-                            </button>
-                          )}
+                                    },
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white hover:bg-neutral-50 text-neutral-700 border border-neutral-300 text-xs font-bold transition-colors disabled:opacity-50"
+                              >
+                                <ArrowPathIcon className={`w-3.5 h-3.5 ${syncTrackingMutation.isPending ? "animate-spin" : ""}`} />
+                                <span>{syncTrackingMutation.isPending ? "Syncing..." : "Sync Status"}</span>
+                              </button>
+                            )}
+                            {isCancellable && latestShipmentId && !isCustomerCare && (
+                              <button
+                                type="button"
+                                disabled={cancelShipmentMutation.isPending}
+                                onClick={() => {
+                                  askConfirm({
+                                    title: `Cancel Shipment for #${order.orderNumber}?`,
+                                    message: "This will cancel the shipment with the courier and mark the order ready to re-dispatch from another warehouse.",
+                                    confirmLabel: "Cancel Shipment",
+                                    variant: "danger",
+                                    onConfirm: async () => {
+                                      try {
+                                        await cancelShipmentMutation.mutateAsync({
+                                          shipmentId: latestShipmentId,
+                                          reason: "Warehouse unavailable / re-routing",
+                                        });
+                                        toast.success("Shipment cancelled. You can now dispatch from another warehouse.");
+                                      } catch (err: any) {
+                                        toast.error(
+                                          err?.response?.data?.error ||
+                                            err?.response?.data?.message ||
+                                            err?.message ||
+                                            "Failed to cancel shipment"
+                                        );
+                                      }
+                                    },
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-colors disabled:opacity-50"
+                              >
+                                {cancelShipmentMutation.isPending ? "Cancelling..." : "Cancel Shipment"}
+                              </button>
+                            )}
+                          </div>
                         </div>
                       )}
                     </div>
@@ -1400,21 +1448,27 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                   {!isNonDispatchable && !isCustomerCare && (
                     <button
                       type="button"
-                      onClick={() => pushToShiprocketMutation.mutate(orderId, {
-                        onSuccess: (data: any) =>
-                          toast.success(
-                            data?.awb
-                              ? `AWB ${data.awb} assigned and order dispatched via Shiprocket!`
-                              : "Order pushed to Shiprocket Dashboard! Select courier inside Shiprocket."
-                          ),
-                        onError: (err: any) =>
-                          toast.error(
-                            err?.response?.data?.error ||
-                              err?.response?.data?.message ||
-                              err.message ||
-                              "Failed to dispatch via Shiprocket"
-                          )
-                      })}
+                      onClick={() => pushToShiprocketMutation.mutate(
+                        {
+                          orderId,
+                          ...(assignedWarehouse ? { warehouseId: String(assignedWarehouse.id || assignedWarehouse._id) } : {}),
+                        },
+                        {
+                          onSuccess: (data: any) =>
+                            toast.success(
+                              data?.awb
+                                ? `AWB ${data.awb} assigned and order dispatched via Shiprocket!`
+                                : "Order pushed to Shiprocket Dashboard! Select courier inside Shiprocket."
+                            ),
+                          onError: (err: any) =>
+                            toast.error(
+                              err?.response?.data?.error ||
+                                err?.response?.data?.message ||
+                                err.message ||
+                                "Failed to dispatch via Shiprocket"
+                            )
+                        }
+                      )}
                       disabled={pushToShiprocketMutation.isPending}
                       className="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs uppercase tracking-wider rounded shadow-xs transition-colors disabled:opacity-50"
                     >
@@ -1422,6 +1476,188 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                       {pushToShiprocketMutation.isPending ? "Pushing to Shiprocket..." : "Push Order to Shiprocket"}
                     </button>
                   )}
+                </div>
+              )}
+
+              {/* Link Externally-Created Shiprocket Shipment + Multi-Shipment History */}
+              {!isNonDispatchable && !isCustomerCare && (
+                <div className="border border-neutral-200 rounded-lg p-3 bg-neutral-50/70 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowLinkShiprocket((v) => !v)}
+                      className="inline-flex items-center gap-1.5 text-[11px] font-bold text-orange-700 hover:text-orange-900"
+                    >
+                      <LinkIcon className="w-3.5 h-3.5" />
+                      <span>
+                        {showLinkShiprocket
+                          ? "Hide Shiprocket Linker"
+                          : "Created New Shipment in Shiprocket Dashboard? Link to Order"}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={linkShiprocketMutation.isPending}
+                      onClick={() => {
+                        linkShiprocketMutation.mutate(
+                          { orderId },
+                          {
+                            onSuccess: (linked: any) => {
+                              toast.success(
+                                linked?.awb
+                                  ? `Linked Shiprocket shipment (AWB: ${linked.awb})`
+                                  : "Linked active Shiprocket shipment to this order!"
+                              );
+                              setShowLinkShiprocket(false);
+                            },
+                            onError: (err: any) => {
+                              toast.error(
+                                err?.response?.data?.error ||
+                                  err?.response?.data?.message ||
+                                  err?.message ||
+                                  "Could not auto-detect Shiprocket shipment. Try entering the AWB or Shiprocket Order ID."
+                              );
+                              setShowLinkShiprocket(true);
+                            },
+                          }
+                        );
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white border border-orange-300 hover:bg-orange-50 text-orange-800 text-[11px] font-bold transition-colors disabled:opacity-50 shrink-0"
+                    >
+                      <ArrowPathIcon className={`w-3 h-3 ${linkShiprocketMutation.isPending ? "animate-spin" : ""}`} />
+                      <span>{linkShiprocketMutation.isPending ? "Searching..." : "Auto-Detect"}</span>
+                    </button>
+                  </div>
+
+                  {showLinkShiprocket && (
+                    <div className="pt-2 border-t border-neutral-200 space-y-2">
+                      <p className="text-[11px] text-neutral-600">
+                        Enter the Shiprocket AWB or Shiprocket Order ID (or leave blank to auto-search by #{order.orderNumber}).
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={linkSrAwb}
+                          onChange={(e) => setLinkSrAwb(e.target.value)}
+                          placeholder="Shiprocket AWB (optional)"
+                          className="px-2.5 py-1.5 text-xs bg-white border border-neutral-300 rounded font-mono text-neutral-900 focus:outline-none focus:border-brand"
+                        />
+                        <input
+                          type="text"
+                          value={linkSrOrderId}
+                          onChange={(e) => setLinkSrOrderId(e.target.value)}
+                          placeholder="Shiprocket Order ID (optional)"
+                          className="px-2.5 py-1.5 text-xs bg-white border border-neutral-300 rounded font-mono text-neutral-900 focus:outline-none focus:border-brand"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={linkShiprocketMutation.isPending}
+                        onClick={() => {
+                          linkShiprocketMutation.mutate(
+                            {
+                              orderId,
+                              ...(linkSrAwb.trim() ? { awb: linkSrAwb.trim() } : {}),
+                              ...(linkSrOrderId.trim() ? { shiprocketOrderId: linkSrOrderId.trim() } : {}),
+                            },
+                            {
+                              onSuccess: (linked: any) => {
+                                toast.success(
+                                  linked?.awb
+                                    ? `Linked Shiprocket shipment (AWB: ${linked.awb})`
+                                    : "Linked Shiprocket shipment to this order!"
+                                );
+                                setLinkSrAwb("");
+                                setLinkSrOrderId("");
+                                setShowLinkShiprocket(false);
+                              },
+                              onError: (err: any) => {
+                                toast.error(
+                                  err?.response?.data?.error ||
+                                    err?.response?.data?.message ||
+                                    err?.message ||
+                                    "Failed to link Shiprocket shipment"
+                                );
+                              },
+                            }
+                          );
+                        }}
+                        className="w-full py-1.5 px-3 rounded bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold transition-colors disabled:opacity-50"
+                      >
+                        {linkShiprocketMutation.isPending ? "Linking..." : "Link Shiprocket Shipment to Order"}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {forwardShipments.length > 1 && (
+                <div className="border border-neutral-200 rounded-lg p-3 bg-white space-y-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-neutral-500 block">
+                    All Order Shipments ({forwardShipments.length})
+                  </span>
+                  <div className="space-y-1.5">
+                    {forwardShipments.map((sh: any, idx: number) => {
+                      const shId = String(sh._id || sh.id || idx);
+                      const shSt = String(sh.status || "").toUpperCase();
+                      const isShCancelled = ["CANCELLED", "FAILED"].includes(shSt);
+                      const canCancelSh = !isCustomerCare && ["PENDING", "SHIPMENT_CREATED", "AWB_ASSIGNED", "READY_TO_SHIP"].includes(shSt);
+                      const shWh = warehouses?.find((w: any) => String(w.id || w._id) === String(sh.warehouseId));
+                      return (
+                        <div
+                          key={shId}
+                          className={`flex flex-wrap items-center justify-between gap-2 p-2 rounded border text-[11px] ${
+                            isShCancelled ? "bg-neutral-50 border-neutral-200 text-neutral-500" : "bg-emerald-50/50 border-emerald-200 text-neutral-800"
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <span className="font-bold uppercase">{sh.provider || "courier"}</span>
+                            {sh.awb ? <span className="font-mono ml-1.5">• {sh.awb}</span> : null}
+                            {shWh ? <span className="ml-1.5 text-neutral-500">({shWh.name})</span> : null}
+                            <span className={`ml-1.5 px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${isShCancelled ? "bg-rose-100 text-rose-700" : "bg-emerald-100 text-emerald-800"}`}>
+                              {shSt.replace(/_/g, " ")}
+                            </span>
+                          </div>
+                          {!isShCancelled && (sh._id || sh.id) && (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={syncTrackingMutation.isPending}
+                                onClick={() => syncTrackingMutation.mutate(String(sh._id || sh.id))}
+                                className="px-2 py-0.5 rounded bg-white border border-neutral-300 hover:bg-neutral-100 text-[10px] font-bold"
+                              >
+                                Sync
+                              </button>
+                              {canCancelSh && (
+                                <button
+                                  type="button"
+                                  disabled={cancelShipmentMutation.isPending}
+                                  onClick={() =>
+                                    askConfirm({
+                                      title: `Cancel ${String(sh.provider || "").toUpperCase()} Shipment?`,
+                                      message: `Cancel shipment${sh.awb ? ` (AWB: ${sh.awb})` : ""} with the courier?`,
+                                      confirmLabel: "Cancel Shipment",
+                                      variant: "danger",
+                                      onConfirm: async () => {
+                                        await cancelShipmentMutation.mutateAsync({
+                                          shipmentId: String(sh._id || sh.id),
+                                          reason: "Superseded / Warehouse out of stock",
+                                        });
+                                        toast.success("Shipment cancelled.");
+                                      },
+                                    })
+                                  }
+                                  className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold"
+                                >
+                                  Cancel
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 

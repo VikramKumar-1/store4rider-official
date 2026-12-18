@@ -1207,6 +1207,8 @@ export class HomepageService {
         deleteCache(HOMEPAGE_CACHE_KEY),
         deleteCache(LEGACY_HOMEPAGE_CACHE_KEY),
       ]);
+      const { triggerStorefrontRevalidation } = await import("../../core/utils/storefrontRevalidate");
+      triggerStorefrontRevalidation(["/"]);
     } catch (err) {
       logger.warn("Failed to delete homepage cache:", err);
     }

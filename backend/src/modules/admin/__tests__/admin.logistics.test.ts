@@ -441,4 +441,87 @@ describe("AdminService - Logistics Dashboard Unpaid Order Guards", () => {
       syncSpy.mockRestore();
     }
   });
+
+  it("prefers active forward shipment over CANCELLED or reverse shipments when an order was re-dispatched", async () => {
+    const redispatchedOrder = {
+      _id: "ord_redisp_1",
+      orderNumber: "OD-REDISP-1",
+      createdAt: new Date(),
+      status: "packed",
+      paymentMethod: "prepaid",
+      shippingAddress: { fullName: "Rider", phone: "9876543210" },
+      pricing: { total: 4500 },
+      items: [{ name: "Helmet", sku: "HLM-1", quantity: 1, unitPrice: 4500 }],
+    };
+
+    const mockFind = vi.fn()
+      .mockReturnValueOnce({
+        sort: vi.fn().mockReturnThis(),
+        limit: vi.fn().mockReturnThis(),
+        select: vi.fn().mockReturnThis(),
+        populate: vi.fn().mockReturnThis(),
+        lean: vi.fn().mockReturnThis(),
+        exec: vi.fn().mockResolvedValue([]),
+      })
+      .mockReturnValueOnce({
+        sort: vi.fn().mockReturnThis(),
+        skip: vi.fn().mockReturnThis(),
+        limit: vi.fn().mockReturnThis(),
+        select: vi.fn().mockReturnThis(),
+        populate: vi.fn().mockReturnThis(),
+        lean: vi.fn().mockReturnThis(),
+        exec: vi.fn().mockResolvedValue([redispatchedOrder]),
+      })
+      .mockReturnValue({
+        select: vi.fn().mockReturnThis(),
+        populate: vi.fn().mockReturnThis(),
+        lean: vi.fn().mockReturnThis(),
+        exec: vi.fn().mockResolvedValue([]),
+      });
+
+    vi.mocked(OrderModel.find).mockImplementation(mockFind);
+    vi.mocked(OrderModel.countDocuments).mockResolvedValue(1);
+    vi.mocked(ShipmentModel.find).mockReturnValue({
+      select: vi.fn().mockReturnThis(),
+      sort: vi.fn().mockReturnThis(),
+      populate: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockReturnThis(),
+      exec: vi.fn().mockResolvedValue([
+        {
+          _id: "ship_active_sr",
+          orderId: "ord_redisp_1",
+          provider: "shiprocket",
+          shipmentType: "forward",
+          status: "AWB_ASSIGNED",
+          awb: "SR_ACTIVE_AWB",
+          createdAt: new Date("2026-12-18T09:00:00Z"),
+        },
+        {
+          _id: "ship_cxl_dlv",
+          orderId: "ord_redisp_1",
+          provider: "delhivery",
+          shipmentType: "forward",
+          status: "CANCELLED",
+          awb: "DLV_CXL_AWB",
+          createdAt: new Date("2026-12-18T10:00:00Z"),
+        },
+        {
+          _id: "ship_rev_ex",
+          orderId: "ord_redisp_1",
+          provider: "shiprocket",
+          shipmentType: "reverse",
+          status: "DELIVERED",
+          awb: "SR_REV_AWB",
+          createdAt: new Date("2026-12-18T11:00:00Z"),
+        },
+      ]),
+    } as any);
+    vi.mocked(ShipmentModel.countDocuments).mockResolvedValue(0);
+
+    const result = await AdminService.getLogisticsDashboardStats({ status: "ALL" });
+
+    expect(result.orders[0].fulfillmentStatus).toBe("PACKED");
+    expect(result.orders[0].shipment?.awb).toBe("SR_ACTIVE_AWB");
+    expect(result.orders[0].shipment?.provider).toBe("shiprocket");
+  });
 });

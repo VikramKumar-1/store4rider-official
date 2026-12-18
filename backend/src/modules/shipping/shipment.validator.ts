@@ -7,6 +7,14 @@ const cancelShipmentBodySchema = z.object({
   reason: z.string().trim().max(500).optional(),
 });
 
+const linkShiprocketBodySchema = z.object({
+  orderId: z.string().trim().min(1, "orderId is required").max(120),
+  shiprocketOrderId: z.string().trim().max(120).optional(),
+  shipmentId: z.string().trim().max(120).optional(),
+  awb: z.string().trim().max(120).optional(),
+  warehouseId: z.string().trim().max(120).optional(),
+});
+
 export class ShipmentValidator {
   static async validateCreate(req: NextRequest) {
     let body;
@@ -75,6 +83,20 @@ export class ShipmentValidator {
       }
     }
     const result = cancelShipmentBodySchema.safeParse(body || {});
+    if (!result.success) {
+      throw new ValidationError(result.error.errors.map((e: any) => e.message).join(", "));
+    }
+    return result.data;
+  }
+
+  static async validateLinkShiprocket(req: NextRequest) {
+    let body: any;
+    try {
+      body = await req.json();
+    } catch {
+      throw new AppError("Invalid JSON", 400);
+    }
+    const result = linkShiprocketBodySchema.safeParse(body || {});
     if (!result.success) {
       throw new ValidationError(result.error.errors.map((e: any) => e.message).join(", "));
     }

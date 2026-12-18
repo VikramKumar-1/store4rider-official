@@ -136,7 +136,7 @@ export default async function Home() {
 
       const [prodResult, browseGearResult, settingsResult, hConfig, reviewsResult] = await Promise.allSettled([
         fetch(`${fetchUrl}?limit=50`, {
-          next: { revalidate: 3600 },
+          cache: "no-store",
           signal: AbortSignal.timeout(3500),
         }),
         fetch(browseGearUrl, {
@@ -144,7 +144,7 @@ export default async function Home() {
           signal: AbortSignal.timeout(3500),
         }),
         fetch(settingsUrl, {
-          next: { revalidate: 3600 },
+          cache: "no-store",
           signal: AbortSignal.timeout(3500),
         }),
         getHomepagePublicConfig(homepageUrl),

@@ -391,6 +391,16 @@ export function SidebarFilters({
         return { code, label, values: Array.from(merged.values()) };
       }
 
+      if (code === 'motorcycle_model') {
+        const sortedValues = [...safeValues].sort((a: any, b: any) =>
+          String(a?.name || "").trim().localeCompare(String(b?.name || "").trim(), undefined, {
+            sensitivity: "base",
+            numeric: true,
+          })
+        );
+        return { code, label, values: sortedValues };
+      }
+
       return { code, label, values: safeValues };
     });
   }, [aggregations?.dynamicAttributes]);

@@ -283,5 +283,5 @@ export async function proxy(request: NextRequest) {
 export const middleware = proxy;
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|icons/|api/|sitemap\\.xml|robots\\.txt).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icons/|api/|sitemap\\.xml|robots\\.txt|manifest\\.webmanifest|manifest\\.json).*)"],
 };

@@ -17,7 +17,8 @@ import {
   ScaleIcon,
   ChevronDownIcon,
   MagnifyingGlassIcon,
-  CheckIcon
+  CheckIcon,
+  LinkIcon
 } from "@heroicons/react/24/outline";
 import { formatISTDayMonthTime } from "@/core/utils/istDate";
 import { toast } from "sonner";
@@ -32,7 +33,14 @@ import {
 import { useAdminOrderById } from "@/core/hooks/useOrderById";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
 import { useWarehouses, useSyncShiprocketWarehouses } from "@/core/hooks/useWarehouses";
-import { usePushToShiprocket, useCreateDirectShipment } from "@/core/hooks/useAdminShipments";
+import { useOrderShipments } from "@/core/hooks/useShipments";
+import {
+  usePushToShiprocket,
+  useCreateDirectShipment,
+  useCancelShipment,
+  useSyncTracking,
+  useLinkShiprocketShipment,
+} from "@/core/hooks/useAdminShipments";
 import { ShippingLabelModal } from "./ShippingLabelModal";
 import { AdminTrackingModal } from "./AdminTrackingModal";
 
@@ -82,8 +90,12 @@ export const OrderFulfillmentPanel: React.FC<OrderFulfillmentPanelProps> = ({ or
   const { data: order, isLoading: isOrderLoading } = useAdminOrderById(orderId);
   const { data: publicSettings } = usePublicSettings();
   const { data: warehouses = [], isLoading: isWarehousesLoading } = useWarehouses();
+  const { data: orderShipments = [], refetch: refetchOrderShipments } = useOrderShipments(orderId);
   const directShipmentMutation = useCreateDirectShipment();
   const pushToShiprocketMutation = usePushToShiprocket();
+  const cancelShipmentMutation = useCancelShipment();
+  const syncTrackingMutation = useSyncTracking();
+  const linkShiprocketMutation = useLinkShiprocketShipment();
   const syncShiprocketMutation = useSyncShiprocketWarehouses();
 
   const [selectedCourierId, setSelectedCourierId] = useState<string>("shiprocket");
@@ -101,6 +113,9 @@ export const OrderFulfillmentPanel: React.FC<OrderFulfillmentPanelProps> = ({ or
   const [isWarehouseDropdownOpen, setIsWarehouseDropdownOpen] = useState<boolean>(false);
   const [warehouseSearchQuery, setWarehouseSearchQuery] = useState<string>("");
   const [recipientPhone, setRecipientPhone] = useState<string>("");
+  const [showLinkExistingSr, setShowLinkExistingSr] = useState<boolean>(false);
+  const [linkSrAwbInput, setLinkSrAwbInput] = useState<string>("");
+  const [linkSrOrderIdInput, setLinkSrOrderIdInput] = useState<string>("");
   const warehouseDropdownRef = useRef<HTMLDivElement>(null);
 
   // Sync recipient phone from order once loaded
@@ -644,6 +659,93 @@ export const OrderFulfillmentPanel: React.FC<OrderFulfillmentPanelProps> = ({ or
                 })()}
               </div>
 
+              {/* Existing Active Shipment Guard (if order already has an active pre-pickup shipment from another warehouse) */}
+              {(() => {
+                const activeExisting = (orderShipments || []).find(
+                  (s: any) =>
+                    s?.shipmentType !== "reverse" &&
+                    !String(s?.idempotencyKey || "").startsWith("exchange_fwd_") &&
+                    !["CANCELLED", "FAILED"].includes(String(s?.status || "").toUpperCase())
+                );
+                if (!activeExisting) return null;
+                const activeExistingId = String(activeExisting._id || activeExisting.id || "");
+                const activeStatusUpper = String(activeExisting.status || "").toUpperCase();
+                const canCancelExisting =
+                  Boolean(activeExistingId) &&
+                  ["PENDING", "SHIPMENT_CREATED", "AWB_ASSIGNED", "READY_TO_SHIP"].includes(activeStatusUpper);
+                const existingWh = warehouses.find(
+                  (w: any) => String(w._id || w.id) === String(activeExisting.warehouseId)
+                );
+                return (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-black uppercase text-[10px] tracking-wider text-amber-800 block">
+                          Existing Active Shipment Detected
+                        </span>
+                        <p className="font-semibold text-slate-900 mt-0.5">
+                          {String(activeExisting.provider || "courier").toUpperCase()}
+                          {activeExisting.awb ? ` • AWB: ${activeExisting.awb}` : ""}
+                          {existingWh ? ` • ${existingWh.name}` : ""} ({activeStatusUpper.replace(/_/g, " ")})
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {activeExistingId && (
+                          <button
+                            type="button"
+                            disabled={syncTrackingMutation.isPending}
+                            onClick={() => {
+                              syncTrackingMutation.mutate(activeExistingId, {
+                                onSuccess: (synced: any) => {
+                                  refetchOrderShipments();
+                                  if (String(synced?.status || "").toUpperCase() === "CANCELLED") {
+                                    toast.info("Old shipment was cancelled in courier portal. Ready to create a new shipment!");
+                                  } else {
+                                    toast.info("Old shipment is still active on courier portal.");
+                                  }
+                                },
+                                onError: (err: any) => {
+                                  toast.error(err?.response?.data?.error || err?.message || "Sync failed");
+                                },
+                              });
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 hover:bg-amber-100 text-[11px] font-bold text-amber-900"
+                          >
+                            {syncTrackingMutation.isPending ? "Checking..." : "Sync Status"}
+                          </button>
+                        )}
+                        {canCancelExisting && (
+                          <button
+                            type="button"
+                            disabled={cancelShipmentMutation.isPending}
+                            onClick={() => {
+                              cancelShipmentMutation.mutate(
+                                { shipmentId: activeExistingId, reason: "Warehouse stock unavailable / re-routing" },
+                                {
+                                  onSuccess: () => {
+                                    refetchOrderShipments();
+                                    toast.success("Previous shipment cancelled. You can now dispatch from the new warehouse.");
+                                  },
+                                  onError: (err: any) => {
+                                    toast.error(err?.response?.data?.error || err?.message || "Failed to cancel previous shipment");
+                                  },
+                                }
+                              );
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold"
+                          >
+                            {cancelShipmentMutation.isPending ? "Cancelling..." : "Cancel Old Shipment"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-amber-800">
+                      If you cancelled this shipment in Shiprocket/Delhivery dashboard or want to switch warehouse, sync or cancel it first—or link a new Shiprocket shipment below.
+                    </p>
+                  </div>
+                );
+              })()}
+
               {/* Step 1: Select Courier Partner */}
               <div className="space-y-2">
                 <label className="text-xs font-bold uppercase tracking-wider text-slate-700 block">
@@ -1168,6 +1270,134 @@ export const OrderFulfillmentPanel: React.FC<OrderFulfillmentPanelProps> = ({ or
                         : `Dispatch via ${selectedCourier.name} API (Auto AWB)`}
                     </span>
                   </button>
+                )}
+
+                {selectedCourierId === "shiprocket" && !isUnsettled && (
+                  <div className="border border-slate-200 rounded-xl p-3 bg-slate-50/70 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowLinkExistingSr((v) => !v)}
+                        className="inline-flex items-center gap-1.5 text-[11px] font-bold text-orange-700 hover:text-orange-900 cursor-pointer"
+                      >
+                        <LinkIcon className="w-3.5 h-3.5" />
+                        <span>
+                          {showLinkExistingSr
+                            ? "Hide Link Existing Shiprocket Shipment"
+                            : "Already created new shipment in Shiprocket Dashboard? Link to Order"}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={linkShiprocketMutation.isPending}
+                        onClick={() => {
+                          setErrorMessage(null);
+                          linkShiprocketMutation.mutate(
+                            {
+                              orderId,
+                              ...(selectedWarehouseId ? { warehouseId: selectedWarehouseId } : {}),
+                            },
+                            {
+                              onSuccess: (linked: any) => {
+                                setCreatedShipment({
+                                  ...linked,
+                                  courierName: linked?.courierName || (linked?.awb ? "Shiprocket" : "Shiprocket Dashboard"),
+                                  provider: "shiprocket",
+                                  awb: linked?.awb || null,
+                                  labelUrl: linked?.labelUrl || null,
+                                  packedAt: new Date().toISOString(),
+                                });
+                                toast.success(
+                                  linked?.awb
+                                    ? `Linked Shiprocket shipment (AWB: ${linked.awb})!`
+                                    : "Linked active Shiprocket shipment to order!"
+                                );
+                              },
+                              onError: (err: any) => {
+                                const msg =
+                                  err?.response?.data?.error ||
+                                  err?.response?.data?.message ||
+                                  err?.message ||
+                                  "Could not auto-detect Shiprocket shipment";
+                                setErrorMessage(msg);
+                                setShowLinkExistingSr(true);
+                                toast.error(msg);
+                              },
+                            }
+                          );
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-orange-300 hover:bg-orange-50 text-orange-800 text-[11px] font-bold transition-colors disabled:opacity-50 shrink-0 cursor-pointer"
+                      >
+                        <ArrowPathIcon className={`w-3 h-3 ${linkShiprocketMutation.isPending ? "animate-spin" : ""}`} />
+                        <span>{linkShiprocketMutation.isPending ? "Detecting..." : "Auto-Detect"}</span>
+                      </button>
+                    </div>
+
+                    {showLinkExistingSr && (
+                      <div className="pt-2 border-t border-slate-200 space-y-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <input
+                            type="text"
+                            value={linkSrAwbInput}
+                            onChange={(e) => setLinkSrAwbInput(e.target.value)}
+                            placeholder="Shiprocket AWB (optional)"
+                            className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg font-mono text-slate-900 focus:outline-none focus:border-brand"
+                          />
+                          <input
+                            type="text"
+                            value={linkSrOrderIdInput}
+                            onChange={(e) => setLinkSrOrderIdInput(e.target.value)}
+                            placeholder="Shiprocket Order ID (optional)"
+                            className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg font-mono text-slate-900 focus:outline-none focus:border-brand"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          disabled={linkShiprocketMutation.isPending}
+                          onClick={() => {
+                            setErrorMessage(null);
+                            linkShiprocketMutation.mutate(
+                              {
+                                orderId,
+                                ...(selectedWarehouseId ? { warehouseId: selectedWarehouseId } : {}),
+                                ...(linkSrAwbInput.trim() ? { awb: linkSrAwbInput.trim() } : {}),
+                                ...(linkSrOrderIdInput.trim() ? { shiprocketOrderId: linkSrOrderIdInput.trim() } : {}),
+                              },
+                              {
+                                onSuccess: (linked: any) => {
+                                  setCreatedShipment({
+                                    ...linked,
+                                    courierName: linked?.courierName || (linked?.awb ? "Shiprocket" : "Shiprocket Dashboard"),
+                                    provider: "shiprocket",
+                                    awb: linked?.awb || null,
+                                    labelUrl: linked?.labelUrl || null,
+                                    packedAt: new Date().toISOString(),
+                                  });
+                                  toast.success(
+                                    linked?.awb
+                                      ? `Linked Shiprocket shipment (AWB: ${linked.awb})!`
+                                      : "Linked Shiprocket shipment to order!"
+                                  );
+                                },
+                                onError: (err: any) => {
+                                  const msg =
+                                    err?.response?.data?.error ||
+                                    err?.response?.data?.message ||
+                                    err?.message ||
+                                    "Failed to link Shiprocket shipment";
+                                  setErrorMessage(msg);
+                                  toast.error(msg);
+                                },
+                              }
+                            );
+                          }}
+                          className="w-full py-2 px-3 rounded-lg bg-slate-900 hover:bg-orange-600 text-white text-xs font-bold transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                          {linkShiprocketMutation.isPending ? "Linking..." : "Link Existing Shiprocket Shipment"}
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
             </>

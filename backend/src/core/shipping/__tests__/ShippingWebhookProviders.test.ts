@@ -286,5 +286,37 @@ describe("Shipping Webhook Auth, Aliases & Edge Cases", () => {
         /No Shiprocket AWB or Order ID/i
       );
     });
+
+    it("resolves order_id via getShipmentDetails when only shipmentId is passed", async () => {
+      const provider = new ShiprocketProvider();
+      vi.spyOn(provider as any, "getAuthToken").mockResolvedValue("sr_tok");
+      vi.spyOn(provider, "getShipmentDetails").mockResolvedValue({
+        id: 777,
+        order_id: 888999,
+      });
+      const postSpy = vi.spyOn(shippingApiClient, "shippingPost").mockResolvedValue({ data: { message: "ok" } } as any);
+
+      const res = await provider.cancelShipment("777", "", "");
+      expect(res).toBe(true);
+      expect(postSpy).toHaveBeenCalledWith(
+        expect.stringContaining("/orders/cancel"),
+        { ids: [888999] },
+        expect.any(Object)
+      );
+    });
+
+    it("treats Delhivery and Xpressbees already-cancelled responses as idempotent success", async () => {
+      const dlv = new DelhiveryProvider();
+      vi.spyOn(shippingApiClient, "shippingPost").mockRejectedValueOnce({
+        response: { data: { rmk: "Waybill is already cancelled" } },
+      });
+      await expect(dlv.cancelShipment("", "DLV111")).resolves.toBe(true);
+
+      const xb = new XpressbeesProvider();
+      vi.spyOn(shippingApiClient, "shippingPost").mockResolvedValueOnce({
+        data: { status: false, message: "Shipment already cancelled" },
+      } as any);
+      await expect(xb.cancelShipment("", "XB111")).resolves.toBe(true);
+    });
   });
 });

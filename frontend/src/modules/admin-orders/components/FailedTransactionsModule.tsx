@@ -17,6 +17,41 @@ import {
 } from "@heroicons/react/24/outline";
 import { OrdersNavTabs } from "./OrdersNavTabs";
 
+/**
+ * Formats an order failureReason into a concise pill label for the Failed Transactions table.
+ */
+export function formatFailedTransactionReason(reason?: string, status?: string): string {
+  const r = (reason || "").toLowerCase();
+  if (status === "pending_payment" || r.includes("expired") || r.includes("abandoned") || r.includes("window")) {
+    return "Session Expired";
+  }
+  if (
+    r.includes("cancelled") ||
+    r.includes("canceled") ||
+    r.includes("cancel") ||
+    r.includes("bounced") ||
+    r.includes("dropped") ||
+    r.includes("aborted") ||
+    r.includes("exited") ||
+    r.includes("user")
+  ) {
+    return "Cancelled by User";
+  }
+  if (r.includes("decline") || r.includes("declined") || r.includes("rejected")) {
+    return "Card / UPI Declined";
+  }
+  if (r.includes("insufficient") || r.includes("funds")) {
+    return "Insufficient Funds";
+  }
+  if (r.includes("timeout") || r.includes("timed out")) {
+    return "Gateway Timeout";
+  }
+  if (!reason) {
+    return "Payment Incomplete";
+  }
+  return reason.length > 25 ? `${reason.substring(0, 25)}...` : reason;
+}
+
 export const FailedTransactionsModule = () => {
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(15);
@@ -44,29 +79,6 @@ export const FailedTransactionsModule = () => {
 
   // Compute summary metrics for failed pipeline
   const totalAttemptedValue = orders.reduce((sum: number, o: any) => sum + (o.pricing?.total || 0), 0);
-
-  const getFormattedFailureReason = (reason?: string, status?: string) => {
-    const r = (reason || "").toLowerCase();
-    if (status === "pending_payment" || r.includes("expired") || r.includes("abandoned") || r.includes("window")) {
-      return "Session Expired";
-    }
-    if (r.includes("cancelled") || r.includes("canceled") || r.includes("user")) {
-      return "Cancelled by User";
-    }
-    if (r.includes("decline") || r.includes("declined") || r.includes("rejected")) {
-      return "Card / UPI Declined";
-    }
-    if (r.includes("insufficient") || r.includes("funds")) {
-      return "Insufficient Funds";
-    }
-    if (r.includes("timeout") || r.includes("timed out")) {
-      return "Gateway Timeout";
-    }
-    if (!reason) {
-      return "Payment Incomplete";
-    }
-    return reason.length > 25 ? `${reason.substring(0, 25)}...` : reason;
-  };
 
   const handleWhatsAppRecovery = (order: any) => {
     const rawPhone = order.shippingAddress?.phone || "";
@@ -309,7 +321,7 @@ export const FailedTransactionsModule = () => {
                             title={fullFailureReason}
                           >
                             <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0"></span>
-                            {getFormattedFailureReason(order.failureReason, order.status)}
+                            {formatFailedTransactionReason(order.failureReason, order.status)}
                           </span>
                           <span className="text-[10px] text-slate-500 leading-snug line-clamp-2" title={fullFailureReason}>
                             {order.failureReason || (order.status === "pending_payment" ? "Window expired before payment" : "Customer cancelled / declined")}

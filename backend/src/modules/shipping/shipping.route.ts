@@ -40,6 +40,26 @@ import { getClientIp } from "../../core/utils/clientIp";
  *     responses:
  *       200:
  *         description: Shipment pushed to Shiprocket
+ * /api/v1/shipments/admin/link-shiprocket:
+ *   post:
+ *     summary: Discover or manually link an externally-created Shiprocket shipment to an order (Admin)
+ *     tags: [Shipping]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [orderId]
+ *             properties:
+ *               orderId: { type: string }
+ *               shiprocketOrderId: { type: string }
+ *               shipmentId: { type: string }
+ *               awb: { type: string }
+ *               warehouseId: { type: string }
+ *     responses:
+ *       200:
+ *         description: Shiprocket shipment linked to order
  * /api/v1/shipments/admin/direct:
  *   post:
  *     summary: Create direct Delhivery or Xpressbees shipment using catalog specs or custom LxBxH (Admin)
@@ -197,6 +217,11 @@ export async function shippingRouter(req: NextRequest, routePath: string[]) {
   // POST /api/v1/shipments/admin/push-shiprocket
   if (method === "POST" && routePath.length === 2 && routePath[0] === "admin" && routePath[1] === "push-shiprocket") {
     return await ShippingController.pushOrderToShiprocket(req);
+  }
+
+  // POST /api/v1/shipments/admin/link-shiprocket
+  if (method === "POST" && routePath.length === 2 && routePath[0] === "admin" && routePath[1] === "link-shiprocket") {
+    return await ShippingController.linkShiprocketShipment(req);
   }
 
   // POST /api/v1/shipments/admin/direct

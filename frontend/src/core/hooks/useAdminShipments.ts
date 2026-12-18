@@ -90,11 +90,47 @@ export function usePushToShiprocket() {
       const response = await apiClient.post(`/shipments/admin/push-shiprocket`, payload);
       return response.data.data as IShipment;
     },
-    onSuccess: (data) => {
+    onSuccess: (data, variables) => {
+      const oid = data?.orderId || (typeof variables === "string" ? variables : variables?.orderId);
       queryClient.invalidateQueries({ queryKey: ["admin", "shipments"] });
-      queryClient.invalidateQueries({ queryKey: ["shipments", "order", data.orderId] });
-      queryClient.invalidateQueries({ queryKey: ["admin-order", data.orderId] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "logistics-stats"] });
       queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
+      if (oid) {
+        queryClient.invalidateQueries({ queryKey: ["shipments", "order", oid] });
+        queryClient.invalidateQueries({ queryKey: ["admin-order", oid] });
+        queryClient.invalidateQueries({ queryKey: ["order", oid] });
+      }
+      queryClient.invalidateQueries({ queryKey: ["shipments", "order"] });
+    },
+  });
+}
+
+export interface LinkShiprocketPayload {
+  orderId: string;
+  shiprocketOrderId?: string;
+  shipmentId?: string;
+  awb?: string;
+  warehouseId?: string;
+}
+
+export function useLinkShiprocketShipment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (data: LinkShiprocketPayload) => {
+      const response = await apiClient.post(`/shipments/admin/link-shiprocket`, data);
+      return response.data.data as IShipment;
+    },
+    onSuccess: (data, variables) => {
+      const oid = data?.orderId || variables?.orderId;
+      queryClient.invalidateQueries({ queryKey: ["admin", "shipments"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "logistics-stats"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
+      if (oid) {
+        queryClient.invalidateQueries({ queryKey: ["shipments", "order", oid] });
+        queryClient.invalidateQueries({ queryKey: ["admin-order", oid] });
+        queryClient.invalidateQueries({ queryKey: ["order", oid] });
+      }
+      queryClient.invalidateQueries({ queryKey: ["shipments", "order"] });
     },
   });
 }

@@ -261,7 +261,15 @@ export class PayUGateway implements PaymentGateway {
     const status = params.status || "";
     const actionRaw = params.action || params.type || "";
     const unmappedStatusRaw = params.unmappedstatus || "";
-    const errorMessage = params.error_Message || params.field9 || params.remark || "";
+    const pickMeaningfulError = (raw?: string) => {
+      const cleaned = (raw || "").trim();
+      const lower = cleaned.toLowerCase();
+      return cleaned && lower !== "no error" && lower !== "-" && lower !== "--" ? cleaned : "";
+    };
+    const errorMessage =
+      pickMeaningfulError(params.error_Message) ||
+      pickMeaningfulError(params.field9) ||
+      pickMeaningfulError(params.remark);
     const txnid = (params.txnid || params.txn_id || params.merchantTxnId || "").trim();
     const amount = params.amount || params.amt || params.cb_amount || "";
     const productinfo = params.productinfo || "";

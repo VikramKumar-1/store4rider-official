@@ -439,6 +439,70 @@ export class ShiprocketProvider implements ShippingProvider {
     }
   }
 
+  /**
+   * Search Shiprocket orders by reference string (order number, channel_order_id, or AWB).
+   * Returns raw Shiprocket order summaries from `/orders?search=...`.
+   */
+  async searchOrders(query: string): Promise<any[]> {
+    const cleanQuery = String(query || "").trim();
+    if (!cleanQuery) return [];
+    const token = await this.getAuthToken();
+    try {
+      const response = await shippingGet(`${this.baseUrl}/orders`, {
+        params: { search: cleanQuery, per_page: 25 },
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const list = response.data?.data;
+      return Array.isArray(list) ? list : [];
+    } catch (error: any) {
+      logger.warn(`Shiprocket Search Orders Error (${cleanQuery}): ${error.response?.data?.message || error.message}`);
+      return [];
+    }
+  }
+
+  /**
+   * Fetch raw Shiprocket tracking payload for AWB lookup & shipment linking.
+   */
+  async getTrackingMetadataByAwb(awb: string): Promise<{
+    awb: string;
+    orderId?: string;
+    shipmentId?: string;
+    courierName?: string;
+    currentStatus?: string;
+    origin?: string;
+    estimatedDelivery?: string;
+  } | null> {
+    const cleanAwb = String(awb || "").trim();
+    if (!cleanAwb) return null;
+    const token = await this.getAuthToken();
+    try {
+      const response = await shippingGet(`${this.baseUrl}/courier/track/awb/${cleanAwb}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const trackData = response.data?.tracking_data;
+      if (!trackData || trackData.track_status === 0) return null;
+      const firstTrack = Array.isArray(trackData.shipment_track) ? trackData.shipment_track[0] : trackData.shipment_track;
+      const activities = Array.isArray(trackData.shipment_track_activities) ? trackData.shipment_track_activities : [];
+      const currentStatus =
+        activities[0]?.sr_status_label ||
+        activities[0]?.activity ||
+        firstTrack?.current_status ||
+        trackData.shipment_status;
+      return {
+        awb: String(firstTrack?.awb_code || cleanAwb).trim(),
+        orderId: firstTrack?.order_id ? String(firstTrack.order_id).trim() : undefined,
+        shipmentId: firstTrack?.shipment_id ? String(firstTrack.shipment_id).trim() : undefined,
+        courierName: firstTrack?.courier_name ? String(firstTrack.courier_name).trim() : undefined,
+        currentStatus: currentStatus ? String(currentStatus).trim() : undefined,
+        origin: firstTrack?.origin ? String(firstTrack.origin).trim() : undefined,
+        estimatedDelivery: trackData.etd || firstTrack?.edd || undefined,
+      };
+    } catch (error: any) {
+      logger.warn(`Shiprocket AWB Metadata Lookup Error (${cleanAwb}): ${error.response?.data?.message || error.message}`);
+      return null;
+    }
+  }
+
   async getTrackingInfo(awb: string): Promise<TrackingInfoResult> {
     const token = await this.getAuthToken();
     try {
@@ -548,13 +612,34 @@ export class ShiprocketProvider implements ShippingProvider {
 
   async cancelShipment(shipmentId: string, awb: string, providerOrderId?: string): Promise<boolean> {
     const token = await this.getAuthToken();
-    const cleanAwb = String(awb || "").trim();
-    const numericOrderId = Number(providerOrderId);
-    const hasNumericOrderId = Boolean(providerOrderId && Number.isFinite(numericOrderId) && numericOrderId > 0);
+    let cleanAwb = String(awb || "").trim();
+    let resolvedOrderId = String(providerOrderId || "").trim();
+    const cleanShipmentId = String(shipmentId || "").trim();
+    let numericOrderId = Number(resolvedOrderId);
+    let hasNumericOrderId = Boolean(resolvedOrderId && Number.isFinite(numericOrderId) && numericOrderId > 0);
+
+    if (!cleanAwb && !hasNumericOrderId && cleanShipmentId) {
+      try {
+        const shipDetails = await this.getShipmentDetails(cleanShipmentId);
+        const fetchedAwb = String(shipDetails?.awb || shipDetails?.awb_code || "").trim();
+        const fetchedOrderId = shipDetails?.order_id ? String(shipDetails.order_id).trim() : "";
+        if (fetchedAwb) cleanAwb = fetchedAwb;
+        if (fetchedOrderId && Number.isFinite(Number(fetchedOrderId)) && Number(fetchedOrderId) > 0) {
+          resolvedOrderId = fetchedOrderId;
+          numericOrderId = Number(fetchedOrderId);
+          hasNumericOrderId = true;
+        }
+      } catch {
+        // Fall through to validation check below
+      }
+    }
 
     if (!cleanAwb && !hasNumericOrderId) {
       throw new AppError("No Shiprocket AWB or Order ID found to cancel", 400);
     }
+
+    const isAlreadyCancelledMessage = (msg: string) =>
+      /already\s*cancel|cancel(?:l)?ed\s*already|cannot\s*cancel.*cancel/i.test(msg);
 
     let awbCancelled = false;
 
@@ -568,7 +653,7 @@ export class ShiprocketProvider implements ShippingProvider {
         awbCancelled = true;
       } catch (error: any) {
         const msg = String(error.response?.data?.message || error.message || "");
-        if (/already\s*cancel/i.test(msg)) {
+        if (isAlreadyCancelledMessage(msg)) {
           awbCancelled = true;
         } else {
           logger.error(`Shiprocket Cancel AWB Error: ${msg}`);
@@ -587,10 +672,18 @@ export class ShiprocketProvider implements ShippingProvider {
         return true;
       } catch (error: any) {
         const msg = String(error.response?.data?.message || error.message || "");
-        if (/already\s*cancel/i.test(msg) || awbCancelled) {
-          if (!/already\s*cancel/i.test(msg)) {
+        if (isAlreadyCancelledMessage(msg) || awbCancelled) {
+          if (!isAlreadyCancelledMessage(msg)) {
             logger.warn(`Shiprocket Order Cancel after AWB cancel returned: ${msg}`);
           }
+          return true;
+        }
+        // Verify live order state in case Shiprocket rejected because order was already cancelled on dashboard
+        const liveDetails = await this.getOrderDetails(String(numericOrderId)).catch(() => null);
+        if (
+          liveDetails &&
+          (Number(liveDetails?.status_code) === 5 || /cancel/i.test(String(liveDetails?.status || "")))
+        ) {
           return true;
         }
         logger.error(`Shiprocket Cancel Order Error: ${msg}`);

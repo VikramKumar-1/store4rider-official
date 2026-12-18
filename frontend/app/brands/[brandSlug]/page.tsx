@@ -38,7 +38,7 @@ const getBrand = cache(async (slug: string) => {
   try {
     const cleanSlug = normalizeBrandSlug(slug);
     const res = await fetch(`${API_BASE}/brands/${encodeURIComponent(cleanSlug)}`, {
-      next: { revalidate: 1800 },
+      next: { revalidate: 60 },
       signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) return null;

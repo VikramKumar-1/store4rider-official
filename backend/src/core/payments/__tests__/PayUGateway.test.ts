@@ -474,5 +474,35 @@ describe('PayUGateway - Edge Cases & Security (Step 12)', () => {
       expect(res.success).toBe(false);
       expect(res.message).toBe('Transaction ID mismatch detected');
     });
+
+    it('discards PayU "NO ERROR" placeholder in error_Message so field9 or empty fallback is preserved', async () => {
+      const salt = 'test_salt';
+      const key = 'test_key';
+      const hash1 = crypto
+        .createHash('sha512')
+        .update(`${salt}|failure|||||||||||a@b.com|User|Helmet|999.00|TXN_NOERR_1|${key}`)
+        .digest('hex');
+
+      const resWithField9 = await gateway.handleWebhook(
+        {},
+        `status=failure&unmappedstatus=bounced&error_Message=NO+ERROR&field9=Cancelled+on+UPI+app&txnid=TXN_NOERR_1&amount=999.00&productinfo=Helmet&firstname=User&email=a@b.com&hash=${hash1}&mihpayid=MP_NOERR_1&key=${key}`
+      );
+      expect(resWithField9.event).toBe('payment.failed');
+      expect(resWithField9.payload.isCancelled).toBe(true);
+      expect(resWithField9.payload.error_Message).toBe('Cancelled on UPI app');
+
+      const hash2 = crypto
+        .createHash('sha512')
+        .update(`${salt}|failure|||||||||||a@b.com|User|Helmet|999.00|TXN_NOERR_2|${key}`)
+        .digest('hex');
+
+      const resWithoutField9 = await gateway.handleWebhook(
+        {},
+        `status=failure&unmappedstatus=bounced&error_Message=NO+ERROR&field9=No+Error&txnid=TXN_NOERR_2&amount=999.00&productinfo=Helmet&firstname=User&email=a@b.com&hash=${hash2}&mihpayid=MP_NOERR_2&key=${key}`
+      );
+      expect(resWithoutField9.event).toBe('payment.failed');
+      expect(resWithoutField9.payload.isCancelled).toBe(true);
+      expect(resWithoutField9.payload.error_Message).toBe('');
+    });
   });
 });

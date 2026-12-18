@@ -29,6 +29,12 @@ vi.mock("../../brand/brand.service", () => ({
   },
 }));
 
+vi.mock("../../motorcycle-model/motorcycle-model.service", () => ({
+  MotorcycleModelService: {
+    getHiddenModelNamesSet: vi.fn().mockResolvedValue(new Set<string>()),
+  },
+}));
+
 vi.mock("../../../core/cache/redis", () => ({
   getCache: vi.fn().mockResolvedValue(null),
   setCache: vi.fn().mockResolvedValue(undefined),
@@ -562,5 +568,48 @@ describe("ProductService.getAggregations — Out-of-stock variant color/size exc
     expect(aggs.categories.find((c: any) => c.name === "Default Category > Gadgets > Communicators")?.count).toBe(3);
     expect(categoryNames).not.toContain("Default Category > Motorcycle Touring Gear");
     expect(categoryNames).not.toContain("Default Category > Bike Accessories");
+  });
+
+  it("sorts motorcycle_model aggregation values alphabetically (case-insensitive and natural numeric order)", async () => {
+    mockExec.mockResolvedValue([
+      {
+        _id: "sp-1",
+        name: "Yamaha R15 V4 Air Filter",
+        brand: "BMC",
+        stockStatus: 1,
+        basePrice: 4500,
+        categorySlugs: ["bike-spares"],
+        attributes: { motorcycle_model: "Yamaha R15 V4, Himalayan 450" },
+      },
+      {
+        _id: "sp-2",
+        name: "Yamaha R15 V4 Brake Pad",
+        brand: "EBC",
+        stockStatus: 1,
+        basePrice: 2200,
+        categorySlugs: ["bike-spares"],
+        attributes: { motorcycle_model: "Yamaha R15 V4, Duke 390" },
+      },
+      {
+        _id: "sp-3",
+        name: "Apache RR 310 Sprocket",
+        brand: "Rolon",
+        stockStatus: 1,
+        basePrice: 1800,
+        categorySlugs: ["bike-spares"],
+        attributes: { motorcycle_model: "apache rr 310, Himalayan 411" },
+      },
+    ]);
+
+    const aggs = await ProductService.getAggregations({}, "bike-spares");
+    const modelNames = (aggs.dynamicAttributes?.motorcycle_model || []).map((m: any) => m.name);
+
+    expect(modelNames).toEqual([
+      "apache rr 310",
+      "Duke 390",
+      "Himalayan 411",
+      "Himalayan 450",
+      "Yamaha R15 V4",
+    ]);
   });
 });

@@ -1907,5 +1907,450 @@ describe("ShipmentService - Deep Edge Case & Robustness Suite", () => {
       }
     });
   });
+
+  describe("Edge Case 15: Multi-Warehouse Stockout Re-shipment & Shiprocket Dashboard Linking", () => {
+    it("creates and links a NEW Shiprocket shipment on webhook when order already has a CANCELLED Warehouse-1 shipment", async () => {
+      (ShippingProviderFactory.create as any).mockReturnValue({
+        verifyWebhookSignature: vi.fn().mockReturnValue(true),
+      });
+
+      const mockOrder: any = {
+        _id: "ord_stockout_1",
+        orderNumber: "OD-S4R-26120001",
+        status: "confirmed",
+        pricing: { shipping: 0 },
+        paymentMethod: "prepaid",
+        notes: [],
+        save: vi.fn().mockResolvedValue(true),
+      };
+      const cancelledOldShipment: any = {
+        _id: "ship_old_wh1",
+        orderId: "ord_stockout_1",
+        provider: "delhivery",
+        shipmentType: "forward",
+        providerShipmentId: "DLV_WH1_1",
+        awb: "DLV_AWB_WH1",
+        status: "CANCELLED",
+        save: vi.fn().mockResolvedValue(true),
+      };
+
+      (OrderModel.findOne as any).mockResolvedValue(mockOrder);
+      // 1st findOne (strictIdentityClauses for new SR AWB/shipment_id) -> null
+      // 2nd findOne (fallback non-cancelled orderId lookup) -> null
+      (ShipmentModel.findOne as any).mockResolvedValue(null);
+
+      let createdDoc: any = null;
+      (ShipmentModel as any).mockImplementation((data: any) => {
+        createdDoc = {
+          ...data,
+          _id: "ship_new_sr_wh2",
+          save: vi.fn().mockResolvedValue(true),
+        };
+        return createdDoc;
+      });
+      (WarehouseModel as any).findOne = vi.fn().mockReturnValue({
+        lean: vi.fn().mockResolvedValue({
+          _id: "wh_pune",
+          name: "Pune Hub",
+          state: "Maharashtra",
+          pincode: "411001",
+        }),
+      });
+      (OrderModel.findByIdAndUpdate as any).mockResolvedValue({});
+
+      await ShipmentService.handleWebhook(
+        "shiprocket",
+        {
+          sr_order_id: 991122,
+          shipment_id: 881122,
+          channel_order_id: "OD-S4R-26120001-1",
+          awb: "SR_NEW_AWB_2",
+          courier_name: "BlueDart Air",
+          current_status: "AWB Assigned",
+          pickup_location: "Pune Hub",
+        },
+        {}
+      );
+
+      expect(cancelledOldShipment.save).not.toHaveBeenCalled();
+      expect(createdDoc).not.toBeNull();
+      expect(createdDoc.orderId).toBe("ord_stockout_1");
+      expect(createdDoc.provider).toBe("shiprocket");
+      expect(createdDoc.providerShipmentId).toBe("881122");
+      expect(createdDoc.providerOrderId).toBe("991122");
+      expect(createdDoc.awb).toBe("SR_NEW_AWB_2");
+      expect(createdDoc.warehouseId).toBe("wh_pune");
+      expect(createdDoc.status).toBe("AWB_ASSIGNED");
+      expect(createdDoc.save).toHaveBeenCalled();
+      expect(OrderModel.findByIdAndUpdate).toHaveBeenCalledWith(
+        "ord_stockout_1",
+        expect.objectContaining({
+          $set: { status: "packed" },
+        })
+      );
+      expect(mockOrder.warehouseId).toBe("wh_pune");
+    });
+
+    it("does not let an uncancelled Delhivery Warehouse-1 shipment hijack a new Shiprocket webhook, and reconciles remote Delhivery cancel", async () => {
+      const dlvTrackSpy = vi.fn().mockResolvedValue({
+        success: true,
+        currentStatus: "Cancelled",
+        events: [],
+      });
+      (ShippingProviderFactory.create as any).mockImplementation((prov: string) => {
+        if (prov === "delhivery") {
+          return { getTrackingInfo: dlvTrackSpy };
+        }
+        return { verifyWebhookSignature: vi.fn().mockReturnValue(true) };
+      });
+
+      const mockOrder: any = {
+        _id: "ord_stockout_2",
+        orderNumber: "OD-S4R-26120002",
+        status: "packed",
+        pricing: { shipping: 0 },
+        paymentMethod: "prepaid",
+        notes: [],
+        save: vi.fn().mockResolvedValue(true),
+      };
+      const oldDlvShipment: any = {
+        _id: "ship_old_dlv_2",
+        orderId: "ord_stockout_2",
+        provider: "delhivery",
+        shipmentType: "forward",
+        providerShipmentId: "DLV_AWB_OLD_2",
+        awb: "DLV_AWB_OLD_2",
+        status: "AWB_ASSIGNED",
+        save: vi.fn().mockResolvedValue(true),
+      };
+
+      (OrderModel.findOne as any).mockResolvedValue(mockOrder);
+      // strictIdentityClauses -> null; fallback orderId lookup -> returns oldDlvShipment (rejected by compatibility check!)
+      (ShipmentModel.findOne as any)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(oldDlvShipment)
+        .mockResolvedValue(null);
+      (ShipmentModel as any).find = vi.fn().mockResolvedValue([oldDlvShipment]);
+      (OrderModel.findById as any).mockReturnValue({
+        lean: () => ({ exec: vi.fn().mockResolvedValue(mockOrder) }),
+      });
+      (OrderModel.findByIdAndUpdate as any).mockResolvedValue({});
+
+      let createdSrDoc: any = null;
+      (ShipmentModel as any).mockImplementation((data: any) => {
+        createdSrDoc = {
+          ...data,
+          _id: "ship_new_sr_2",
+          save: vi.fn().mockResolvedValue(true),
+        };
+        return createdSrDoc;
+      });
+
+      await ShipmentService.handleWebhook(
+        "shiprocket",
+        {
+          sr_order_id: 774411,
+          shipment_id: 664411,
+          order_id: "OD-S4R-26120002 (1)",
+          awb: "SR_AWB_NEW_2",
+          courier_name: "Delhivery Surface",
+          current_status: "Ready To Ship",
+        },
+        {}
+      );
+
+      expect(createdSrDoc).not.toBeNull();
+      expect(createdSrDoc.orderId).toBe("ord_stockout_2");
+      expect(createdSrDoc.provider).toBe("shiprocket");
+      expect(createdSrDoc.providerShipmentId).toBe("664411");
+      expect(createdSrDoc.awb).toBe("SR_AWB_NEW_2");
+      expect(createdSrDoc.status).toBe("READY_TO_SHIP");
+      expect(oldDlvShipment.status).toBe("CANCELLED");
+      expect(oldDlvShipment.save).toHaveBeenCalled();
+    });
+
+    it("handles delayed CANCELED webhook for old Warehouse-1 AWB without cancelling newly linked Shiprocket shipment", async () => {
+      (ShippingProviderFactory.create as any).mockReturnValue({
+        verifyWebhookSignature: vi.fn().mockReturnValue(true),
+      });
+
+      const mockOrder: any = {
+        _id: "ord_race_1",
+        orderNumber: "OD-S4R-26120003",
+        status: "packed",
+        notes: [],
+      };
+      const oldDlvShipment: any = {
+        _id: "ship_old_dlv_race",
+        orderId: "ord_race_1",
+        provider: "delhivery",
+        shipmentType: "forward",
+        awb: "DLV_RACE_1",
+        status: "AWB_ASSIGNED",
+        save: vi.fn().mockResolvedValue(true),
+      };
+      const newSrShipment: any = {
+        _id: "ship_new_sr_race",
+        orderId: "ord_race_1",
+        provider: "shiprocket",
+        shipmentType: "forward",
+        awb: "SR_RACE_2",
+        status: "AWB_ASSIGNED",
+      };
+
+      (OrderModel.findOne as any).mockResolvedValue(mockOrder);
+      // 1st findOne (strictIdentityClauses by AWB) -> oldDlvShipment
+      // 2nd findOne (handleForwardShipmentCancelled otherActiveShipment) -> newSrShipment!
+      (ShipmentModel.findOne as any)
+        .mockResolvedValueOnce(oldDlvShipment)
+        .mockResolvedValueOnce(newSrShipment);
+      (OrderModel.findByIdAndUpdate as any).mockResolvedValue({});
+
+      await ShipmentService.handleWebhook(
+        "delhivery",
+        {
+          Shipment: {
+            AWB: "DLV_RACE_1",
+            ReferenceNo: "OD-S4R-26120003",
+            Status: { Status: "Cancelled" },
+          },
+        },
+        {}
+      );
+
+      expect(oldDlvShipment.status).toBe("CANCELLED");
+      expect(newSrShipment.status).toBe("AWB_ASSIGNED");
+      expect(OrderModel.findByIdAndUpdate).not.toHaveBeenCalledWith(
+        "ord_race_1",
+        expect.objectContaining({ $set: { status: "confirmed" } })
+      );
+    });
+
+    it("pushOrderToShiprocket detects remote Shiprocket cancellation when switching warehouse and creates -R1 shipment, or blocks if active", async () => {
+      const mockOrder: any = {
+        _id: "ord_wh_switch_1",
+        orderNumber: "OD-S4R-26120004",
+        status: "packed",
+        paymentMethod: "prepaid",
+        pricing: { total: 3000, shipping: 0 },
+        items: [{ name: "Helmet", sku: "HLM-1", quantity: 1, unitPrice: 3000 }],
+        shippingAddress: {
+          fullName: "Rider",
+          phone: "9876543210",
+          addressLine1: "123 MG Road",
+          city: "Pune",
+          state: "Maharashtra",
+          pincode: "411001",
+        },
+        notes: [],
+        save: vi.fn().mockResolvedValue(true),
+      };
+      const existingWh1Shipment: any = {
+        _id: "ship_wh1_sr",
+        orderId: "ord_wh_switch_1",
+        warehouseId: "wh_kolkata",
+        provider: "shiprocket",
+        shipmentType: "forward",
+        providerOrderId: "500111",
+        providerShipmentId: "600111",
+        awb: "SR_OLD_WH1",
+        status: "AWB_ASSIGNED",
+        save: vi.fn().mockResolvedValue(true),
+      };
+
+      (OrderModel.findById as any).mockImplementation(() => ({
+        ...mockOrder,
+        lean: () => ({ exec: vi.fn().mockResolvedValue(mockOrder) }),
+      }));
+      (OrderModel.findByIdAndUpdate as any).mockResolvedValue({});
+
+      // 1. If still active on Shiprocket, switching warehouse MUST throw 400 instead of returning old shipment
+      (ShipmentModel.findOne as any).mockResolvedValueOnce(existingWh1Shipment);
+      const getOrderDetailsSpy = vi.fn().mockResolvedValueOnce({
+        id: 500111,
+        status: "AWB Assigned",
+        status_code: 2,
+      });
+      const createSpy = vi.fn().mockResolvedValue({
+        success: true,
+        shipmentId: "600222",
+        providerOrderId: "500222",
+      });
+      (ShippingProviderFactory.create as any).mockReturnValue({
+        getOrderDetails: getOrderDetailsSpy,
+        createShipment: createSpy,
+      });
+
+      await expect(
+        ShipmentService.pushOrderToShiprocket({
+          orderId: "ord_wh_switch_1",
+          warehouseId: "wh_pune",
+        })
+      ).rejects.toThrow(/already exists.*Cancel it first/i);
+
+      // 2. If cancelled on Shiprocket Dashboard, switching warehouse auto-marks old CANCELLED and creates -R1 shipment
+      getOrderDetailsSpy.mockResolvedValueOnce({
+        id: 500111,
+        status: "CANCELED",
+        status_code: 5,
+      });
+      (ShipmentModel.findOne as any)
+        .mockResolvedValueOnce(existingWh1Shipment)
+        .mockResolvedValueOnce(null);
+      (ShipmentModel as any).countDocuments = vi.fn().mockResolvedValue(1);
+      (WarehouseRepository.findById as any).mockResolvedValue({
+        _id: "wh_pune",
+        name: "Pune Hub",
+        shiprocketLocationId: "Pune Hub",
+        pincode: "411001",
+      });
+      const createdWh2: any = { _id: "ship_wh2_sr", save: vi.fn().mockResolvedValue(true) };
+      (ShipmentModel as any).mockImplementation(() => createdWh2);
+
+      const res = await ShipmentService.pushOrderToShiprocket({
+        orderId: "ord_wh_switch_1",
+        warehouseId: "wh_pune",
+      });
+      expect(res.success).toBe(true);
+      expect(existingWh1Shipment.status).toBe("CANCELLED");
+      expect(createSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orderNumber: "OD-S4R-26120004-R1",
+          warehouseId: "wh_pune",
+        })
+      );
+    });
+
+    it("linkShiprocketShipment auto-discovers an externally created Shiprocket shipment and links it to the order", async () => {
+      const { ShiprocketProvider } = await import("../../../core/shipping/ShiprocketProvider");
+      const mockOrder: any = {
+        _id: "ord_link_sr_1",
+        orderNumber: "OD-S4R-26120005",
+        status: "confirmed",
+        paymentMethod: "prepaid",
+        pricing: { total: 4200, shipping: 0 },
+        items: [{ name: "Gloves", sku: "GLV-1", quantity: 1, unitPrice: 4200 }],
+        notes: [],
+        save: vi.fn().mockResolvedValue(true),
+      };
+
+      (OrderModel.findById as any).mockResolvedValue(mockOrder);
+      (ShipmentModel.find as any) = vi.fn().mockResolvedValue([]);
+      (ShipmentModel.findOne as any).mockResolvedValue(null);
+      (WarehouseModel as any).findOne = vi.fn().mockReturnValue({
+        lean: vi.fn().mockResolvedValue({
+          _id: "wh_pune",
+          name: "Pune Hub",
+          state: "Maharashtra",
+          pincode: "411001",
+        }),
+      });
+
+      let linkedDoc: any = null;
+      (ShipmentModel as any).mockImplementation((data: any) => {
+        linkedDoc = {
+          ...data,
+          _id: "ship_linked_sr_1",
+          save: vi.fn().mockResolvedValue(true),
+        };
+        return linkedDoc;
+      });
+
+      const searchSpy = vi.spyOn(ShiprocketProvider.prototype, "searchOrders").mockResolvedValue([
+        {
+          id: 99100,
+          channel_order_id: "OD-S4R-26120005",
+          status: "CANCELED",
+          status_code: 5,
+        },
+        {
+          id: 99200,
+          channel_order_id: "OD-S4R-26120005-1",
+          status: "AWB Assigned",
+          status_code: 2,
+          pickup_location: "Pune Hub",
+          shipments: [{ id: 88200, awb: "SR_LINK_AWB_200", courier: "Delhivery Air" }],
+        },
+      ]);
+      const getOrderSpy = vi.spyOn(ShiprocketProvider.prototype, "getOrderDetails").mockResolvedValue({
+        id: 99200,
+        channel_order_id: "OD-S4R-26120005-1",
+        status: "AWB Assigned",
+        status_code: 2,
+        pickup_location: "Pune Hub",
+        shipments: [{ id: 88200, awb: "SR_LINK_AWB_200", courier: "Delhivery Air" }],
+      });
+      const trackSpy = vi.spyOn(ShiprocketProvider.prototype, "getTrackingInfo").mockResolvedValue({
+        success: true,
+        currentStatus: "AWB Assigned",
+        events: [],
+      });
+
+      try {
+        const res = await ShipmentService.linkShiprocketShipment({
+          orderId: "ord_link_sr_1",
+        });
+
+        expect(res.success).toBe(true);
+        expect(linkedDoc).not.toBeNull();
+        expect(linkedDoc.orderId).toBe("ord_link_sr_1");
+        expect(linkedDoc.providerOrderId).toBe("99200");
+        expect(linkedDoc.providerShipmentId).toBe("88200");
+        expect(linkedDoc.awb).toBe("SR_LINK_AWB_200");
+        expect(linkedDoc.warehouseId).toBe("wh_pune");
+        expect(mockOrder.warehouseId).toBe("wh_pune");
+        expect(mockOrder.status).toBe("packed");
+        expect(mockOrder.save).toHaveBeenCalled();
+      } finally {
+        searchSpy.mockRestore();
+        getOrderSpy.mockRestore();
+        trackSpy.mockRestore();
+      }
+    });
+
+    it("linkShiprocketShipment prevents linking an AWB that is already linked to a different order", async () => {
+      const { ShiprocketProvider } = await import("../../../core/shipping/ShiprocketProvider");
+      const mockOrder: any = {
+        _id: "ord_conflict_1",
+        orderNumber: "OD-S4R-26120006",
+        status: "confirmed",
+        paymentMethod: "prepaid",
+        pricing: { total: 2000 },
+        items: [{ name: "Gloves", sku: "GLV-1", quantity: 1, unitPrice: 2000 }],
+      };
+      (OrderModel.findById as any).mockResolvedValue(mockOrder);
+      (ShipmentModel.findOne as any).mockResolvedValueOnce({
+        _id: "ship_other_order",
+        orderId: "ord_some_other_order",
+        awb: "SR_CONFLICT_AWB",
+      });
+
+      const metaSpy = vi.spyOn(ShiprocketProvider.prototype, "getTrackingMetadataByAwb").mockResolvedValue({
+        awb: "SR_CONFLICT_AWB",
+        orderId: "777888",
+        shipmentId: "666888",
+        courierName: "Delhivery",
+      });
+      const orderSpy = vi.spyOn(ShiprocketProvider.prototype, "getOrderDetails").mockResolvedValue({
+        id: 777888,
+        channel_order_id: "OD-S4R-26120006",
+        status: "AWB Assigned",
+        status_code: 2,
+        shipments: [{ id: 666888, awb: "SR_CONFLICT_AWB" }],
+      });
+
+      try {
+        await expect(
+          ShipmentService.linkShiprocketShipment({
+            orderId: "ord_conflict_1",
+            awb: "SR_CONFLICT_AWB",
+          })
+        ).rejects.toThrow(/already linked to another order/i);
+      } finally {
+        metaSpy.mockRestore();
+        orderSpy.mockRestore();
+      }
+    });
+  });
 });
 

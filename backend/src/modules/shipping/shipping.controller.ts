@@ -173,6 +173,40 @@ export class ShippingController {
     return ApiResponse.success(result.shipment, result.message, 201);
   }
 
+  /**
+   * Action 4: Discover or manually link an externally-created Shiprocket shipment
+   */
+  static async linkShiprocketShipment(req: NextRequest) {
+    const { ShipmentValidator } = await import("./shipment.validator");
+    const payload = await ShipmentValidator.validateLinkShiprocket(req);
+    let actorUserId: string | undefined;
+    try {
+      const { extractUserFromAuth } = await import("../../core/middlewares/auth");
+      actorUserId = extractUserFromAuth(req);
+    } catch {}
+
+    const result = await ShipmentService.linkShiprocketShipment(payload);
+
+    try {
+      const { AuditLogService } = await import("../audit-log/audit-log.service");
+      await AuditLogService.record({
+        category: "SHIPPING",
+        action: "SHIPMENT_LINKED_SHIPROCKET",
+        severity: "info",
+        actorUserId,
+        resource: {
+          type: "Shipment",
+          id: String(result.shipment?._id || payload.orderId),
+          label: result.shipment?.awb || String(payload.orderId),
+        },
+        req,
+        message: `Linked Shiprocket shipment to order ${payload.orderId} (${result.message})`,
+      });
+    } catch {}
+
+    return ApiResponse.success(result.shipment, result.message, 200);
+  }
+
   // -------------------------------------------------------------------------
   // 2. QUERY SHIPMENTS
   // -------------------------------------------------------------------------

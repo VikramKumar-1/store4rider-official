@@ -36,6 +36,8 @@ export interface IShipment {
   provider: "shiprocket" | "delhivery" | "xpressbees";
   shipmentType: "forward" | "reverse";
   providerOrderId?: string;
+  warehouseId?: string;
+  providerShipmentId?: string;
   shipmentId: string; // ID returned by the provider
   awb?: string;
   courierName?: string;

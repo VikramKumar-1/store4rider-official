@@ -3,6 +3,10 @@ import { IProduct, ISpecFieldDefinition } from "@store4riders/shared-types";
 import { NotFoundError, ConflictError } from "../../core/errors/AppError";
 import { indexProduct, removeProductFromIndex } from "../../core/search/meilisearch";
 import {
+  collectProductRevalidatePaths,
+  triggerStorefrontRevalidation,
+} from "../../core/utils/storefrontRevalidate";
+import {
   slugify,
   extractProductDimensions,
   extractProductWeight,
@@ -1965,7 +1969,12 @@ export class ProductService {
         dynamicAttributesResponse[attrName] = Array.from(valMap.values())
           .filter((entry) => !hiddenModels.has(entry.name.trim().toLowerCase()))
           .map((entry) => ({ name: entry.name, count: entry.ids.size }))
-          .sort((a, b) => b.count - a.count);
+          .sort((a, b) =>
+            a.name.trim().localeCompare(b.name.trim(), undefined, {
+              sensitivity: "base",
+              numeric: true,
+            })
+          );
         continue;
       }
 
@@ -2223,6 +2232,7 @@ export class ProductService {
     // Sync to search index & invalidate cache
     await indexProduct(product);
     await this.invalidateProductCache(slug);
+    triggerStorefrontRevalidation(collectProductRevalidatePaths(product));
     
     return product;
   }
@@ -2505,6 +2515,10 @@ export class ProductService {
         );
       }
     }
+    triggerStorefrontRevalidation([
+      ...collectProductRevalidatePaths(existingDoc),
+      ...collectProductRevalidatePaths(product),
+    ]);
     
     return product;
   }
@@ -2515,6 +2529,7 @@ export class ProductService {
     await ProductRepository.delete(id);
     await removeProductFromIndex(id);
     await this.invalidateProductCache(product.slug, String((product as any)._id || id));
+    triggerStorefrontRevalidation(collectProductRevalidatePaths(product));
   }
 
   private static async invalidateProductCache(slug?: string, id?: string) {
@@ -2861,6 +2876,9 @@ export class ProductService {
             if (session) {
               await session.commitTransaction();
               session.endSession();
+            }
+            if (successCount > 0) {
+              triggerStorefrontRevalidation(["/", "/products", "/sale"]);
             }
             resolve({ successCount, errorRows });
           } catch (error: any) {

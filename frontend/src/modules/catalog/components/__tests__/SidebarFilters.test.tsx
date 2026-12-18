@@ -346,4 +346,47 @@ describe("SidebarFilters — Attribute Filters, Active Tags & Clear", () => {
     rerender(<SidebarFilters variant="sidebar" />);
     expect(brandToggle).toHaveAttribute("aria-expanded", "false");
   });
+
+  it("renders motorcycle_model filter options in alphabetical order on bike-spares", () => {
+    currentRouteParams = { categorySlug: ["bike-spares"] };
+    currentPathname = "/bike-spares";
+    currentSearchParams = new URLSearchParams();
+    mockUseProductAggregations.mockReturnValue({
+      isLoading: false,
+      data: {
+        ...MOCK_AGGREGATIONS.data,
+        dynamicAttributes: {
+          motorcycle_model: [
+            { name: "Yamaha R15 V4", count: 12 },
+            { name: "Apache RR 310", count: 3 },
+            { name: "Himalayan 450", count: 8 },
+            { name: "Duke 390", count: 5 },
+            { name: "Himalayan 411", count: 2 },
+          ],
+        },
+      },
+    });
+
+    try {
+      render(<SidebarFilters variant="sidebar" />);
+      const modelToggle = screen.getByRole("button", { name: /MOTORCYCLE MODEL/i });
+      fireEvent.click(modelToggle);
+
+      const expectedOrder = [
+        "Apache RR 310",
+        "Duke 390",
+        "Himalayan 411",
+        "Himalayan 450",
+        "Yamaha R15 V4",
+      ];
+      const buttons = expectedOrder.map((name) => screen.getByText(name).closest("button")!);
+      for (let i = 0; i < buttons.length - 1; i++) {
+        expect(
+          buttons[i].compareDocumentPosition(buttons[i + 1]) & Node.DOCUMENT_POSITION_FOLLOWING
+        ).toBeTruthy();
+      }
+    } finally {
+      mockUseProductAggregations.mockReturnValue(MOCK_AGGREGATIONS);
+    }
+  });
 });

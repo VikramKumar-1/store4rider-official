@@ -389,11 +389,31 @@ export class XpressbeesProvider implements ShippingProvider {
     }
     const headers = this.getHeaders();
     try {
-      await shippingPost(`${this.baseUrl}/shipments/cancel`, { awb_number: cleanAwb }, { headers });
+      const response = await shippingPost(`${this.baseUrl}/shipments/cancel`, { awb_number: cleanAwb }, { headers });
+      if (response.data && response.data.status === false) {
+        const msg = String(response.data.message || "");
+        if (/already\s*cancel/i.test(msg)) {
+          return true;
+        }
+        const liveTrack = await this.getTrackingInfo(cleanAwb).catch(() => null);
+        if (liveTrack?.success && /cancel/i.test(String(liveTrack.currentStatus || ""))) {
+          return true;
+        }
+        throw new AppError(msg || "Failed to cancel Xpressbees shipment", 400);
+      }
       return true;
     } catch (error: any) {
-      logger.error(`Xpressbees Cancel Error: ${error.response?.data?.message || error.message}`);
-      throw new AppError("Failed to cancel Xpressbees shipment", 500);
+      if (error instanceof AppError) throw error;
+      const msg = String(error.response?.data?.message || error.message || "");
+      if (/already\s*cancel/i.test(msg)) {
+        return true;
+      }
+      const liveTrack = await this.getTrackingInfo(cleanAwb).catch(() => null);
+      if (liveTrack?.success && /cancel/i.test(String(liveTrack.currentStatus || ""))) {
+        return true;
+      }
+      logger.error(`Xpressbees Cancel Error: ${msg}`);
+      throw new AppError(msg || "Failed to cancel Xpressbees shipment", 500);
     }
   }
 

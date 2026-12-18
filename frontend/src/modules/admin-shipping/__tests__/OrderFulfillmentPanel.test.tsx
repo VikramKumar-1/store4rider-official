@@ -3,14 +3,25 @@ import React from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { OrderFulfillmentPanel } from "../components/OrderFulfillmentPanel";
 
-const { mockPushMutate, mockDirectMutate, mockSyncMutate } = vi.hoisted(() => ({
+const {
+  mockPushMutate,
+  mockDirectMutate,
+  mockSyncMutate,
+  mockCancelMutate,
+  mockSyncTrackingMutate,
+  mockLinkShiprocketMutate,
+} = vi.hoisted(() => ({
   mockPushMutate: vi.fn(),
   mockDirectMutate: vi.fn(),
   mockSyncMutate: vi.fn(),
+  mockCancelMutate: vi.fn(),
+  mockSyncTrackingMutate: vi.fn(),
+  mockLinkShiprocketMutate: vi.fn(),
 }));
 
 let mockOrderData: any = null;
 let mockPublicSettingsData: any = null;
+let mockOrderShipmentsData: any[] = [];
 
 vi.mock("next/image", () => ({
   default: (props: any) => <img src={props.src} alt={props.alt || ""} />,
@@ -60,6 +71,13 @@ vi.mock("@/core/hooks/useWarehouses", () => ({
   }),
 }));
 
+vi.mock("@/core/hooks/useShipments", () => ({
+  useOrderShipments: () => ({
+    data: mockOrderShipmentsData,
+    refetch: vi.fn(),
+  }),
+}));
+
 vi.mock("@/core/hooks/useAdminShipments", () => ({
   usePushToShiprocket: () => ({
     mutate: mockPushMutate,
@@ -69,11 +87,24 @@ vi.mock("@/core/hooks/useAdminShipments", () => ({
     mutate: mockDirectMutate,
     isPending: false,
   }),
+  useCancelShipment: () => ({
+    mutate: mockCancelMutate,
+    isPending: false,
+  }),
+  useSyncTracking: () => ({
+    mutate: mockSyncTrackingMutate,
+    isPending: false,
+  }),
+  useLinkShiprocketShipment: () => ({
+    mutate: mockLinkShiprocketMutate,
+    isPending: false,
+  }),
 }));
 
 describe("OrderFulfillmentPanel - End-to-End Weight & Dimensions Dispatch", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockOrderShipmentsData = [];
     mockPublicSettingsData = {
       packagePresets: [
         { name: "Helmet Box", length: 40, breadth: 30, height: 30 },
@@ -206,6 +237,48 @@ describe("OrderFulfillmentPanel - End-to-End Weight & Dimensions Dispatch", () =
       length: 40,
       breadth: 30,
       height: 30,
+    });
+  });
+
+  it("shows existing active shipment guard and allows auto-detect linking of externally created Shiprocket shipment", async () => {
+    mockOrderData = {
+      _id: "ord_103",
+      orderNumber: "OD-S4R-26120103",
+      paymentStatus: "paid",
+      paymentMethod: "prepaid",
+      createdAt: "2026-11-27T10:00:00.000Z",
+      shippingAddress: {
+        fullName: "Rohan Sharma",
+        phone: "9876543210",
+        addressLine1: "42 MG Road",
+        city: "Bengaluru",
+        state: "Karnataka",
+        pincode: "560001",
+      },
+      items: [{ productId: "prod_1", sku: "AXOR-1", name: "Helmet", quantity: 1, unitPrice: 4999 }],
+    };
+    mockOrderShipmentsData = [
+      {
+        _id: "ship_old_103",
+        orderId: "ord_103",
+        provider: "delhivery",
+        shipmentType: "forward",
+        status: "AWB_ASSIGNED",
+        awb: "DLV_OLD_103",
+      },
+    ];
+
+    render(<OrderFulfillmentPanel orderId="ord_103" onClose={vi.fn()} />);
+
+    expect(screen.getByText(/Existing Active Shipment Detected/i)).toBeDefined();
+    expect(screen.getByRole("button", { name: /Cancel Old Shipment/i })).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", { name: /Auto-Detect/i }));
+
+    expect(mockLinkShiprocketMutate).toHaveBeenCalledTimes(1);
+    expect(mockLinkShiprocketMutate.mock.calls[0][0]).toMatchObject({
+      orderId: "ord_103",
+      warehouseId: "wh_1",
     });
   });
 });
