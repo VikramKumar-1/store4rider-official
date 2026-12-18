@@ -41,11 +41,23 @@ export interface AnalyticsOrder {
  */
 export function pushToDataLayer(eventPayload: Record<string, any>): void {
   if (typeof window === "undefined") return;
-  window.dataLayer = window.dataLayer || [];
-  window.dataLayer.push(eventPayload);
-  if (typeof window.gtag === "function" && typeof eventPayload.event === "string") {
-    const { event, ...params } = eventPayload;
-    window.gtag("event", event, params);
+  try {
+    window.dataLayer = window.dataLayer || [];
+    if (eventPayload.ecommerce) {
+      // Clear previous ecommerce object per Google's GTM GA4 specification
+      window.dataLayer.push({ ecommerce: null });
+    }
+    window.dataLayer.push(eventPayload);
+    if (typeof window.gtag === "function" && typeof eventPayload.event === "string") {
+      const { event, ecommerce, ...rest } = eventPayload;
+      const gtagParams =
+        ecommerce && typeof ecommerce === "object"
+          ? { ...rest, ...ecommerce }
+          : rest;
+      window.gtag("event", event, gtagParams);
+    }
+  } catch {
+    // Analytics must never break storefront flows
   }
 }
 

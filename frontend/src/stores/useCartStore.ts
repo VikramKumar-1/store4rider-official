@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { ICartItem } from "@store4riders/shared-types";
+import { trackAddToCart, trackRemoveFromCart } from "@/core/utils/analytics";
 
 export interface LocalCartItem extends Omit<ICartItem, 'id'> {
   id?: string;
@@ -231,6 +232,24 @@ export const useCartStore = create<CartState>((set, get) => ({
 
     saveItemsToStorage(currentUserId, updated);
     set({ items: updated });
+    try {
+      const unitPrice = Number(
+        item.price ?? item.product?.specialPrice ?? item.product?.basePrice ?? item.product?.price ?? 0
+      );
+      const variantLabel =
+        [item.product?.selectedColor, item.product?.selectedSize].filter(Boolean).join(" / ") || undefined;
+      trackAddToCart({
+        id: String(item.productId || item.product?.sku || item.product?.id || item.id || ""),
+        name: String(item.name || item.product?.name || "Product"),
+        category: item.product?.categoryName || item.product?.category || undefined,
+        price: Number.isFinite(unitPrice) ? unitPrice : 0,
+        quantity: Math.max(1, Number(item.quantity) || 1),
+        brand: item.product?.brand || undefined,
+        variant: variantLabel,
+      });
+    } catch {
+      // Analytics must never block cart operations
+    }
     const mySeq = ++cartMutationSeq;
 
     if (currentUserId) {
@@ -345,6 +364,7 @@ export const useCartStore = create<CartState>((set, get) => ({
       return true;
     };
 
+    const removedItems = items.filter((i) => !filterItem(i));
     const updated = items.filter(filterItem);
 
     // Save to current user's storage
@@ -360,6 +380,26 @@ export const useCartStore = create<CartState>((set, get) => ({
     }
 
     set({ items: updated });
+    try {
+      for (const removed of removedItems) {
+        const unitPrice = Number(
+          removed.price ?? removed.product?.specialPrice ?? removed.product?.basePrice ?? removed.product?.price ?? 0
+        );
+        const variantLabel =
+          [removed.product?.selectedColor, removed.product?.selectedSize].filter(Boolean).join(" / ") || undefined;
+        trackRemoveFromCart({
+          id: String(removed.productId || removed.product?.sku || removed.product?.id || removed.id || ""),
+          name: String(removed.name || removed.product?.name || "Product"),
+          category: removed.product?.categoryName || removed.product?.category || undefined,
+          price: Number.isFinite(unitPrice) ? unitPrice : 0,
+          quantity: Math.max(1, Number(removed.quantity) || 1),
+          brand: removed.product?.brand || undefined,
+          variant: variantLabel,
+        });
+      }
+    } catch {
+      // Analytics must never block cart operations
+    }
     const mySeq = ++cartMutationSeq;
 
     if (currentUserId) {

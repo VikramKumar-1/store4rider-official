@@ -98,6 +98,9 @@ export async function GET(request: NextRequest) {
     clearServerCategoryTreeCache();
     clearServerHomepageCache();
     revalidatePath(path);
+    if (path === "/") {
+      revalidatePath("/", "layout");
+    }
     return NextResponse.json({ revalidated: true, path, timestamp: Date.now() });
   } catch (err: any) {
     return NextResponse.json({ message: "Error revalidating path", error: err?.message }, { status: 500 });
@@ -127,6 +130,9 @@ export async function POST(request: NextRequest) {
     clearServerHomepageCache();
     for (const path of paths) {
       revalidatePath(path);
+      if (path === "/") {
+        revalidatePath("/", "layout");
+      }
     }
     return NextResponse.json({
       revalidated: true,

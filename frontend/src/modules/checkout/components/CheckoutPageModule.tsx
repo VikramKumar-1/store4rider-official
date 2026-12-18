@@ -51,6 +51,7 @@ import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
 import { usePincodeLookup } from "@/core/hooks/usePincodeLookup";
 import { PaymentMethodType, IUserAddress } from "@store4riders/shared-types";
 import { getCartItemImage } from "@/core/utils/mediaUrlHelper";
+import { trackBeginCheckout, trackPurchase } from "@/core/utils/analytics";
 import { CartItemImage } from "@/components/ui/CartItemImage";
 import {
   getGatewayRedirectLabel,
@@ -393,7 +394,96 @@ export const CheckoutPageModule = () => {
     isSuccessParam ? 3 : isPendingUrlParam || isFailedParam || isCancelledParam ? 2 : 1
   );
   const [confirmedOrder, setConfirmedOrder] = useState<ConfirmedOrderSnapshot | null>(null);
-  const buildAndSaveConfirmedOrderRef = useRef<((orderNum: string, method?: string) => void) | null>(null);
+  const buildAndSaveConfirmedOrderRef = useRef<((orderNum: string, method?: string) => ConfirmedOrderSnapshot | void) | null>(null);
+  const hasTrackedBeginCheckoutRef = useRef(false);
+  const trackedPurchasesRef = useRef<Set<string>>(new Set());
+
+  const emitPurchaseAnalytics = React.useCallback(
+    (ordId: string, snapshotOverride?: ConfirmedOrderSnapshot | void | null) => {
+      if (!ordId || typeof window === "undefined") return;
+      const storageKey = `s4r_tracked_purchase_${ordId}`;
+      try {
+        if (trackedPurchasesRef.current.has(ordId) || sessionStorage.getItem(storageKey)) {
+          return;
+        }
+        trackedPurchasesRef.current.add(ordId);
+        sessionStorage.setItem(storageKey, "1");
+      } catch {
+        if (trackedPurchasesRef.current.has(ordId)) return;
+        trackedPurchasesRef.current.add(ordId);
+      }
+
+      try {
+        const storedSnap = loadConfirmedOrderSnapshot();
+        const snap =
+          snapshotOverride ||
+          confirmedOrder ||
+          (storedSnap?.orderNumber === ordId ? storedSnap : null);
+        const orderItems =
+          snap && Array.isArray(snap.items) && snap.items.length > 0
+            ? snap.items.map((it) => ({
+                id: String(it.id || ""),
+                name: String(it.name || "Product"),
+                price: Number(it.price || 0),
+                quantity: Math.max(1, Number(it.quantity) || 1),
+                variant: [it.selectedColor, it.selectedSize].filter(Boolean).join(" / ") || undefined,
+              }))
+            : items.map((it) => ({
+                id: String(it.productId || it.product?.sku || ""),
+                name: String(it.name || it.product?.name || "Product"),
+                price: Number(it.price ?? it.product?.specialPrice ?? it.product?.basePrice ?? 0),
+                quantity: Math.max(1, Number(it.quantity) || 1),
+                brand: it.product?.brand || undefined,
+              }));
+
+        const orderTotal = Number(snap?.pricing?.total ?? 0);
+        const orderTax = Number(snap?.pricing?.tax ?? 0);
+        const orderShipping = Number(snap?.pricing?.shippingCost ?? 0);
+        if (orderItems.length > 0 || orderTotal > 0) {
+          trackPurchase(
+            {
+              orderId: ordId,
+              total: orderTotal,
+              tax: orderTax,
+              shipping: orderShipping,
+              items: orderItems,
+            },
+            ordId
+          );
+        }
+      } catch {
+        // Analytics must never interrupt order confirmation
+      }
+    },
+    [confirmedOrder, items]
+  );
+
+  useEffect(() => {
+    if (
+      hasTrackedBeginCheckoutRef.current ||
+      isSuccessParam ||
+      isVerifyingParam ||
+      isOrderCompleted ||
+      !isLoaded ||
+      items.length === 0
+    ) {
+      return;
+    }
+    hasTrackedBeginCheckoutRef.current = true;
+    try {
+      const checkoutItems = items.map((it) => ({
+        id: String(it.productId || it.product?.sku || ""),
+        name: String(it.name || it.product?.name || "Product"),
+        price: Number(it.price ?? it.product?.specialPrice ?? it.product?.basePrice ?? 0),
+        quantity: Math.max(1, Number(it.quantity) || 1),
+        brand: it.product?.brand || undefined,
+      }));
+      const checkoutTotal = checkoutItems.reduce((sum, it) => sum + it.price * it.quantity, 0);
+      trackBeginCheckout(checkoutItems, checkoutTotal);
+    } catch {
+      // Analytics must never interrupt checkout
+    }
+  }, [isSuccessParam, isVerifyingParam, isOrderCompleted, isLoaded, items]);
 
   const handleDismissPaymentNotice = React.useCallback(() => {
     setDismissedUrlSignature(urlNoticeSignature);
@@ -796,9 +886,10 @@ export const CheckoutPageModule = () => {
         setPaymentOption(confirmedMethod as PaymentMethodType);
       }
       setCurrentStep(3);
-      if (buildAndSaveConfirmedOrderRef.current) {
-        buildAndSaveConfirmedOrderRef.current(confirmedOrderNumber, confirmedMethod);
-      }
+      const snapshot = buildAndSaveConfirmedOrderRef.current
+        ? buildAndSaveConfirmedOrderRef.current(confirmedOrderNumber, confirmedMethod)
+        : undefined;
+      emitPurchaseAnalytics(confirmedOrderNumber, snapshot);
       clearCart();
       clearPendingPaymentOrder();
       clearGuestCheckoutDraft();
@@ -2253,7 +2344,8 @@ export const CheckoutPageModule = () => {
           setIsOrderCompleted(true);
           const ordId = data?.data?.orderNumber || data?.data?.orderId || generatedOrderNumber;
           setGeneratedOrderNumber(ordId);
-          buildAndSaveConfirmedOrder(ordId, "cod");
+          const snapshot = buildAndSaveConfirmedOrder(ordId, "cod");
+          emitPurchaseAnalytics(ordId, snapshot);
           setCurrentStep(3);
           clearCart();
           if (typeof window !== "undefined") {
@@ -2270,7 +2362,8 @@ export const CheckoutPageModule = () => {
     setUpiModalData((prev) => ({ ...prev, isOpen: false }));
     setIsOrderCompleted(true);
     setGeneratedOrderNumber(confirmedOrderNumber);
-    buildAndSaveConfirmedOrder(confirmedOrderNumber, "upi");
+    const snapshot = buildAndSaveConfirmedOrder(confirmedOrderNumber, "upi");
+    emitPurchaseAnalytics(confirmedOrderNumber, snapshot);
     setCurrentStep(3);
     clearCart();
     if (typeof window !== "undefined") {

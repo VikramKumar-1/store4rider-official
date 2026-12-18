@@ -45,6 +45,10 @@ export interface IPublicSettings {
   upiMcc?: string;
   googlePayMerchantId?: string;
   googlePayEnvironment?: "TEST" | "PRODUCTION";
+  gaMeasurementId?: string;
+  gtmId?: string;
+  fbPixelId?: string;
+  googleSiteVerification?: string;
 }
 
 export function usePublicSettings(options?: { staleTime?: number; includePolicyPages?: boolean }) {

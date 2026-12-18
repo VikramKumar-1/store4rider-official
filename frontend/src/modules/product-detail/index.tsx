@@ -28,6 +28,7 @@ import {
   resolveOrderQuantityBounds,
 } from "@store4riders/shared-utils";
 import { resolveActiveProductPricing } from "./utils/variantPricing";
+import { trackViewItem } from "@/core/utils/analytics";
 
 // Lazy-load secondary below-fold/optional components — keep DetailAndReviews & CustomerReviews SSR-rendered for SEO
 const CompleteKitSlider = dynamic(() => import("./components/CompleteKitSlider").then(m => ({ default: m.CompleteKitSlider })), { ssr: false });
@@ -297,6 +298,22 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({
   const cartItems = useCartStore((state) => state.items);
   const recentViews = useRecentViewsStore((state) => state.items);
   const setCurrentProductName = useUIStore((state) => state.setCurrentProductName);
+  const lastTrackedViewSlugRef = React.useRef<string | null>(null);
+
+  // Track GA4 view_item & Meta ViewContent once per product view
+  useEffect(() => {
+    const viewKey = String(product?.slug || product?.id || "");
+    if (!viewKey || lastTrackedViewSlugRef.current === viewKey) return;
+    lastTrackedViewSlugRef.current = viewKey;
+    trackViewItem({
+      id: String(product.sku || product.id || viewKey),
+      name: product.name,
+      category: product.category || undefined,
+      price: Number(product.price || 0),
+      quantity: 1,
+      brand: product.brand || undefined,
+    });
+  }, [product?.slug, product?.id, product?.sku, product?.name, product?.brand, product?.price, product?.category]);
 
   // Sync current product name into global UI store for WhatsApp & sticky widgets
   useEffect(() => {

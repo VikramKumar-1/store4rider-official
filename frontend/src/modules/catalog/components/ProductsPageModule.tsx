@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo, useEffect, useCallback } from "react";
+import { useMemo, useEffect, useCallback, useRef } from "react";
 import { useSearchParams, useParams } from "next/navigation";
+import { trackSearch } from "@/core/utils/analytics";
 import { useProducts, usePrefetchProducts } from "@/core/hooks/useProducts";
 import { useCategoryTree } from "@/core/hooks/useCategories";
 import { useBrand } from "@/core/hooks/useBrands";
@@ -58,6 +59,14 @@ export const ProductsPageModule = ({
   }
   
   const search = searchParams.get("search") || searchParams.get("q") || undefined;
+  const lastTrackedSearchRef = useRef<string>("");
+
+  useEffect(() => {
+    const trimmed = (search || "").trim();
+    if (!trimmed || lastTrackedSearchRef.current === trimmed) return;
+    lastTrackedSearchRef.current = trimmed;
+    trackSearch(trimmed);
+  }, [search]);
   const parsedPage = searchParams.get("page") ? parseInt(searchParams.get("page")!, 10) : 1;
   const page = Number.isFinite(parsedPage) && parsedPage >= 1 ? parsedPage : 1;
   const minPrice = searchParams.has("minPrice") ? parseFloat(searchParams.get("minPrice")!) : undefined;
