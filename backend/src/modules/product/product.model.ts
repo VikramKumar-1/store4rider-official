@@ -43,6 +43,7 @@ const productSchema = new Schema<IProduct>(
     hsnCode: { type: String },
     magentoCategories: { type: String },
     categorySlugs: [{ type: String, index: true }],
+    categoryIds: [{ type: String, index: true }],
     hiddenCategorySlugs: [{ type: String, index: true }],
     configurableVariations: { type: String },
     shortDescription: { type: String },
@@ -160,7 +161,8 @@ productSchema.index({ "variants.attributes.size": 1, "variants.stock": 1 });
 if (
   mongoose.models.Product &&
   (!mongoose.models.Product.schema.path("googleProductCategory") ||
-    !mongoose.models.Product.schema.path("hiddenCategorySlugs"))
+    !mongoose.models.Product.schema.path("hiddenCategorySlugs") ||
+    !mongoose.models.Product.schema.path("categoryIds"))
 ) {
   delete (mongoose.models as any).Product;
 }

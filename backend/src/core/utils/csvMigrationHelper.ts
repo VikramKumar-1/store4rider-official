@@ -10,8 +10,14 @@ import {
 import {
   buildCategoryExclusionConditions,
   buildSearchSlugs,
+  CategoryDocLike,
+  isPriceSeoCategorySlug,
+  isRootWrapperSegment,
   MAGENTO_PATH_TO_NAVBAR_SLUG,
+  normalizeCategorySlugList,
+  resolveCategoriesWithDb,
   resolveCanonicalCategorySlugs,
+  shouldSkipUnchangedCsvCategories,
 } from "../../modules/product/product.category-constants";
 import { BrandMatchCandidate, resolveBrandAliasMatch } from "./brandQuery";
 
@@ -128,6 +134,12 @@ export const KNOWN_MIGRATION_FIELDS = new Set([
   "stockstatus",
   "product_type",
   "categories",
+  "category_slugs",
+  "categoryslugs",
+  "hidden_category_slugs",
+  "hiddencategoryslugs",
+  "legacy_magento_categories",
+  "legacymagentocategories",
   "base_image",
   "base_image_label",
   "small_image",
@@ -295,6 +307,8 @@ export interface ICsvFieldPresence {
   hasHsnCode: boolean;
   hasBrand: boolean;
   hasCategories: boolean;
+  hasCategorySlugs?: boolean;
+  hasHiddenCategorySlugs?: boolean;
   hasMetaTitle: boolean;
   hasMetaDescription: boolean;
   hasMetaKeywords: boolean;
@@ -680,7 +694,8 @@ export function hasCsvColumnHeader(row: Record<string, any>, aliases: string[]):
  */
 export function mapCsvRowToProductData(
   row: Record<string, any>,
-  formatImageUrl: (url: string) => string | null
+  formatImageUrl: (url: string) => string | null,
+  dbCategories: CategoryDocLike[] = []
 ) {
   const attributes: Record<string, string> = {};
   for (const [rawKey, value] of Object.entries(row)) {
@@ -850,13 +865,26 @@ export function mapCsvRowToProductData(
 
   const visibility = getCsvColumnValue(row, ["visibility"]) || "";
   const categories = getCsvColumnValue(row, ["categories"]) || "";
+  const rawCategorySlugsCell = getCsvColumnValue(row, ["category_slugs", "categorySlugs", "categoryslugs"]);
+  const explicitCategorySlugs = rawCategorySlugsCell
+    ? normalizeCategorySlugList(rawCategorySlugsCell)
+    : [];
+  const rawHiddenCategorySlugsCell = getCsvColumnValue(row, [
+    "hidden_category_slugs",
+    "hiddenCategorySlugs",
+    "hiddencategoryslugs",
+  ]);
+  const hiddenCategorySlugs = rawHiddenCategorySlugsCell
+    ? normalizeCategorySlugList(rawHiddenCategorySlugsCell)
+    : [];
+
   const rawSlugs = (() => {
     if (!categories) return [];
     const parts = categories.replace(/\\\//g, "/").split(/[/,]/);
     const mapped = new Set<string>();
     parts.forEach((p: string) => {
       const s = p.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-      if (!s || s.includes("root-test") || s.includes("default-category") || s.includes("price") || s.includes("under-")) return;
+      if (!s || isRootWrapperSegment(s) || isPriceSeoCategorySlug(s)) return;
       mapped.add(s);
       if (s.endsWith("s") && !s.endsWith("ss")) {
         mapped.add(s.slice(0, -1));
@@ -867,13 +895,26 @@ export function mapCsvRowToProductData(
     return Array.from(mapped);
   })();
 
-  const canonicalSlugs = resolveCanonicalCategorySlugs({
-    name,
-    magentoCategories: categories,
-    categorySlugs: rawSlugs,
-  });
-  // Prefer sanitized canonical slugs over raw CSV splits so cross-category safeguards cannot be undone
+  const dbResolved =
+    explicitCategorySlugs.length > 0 || dbCategories.length > 0
+      ? resolveCategoriesWithDb({
+          name,
+          magentoCategories: categories,
+          explicitCategorySlugs: explicitCategorySlugs.length > 0 ? explicitCategorySlugs : undefined,
+          dbCategories,
+        })
+      : null;
+
+  const canonicalSlugs = dbResolved
+    ? dbResolved.categorySlugs
+    : resolveCanonicalCategorySlugs({
+        name,
+        magentoCategories: categories,
+        categorySlugs: rawSlugs,
+      });
+  // Prefer sanitized DB-backed / canonical slugs over raw CSV splits so cross-category safeguards cannot be undone
   const categorySlugs = canonicalSlugs.length > 0 ? canonicalSlugs : rawSlugs;
+  const categoryIds = dbResolved ? dbResolved.categoryIds : [];
 
   const description = getCsvColumnValue(row, ["description"]) || "";
   const shortDescription = getCsvColumnValue(row, ["short_description"]) || "";
@@ -940,6 +981,8 @@ export function mapCsvRowToProductData(
     hasHsnCode: hsnCode !== undefined,
     hasBrand: Boolean(brand),
     hasCategories: categories !== "",
+    hasCategorySlugs: explicitCategorySlugs.length > 0,
+    hasHiddenCategorySlugs: hiddenCategorySlugs.length > 0,
     hasMetaTitle: metaTitle !== "",
     hasMetaDescription: metaDescription !== "",
     hasMetaKeywords: metaKeywords !== "",
@@ -1006,6 +1049,8 @@ export function mapCsvRowToProductData(
     colorSwatches,
     categoryId: categorySlugs[0] || undefined,
     categorySlugs,
+    categoryIds,
+    hiddenCategorySlugs,
     relatedSkus,
     upsellSkus,
     crosssellSkus,
@@ -1040,7 +1085,8 @@ function hasUnchangedImageUrls(existingImages: any[] | undefined, incomingImages
  */
 export function buildExistingProductUpdateDoc(
   p: ReturnType<typeof mapCsvRowToProductData>,
-  existing: Record<string, any>
+  existing: Record<string, any>,
+  dbCategories: CategoryDocLike[] = []
 ): Record<string, any> {
   const updateDoc: Record<string, any> = {};
   const present = p._present;
@@ -1106,19 +1152,62 @@ export function buildExistingProductUpdateDoc(
   if (present.hasTaxClassName && p.taxClassName) updateDoc.taxClassName = p.taxClassName;
   if (present.hasHsnCode && p.hsnCode) updateDoc.hsnCode = p.hsnCode;
   if (present.hasBrand && p.brand) updateDoc.brand = p.brand;
-  if (present.hasCategories && p.magentoCategories) updateDoc.magentoCategories = p.magentoCategories;
-  if (present.hasCategories) {
-    const resolvedForExisting =
-      !present.hasName && existing.name && p.magentoCategories
-        ? resolveCanonicalCategorySlugs({
-            name: existing.name,
-            magentoCategories: p.magentoCategories,
-            categorySlugs: p.categorySlugs,
-          })
-        : p.categorySlugs;
-    if (resolvedForExisting && resolvedForExisting.length > 0) {
-      updateDoc.categorySlugs = resolvedForExisting;
-      updateDoc.categoryId = resolvedForExisting[0] || p.categoryId;
+  if (present.hasHiddenCategorySlugs && Array.isArray(p.hiddenCategorySlugs) && p.hiddenCategorySlugs.length > 0) {
+    updateDoc.hiddenCategorySlugs = p.hiddenCategorySlugs;
+  }
+  const hasIncomingCatSlugs = Boolean(present.hasCategorySlugs && Array.isArray(p.categorySlugs) && p.categorySlugs.length > 0);
+  if (hasIncomingCatSlugs || present.hasCategories) {
+    const skipUnchanged = shouldSkipUnchangedCsvCategories({
+      incomingCategorySlugs: hasIncomingCatSlugs ? p.categorySlugs : undefined,
+      incomingCategories: !hasIncomingCatSlugs ? p.magentoCategories : undefined,
+      existing: {
+        categorySlugs: existing.categorySlugs,
+        magentoCategories: existing.magentoCategories,
+      },
+    });
+    if (!skipUnchanged) {
+      if (present.hasCategories && p.magentoCategories) {
+        updateDoc.magentoCategories = p.magentoCategories;
+      }
+      const effectiveName = !present.hasName && existing.name ? existing.name : p.name;
+      if (hasIncomingCatSlugs) {
+        const resolvedExplicit = resolveCategoriesWithDb({
+          name: effectiveName,
+          explicitCategorySlugs: p.categorySlugs,
+          dbCategories,
+        });
+        updateDoc.categorySlugs = resolvedExplicit.categorySlugs;
+        updateDoc.categoryId = resolvedExplicit.categorySlugs[0] || p.categoryId;
+        if (resolvedExplicit.categoryIds.length > 0) {
+          updateDoc.categoryIds = resolvedExplicit.categoryIds;
+        }
+      } else if (dbCategories.length > 0) {
+        const resolvedDb = resolveCategoriesWithDb({
+          name: effectiveName,
+          magentoCategories: p.magentoCategories,
+          dbCategories,
+        });
+        if (resolvedDb.categorySlugs.length > 0) {
+          updateDoc.categorySlugs = resolvedDb.categorySlugs;
+          updateDoc.categoryId = resolvedDb.categorySlugs[0] || p.categoryId;
+          if (resolvedDb.categoryIds.length > 0) {
+            updateDoc.categoryIds = resolvedDb.categoryIds;
+          }
+        }
+      } else {
+        const resolvedForExisting =
+          !present.hasName && existing.name && p.magentoCategories
+            ? resolveCanonicalCategorySlugs({
+                name: existing.name,
+                magentoCategories: p.magentoCategories,
+                categorySlugs: p.categorySlugs,
+              })
+            : p.categorySlugs;
+        if (resolvedForExisting && resolvedForExisting.length > 0) {
+          updateDoc.categorySlugs = resolvedForExisting;
+          updateDoc.categoryId = resolvedForExisting[0] || p.categoryId;
+        }
+      }
     }
   }
   if (present.hasMetaTitle) updateDoc.metaTitle = p.metaTitle;
@@ -1993,10 +2082,11 @@ export function buildCsvMigrationPreview(params: {
         const parts = singlePath.replace(/\\\//g, "/").split("/").map((pt) => pt.trim()).filter(Boolean);
         let currentSlug = "";
         for (const pt of parts) {
-          if (pt === "Default Category" || pt === "Root Catalog") continue;
-          if (isTestSeg(pt)) break;
+          if (isRootWrapperSegment(pt)) continue;
+          if (isTestSeg(pt)) continue;
           const leafSlug = slugify(pt);
-          if (!leafSlug || isTestSeg(leafSlug)) break;
+          if (!leafSlug || isRootWrapperSegment(leafSlug) || isTestSeg(leafSlug)) continue;
+          if (isPriceSeoCategorySlug(pt) || isPriceSeoCategorySlug(leafSlug)) continue;
           currentSlug = currentSlug ? `${currentSlug}-${leafSlug}` : leafSlug;
           const mappedSeg = MAGENTO_PATH_TO_NAVBAR_SLUG[pt.toLowerCase()];
           const lookupSlugs = Array.from(

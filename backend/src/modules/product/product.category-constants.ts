@@ -41,6 +41,7 @@ export const CATEGORY_ALIAS_MAP: Record<string, string[]> = {
   "riding-jackets": ["riding-jackets-bike-jackets", "riding-jackets-motorcycle-jackets", "riding-jacket", "motorcycle-jackets", "rynox-riding-jacket"],
   "riding-jackets-bike-jackets": ["riding-jackets", "riding-jacket", "riding-jackets-motorcycle-jackets", "motorcycle-jackets"],
   "riding-jackets-motorcycle-jackets": ["riding-jackets", "riding-jacket", "riding-jackets-bike-jackets", "motorcycle-jackets"],
+  "motorcycle-riding-jackets": ["riding-jackets", "riding-jacket", "riding-jackets-bike-jackets", "riding-jackets-motorcycle-jackets", "motorcycle-jackets"],
   "protectors-armour": ["protectors-armour", "protectors", "armour", "armor"],
   "racing-suits": ["racing-suits", "racing-suit"],
   "women-riding-gear": ["women-riding-gear", "riding-gear-for-women"],
@@ -69,12 +70,17 @@ export const CATEGORY_ALIAS_MAP: Record<string, string[]> = {
   "riding-gloves": ["riding-gloves-biker-gloves", "motorcycle-riding-gloves", "gloves", "biker-gloves"],
   "motorcycle-riding-gloves": ["riding-gloves", "riding-gloves-biker-gloves", "gloves", "biker-gloves"],
   "riding-gloves-biker-gloves": ["riding-gloves", "motorcycle-riding-gloves", "gloves", "biker-gloves"],
+  "bike-gloves": ["riding-gloves", "riding-gloves-biker-gloves", "motorcycle-riding-gloves", "gloves", "biker-gloves"],
+  "biker-gloves": ["riding-gloves", "riding-gloves-biker-gloves", "motorcycle-riding-gloves", "gloves", "biker-gloves"],
   "full-gauntlet-gloves": ["full-gauntlet-gloves", "premium-full-gauntlet-riding-gloves"],
+  "full-gauntlet-riding-gloves": ["full-gauntlet-gloves", "premium-full-gauntlet-riding-gloves"],
   "premium-full-gauntlet-riding-gloves": ["full-gauntlet-gloves"],
   "semi-gauntlet-gloves": ["semi-gauntlet-bike-riding-gloves", "semi-gauntlet"],
   "semi-gauntlet-bike-riding-gloves": ["semi-gauntlet-gloves", "semi-gauntlet"],
   "short-motorbike-gloves": ["short-cuff-biker-gloves", "short-cuff-biker-glove"],
   "short-cuff-biker-gloves": ["short-motorbike-gloves", "short-cuff-biker-glove"],
+  "short-biker-gloves": ["short-motorbike-gloves", "short-cuff-biker-gloves", "short-cuff-biker-glove"],
+  "short-biking-gloves": ["short-motorbike-gloves", "short-cuff-biker-gloves", "short-cuff-biker-glove"],
 
   // ── Riding Boots ──
   "riding-boots": ["motorcycle-riding-boots", "premium-riding-boots", "short-biking-boots", "sports-riding-shoes"],
@@ -771,6 +777,38 @@ export const LEAF_TO_PARENT_MAP: Record<string, string> = {
   "balaclava": "motorcycle-helmets",
   "bluetooth-intercoms": "motorcycle-helmets",
   "helmet-cleaners": "motorcycle-helmets",
+  "axor-apex-dual-visor-full-face-helmets": "full-face-helmets",
+  "axor-apex-helmets": "full-face-helmets",
+  "axor-agera-full-face-helmets": "full-face-helmets",
+  "axor-brutale-dual-spoiler-helmet": "full-face-helmets",
+  "axor-street-helmets": "full-face-helmets",
+  "axor-rage-helmets": "full-face-helmets",
+  "axor-stealth-motorcycle-helmet": "full-face-helmets",
+  "axor-retro-helmets": "motorcycle-helmets",
+  "axor-open-face-helmets": "open-face-helmets",
+  "axor-x-cross-off-road-motocross-helmets": "off-road-helmets",
+  "smk-retro-helmet": "motorcycle-helmets",
+  "smk-hybrid-evo-helmet": "off-road-helmets",
+  "tvs-xpod-helmets": "motorcycle-helmets",
+  "royal-enfield-helmets": "motorcycle-helmets",
+  "royal-enfield-full-face-helmet": "full-face-helmets",
+  "royal-enfield-drifter-helmet": "full-face-helmets",
+  "royal-enfield-escapade-helmet": "full-face-helmets",
+  "royal-enfield-open-face-helmet": "open-face-helmets",
+  "royal-enfield-1901-mlg-helmet": "open-face-helmets",
+  "royal-enfield-flip-up-helmets-re-modular-helmet": "modular-helmets",
+  "buy-smk-stellar-helmets-online": "full-face-helmets",
+  "smk-typhoon-full-face-touring-helmets": "full-face-helmets",
+  "smk-titan-helmets": "full-face-helmets",
+  "smk-nova-helmets": "full-face-helmets",
+  "smk-agnar-full-face-helmet": "full-face-helmets",
+  "smk-gullwing-helmets": "modular-helmets",
+  "smk-allterra-helmets": "off-road-helmets",
+  "smk-open-face-helmets": "open-face-helmets",
+  "smk-gtj-helmets": "open-face-helmets",
+  "ls2-ff320-stream-ii-daily-rider-range": "full-face-helmets",
+  "ls2-ff800-storm-ii-helmets-touring-range": "full-face-helmets",
+  "premium-full-face-helmets": "full-face-helmets",
 
   // Riding Gear
   "riding-jackets": "riding-gear",
@@ -814,6 +852,7 @@ export const LEAF_TO_PARENT_MAP: Record<string, string> = {
   "rally-tower": "motorcycle-accessories-online",
   "bike-covers": "motorcycle-accessories-online",
   "chain-care": "motorcycle-accessories-online",
+  "royal-enfield-himalayan-accessories": "motorcycle-accessories-online",
   "bike-phone-holders": "gadgets",
   "communicators": "gadgets",
   "action-cameras": "gadgets",
@@ -1184,6 +1223,8 @@ export function resolveCanonicalCategorySlugs(product: {
     resolved.add('protectors-armour');
     resolved.add('riding-gear');
     resolved.delete('motorcycle-accessories-online');
+    if (!/\bjackets?\b/i.test(n)) resolved.delete('riding-jackets');
+    if (!/\bsuits?\b/i.test(n)) resolved.delete('racing-suits');
   }
 
   if (isSocks) {
@@ -1621,11 +1662,11 @@ export function buildCategoryExclusionConditions(cleanSlug: string): Record<stri
     });
     excludeConditions.push({ magentoCategories: { $not: /\b(bike\s*exhausts|communicators?|bluetooth\s*intercoms?)\b/i } });
   } else if (cleanSlug.includes("full-face")) {
-    excludeConditions.push({ name: { $not: /\b(modular|flip\s*up|open\s*face|half\s*face|jet\b|off\s*road|motocross|dirt\s*bike|bluetooth|intercom|headset|earphone|communicator|cleaner|spray|wash|backpack|bag)\b/i } });
+    excludeConditions.push({ name: { $not: /\b(modular|flip\s*up|open\s*face|half\s*face|jet\b|off\s*road|motocross|dirt\s*bike|bluetooth(?!\s*(?:smart\s*)?helmets?)|intercom|headset|earphone|communicator|cleaner|spray|wash|backpack|bag)\b/i } });
   } else if (cleanSlug.includes("modular")) {
-    excludeConditions.push({ name: { $not: /\b(open\s*face|half\s*face|jet\b|bluetooth|intercom|headset|earphone|communicator|cleaner|spray|wash|backpack|bag)\b/i } });
+    excludeConditions.push({ name: { $not: /\b(open\s*face|half\s*face|jet\b|bluetooth(?!\s*(?:smart\s*)?helmets?)|intercom|headset|earphone|communicator|cleaner|spray|wash|backpack|bag)\b/i } });
   } else if (cleanSlug.includes("open-face")) {
-    excludeConditions.push({ name: { $not: /\b(modular|flip\s*up|full\s*face|bluetooth|intercom|headset|earphone|communicator|cleaner|spray|wash|backpack|bag)\b/i } });
+    excludeConditions.push({ name: { $not: /\b(modular|flip\s*up|full\s*face|bluetooth(?!\s*(?:smart\s*)?helmets?)|intercom|headset|earphone|communicator|cleaner|spray|wash|backpack|bag)\b/i } });
   } else if (cleanSlug.includes("saddle-bag")) {
     excludeConditions.push({ name: { $not: /\b(tank\s*bag|tankbag|tail\s*bag|tailbag|top\s*case|top\s*box|hydration|bladder)\b/i } });
   } else if (cleanSlug.includes("tank-bag")) {
@@ -1641,7 +1682,7 @@ export function buildCategoryExclusionConditions(cleanSlug: string): Record<stri
   } else if ((cleanSlug.includes("boot") || cleanSlug.includes("shoe")) && !cleanSlug.includes("sock") && !cleanSlug.includes("lace") && !cleanSlug.includes("insole") && !cleanSlug.includes("cover") && !cleanSlug.includes("slider")) {
     excludeConditions.push({ name: { $not: /\b(socks?|laces?|insole|covers?|toe\s*slider)\b/i } });
   } else if (cleanSlug.includes("helmet") && !cleanSlug.includes("bag") && !cleanSlug.includes("visor") && !cleanSlug.includes("cleaner") && !cleanSlug.includes("balaclava") && !cleanSlug.includes("intercom") && !cleanSlug.includes("communicator") && !cleanSlug.includes("spoiler") && !cleanSlug.includes("pinlock") && !cleanSlug.includes("lens") && !cleanSlug.includes("shield") && !cleanSlug.includes("accessories")) {
-    excludeConditions.push({ name: { $not: /\b(communicator|communicators|intercom|intercoms|bluetooth|headset|camera|action\s*cam|pinlock|spoiler|deflector|pad|pads|screw|lock|chin\s*curtain|ratchet|pivot|vent|vents|replacement|cleaner|spray|masks?|balaclavas?|neck\s*gaiters?|gaiters?|bandanas?|buffs?|face\s*coverings?|face\s*tubes?|neck\s*tubes?|neck\s*warmers?|headwraps?|lens|shield|glove|gloves|jacket|jackets|boots?|shoes?|pants?|backpacks?|bags?|luggage|hydration|tail\s*bag|tank\s*bag|saddle\s*bag|panniers?|goggle|goggles)\b/i } });
+    excludeConditions.push({ name: { $not: /\b(communicator|communicators|intercom|intercoms|bluetooth(?!\s*(?:smart\s*)?helmets?)|headset|camera|action\s*cam|pinlock|spoiler|deflector|pad|pads|screw|lock|chin\s*curtain|ratchet|pivot|vent|vents|replacement|cleaner|spray|masks?|balaclavas?|neck\s*gaiters?|gaiters?|bandanas?|buffs?|face\s*coverings?|face\s*tubes?|neck\s*tubes?|neck\s*warmers?|headwraps?|lens|shield|glove|gloves|jacket|jackets|boots?|shoes?|pants?|backpacks?|bags?|luggage|hydration|tail\s*bag|tank\s*bag|saddle\s*bag|panniers?|goggle|goggles)\b/i } });
     excludeConditions.push({ magentoCategories: { $not: /\b(balaclavas?|neck\s*gaiters?|face\s*masks?|helmet\s*cleaners?|helmet\s*bags?)\b/i } });
     // Strictly exclude standalone replacement visors, but preserve genuine Dual Visor / Double Visor helmets
     excludeConditions.push({
@@ -2097,4 +2138,704 @@ export function doesProductMatchCategoryFacet(
   }
 
   return true;
+}
+
+export interface CategoryDocLike {
+  _id?: unknown;
+  name?: string;
+  slug?: string;
+  parentId?: unknown;
+  isDeleted?: boolean;
+}
+
+const PRICE_SEO_RANGE_REGEX =
+  /(?:^|-)(?:below|under|above|between)-rs?-?\d+|-(?:below|under|above|between)-\d+(?:-\d+)?$|\b(?:between|under|below|above)\s*(?:rs\.?|₹)?\s*\d/i;
+
+/**
+ * Returns true for dynamic price-range SEO category names or slugs
+ * (e.g. "helmets-between-rs-5000-6000", "Best helmets under Rs.5000").
+ */
+export function isPriceSeoCategorySlug(input?: string): boolean {
+  if (!input) return false;
+  const clean = input.toLowerCase().trim();
+  if (!clean) return false;
+  return Boolean(parsePriceSeoCategory(clean)) || PRICE_SEO_RANGE_REGEX.test(clean);
+}
+
+/**
+ * Returns true for Magento root/wrapper segments that should be skipped
+ * (continue, NOT break) when walking category paths.
+ */
+export function isRootWrapperSegment(segment?: string): boolean {
+  if (!segment) return true;
+  const clean = segment.toLowerCase().trim().replace(/\s+/g, " ");
+  return (
+    !clean ||
+    clean === "default category" ||
+    clean === "root catalog" ||
+    /^(?:root|root\s*test(?:\s*\d+)?|root[-_]test(?:[-_]\d+)?|test[-_\s]*category)$/i.test(clean)
+  );
+}
+
+function toCategorySlugLocal(input: string): string {
+  return String(input || "")
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function normalizeCategoryNameKey(input: string): string {
+  return String(input || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function normalizeCategoryPathCompareString(raw?: string): string {
+  if (!raw || typeof raw !== "string") return "";
+  return raw
+    .split(",")
+    .map((p) => p.replace(/\\\//g, "/").replace(/\s+/g, " ").trim().toLowerCase())
+    .filter(Boolean)
+    .sort()
+    .join(",");
+}
+
+export function normalizeCategorySlugList(raw?: string | string[]): string[] {
+  const arr = Array.isArray(raw)
+    ? raw
+    : typeof raw === "string"
+      ? raw.split(/[,|]/)
+      : [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of arr) {
+    const clean = String(item || "")
+      .replace(/\.html$/i, "")
+      .trim()
+      .toLowerCase();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out;
+}
+
+interface DbCategoryIndex {
+  activeById: Map<string, CategoryDocLike>;
+  activeBySlug: Map<string, CategoryDocLike[]>;
+  activeByNormName: Map<string, CategoryDocLike[]>;
+  deletedSlugs: Set<string>;
+}
+
+function buildDbCategoryIndex(dbCategories: CategoryDocLike[] = []): DbCategoryIndex {
+  const activeById = new Map<string, CategoryDocLike>();
+  const activeBySlug = new Map<string, CategoryDocLike[]>();
+  const activeByNormName = new Map<string, CategoryDocLike[]>();
+  const deletedSlugs = new Set<string>();
+
+  for (const cat of dbCategories) {
+    if (!cat) continue;
+    const slug = typeof cat.slug === "string" ? cat.slug.replace(/\.html$/i, "").toLowerCase().trim() : "";
+    if (cat.isDeleted) {
+      if (slug) deletedSlugs.add(slug);
+      continue;
+    }
+    const idStr = cat._id ? String(cat._id) : "";
+    if (idStr) activeById.set(idStr, cat);
+    if (slug) {
+      const list = activeBySlug.get(slug) || [];
+      list.push(cat);
+      activeBySlug.set(slug, list);
+    }
+    const normName = typeof cat.name === "string" ? normalizeCategoryNameKey(cat.name) : "";
+    if (normName) {
+      const list = activeByNormName.get(normName) || [];
+      list.push(cat);
+      activeByNormName.set(normName, list);
+    }
+  }
+
+  return { activeById, activeBySlug, activeByNormName, deletedSlugs };
+}
+
+function pickBestCategoryCandidate(
+  candidates: CategoryDocLike[] | undefined,
+  parentKeys: Set<string>,
+  idx: DbCategoryIndex
+): CategoryDocLike | null {
+  if (!candidates || candidates.length === 0) return null;
+  if (candidates.length === 1) return candidates[0];
+  if (parentKeys.size > 0) {
+    const byParent = candidates.find((c) => {
+      const pid = c.parentId ? String(c.parentId).trim() : "";
+      if (!pid) return false;
+      if (parentKeys.has(pid) || parentKeys.has(pid.toLowerCase())) return true;
+      const pDoc = idx.activeById.get(pid);
+      const pSlug = pDoc?.slug ? pDoc.slug.toLowerCase().trim() : "";
+      return Boolean(pSlug && parentKeys.has(pSlug));
+    });
+    if (byParent) return byParent;
+  }
+  return candidates[0];
+}
+
+function getAncestorSlugsFromDb(cat: CategoryDocLike, idx: DbCategoryIndex): string[] {
+  const ancestors: string[] = [];
+  const visited = new Set<string>();
+  let curParentId = cat.parentId ? String(cat.parentId).trim() : "";
+  while (curParentId && !visited.has(curParentId)) {
+    visited.add(curParentId);
+    const parentDoc =
+      idx.activeById.get(curParentId) ||
+      idx.activeBySlug.get(curParentId.toLowerCase())?.[0];
+    if (!parentDoc) {
+      const pidLower = curParentId.toLowerCase();
+      if (!/^[0-9a-f]{24}$/i.test(pidLower) && !idx.deletedSlugs.has(pidLower)) {
+        ancestors.push(pidLower);
+      }
+      break;
+    }
+    const pSlug = typeof parentDoc.slug === "string" ? parentDoc.slug.toLowerCase().trim() : "";
+    if (pSlug && !idx.deletedSlugs.has(pSlug)) {
+      ancestors.push(pSlug);
+    }
+    curParentId = parentDoc.parentId ? String(parentDoc.parentId).trim() : "";
+  }
+  return ancestors;
+}
+
+function isDomainCompatibleLeafCategory(params: {
+  slug: string;
+  name: string;
+  ancestorSlugs: string[];
+  canonicalSet: Set<string>;
+  productName: string;
+}): boolean {
+  const { slug, name, ancestorSlugs, canonicalSet, productName } = params;
+  const s = slug.toLowerCase().trim();
+  const n = name.toLowerCase().trim();
+  const pName = productName.toLowerCase();
+
+  if (canonicalSet.has(s)) return true;
+  if (isPriceSeoCategorySlug(s) || isPriceSeoCategorySlug(n)) return false;
+
+  const hasCanonical = (...slugs: string[]) => slugs.some((cand) => canonicalSet.has(cand));
+  const combined = `${s} ${n}`;
+  const isBluetoothHelmet = /\b(?:smart\s*)?bluetooth\s*helmets?\b/i.test(pName) && !/\b(intercom|communicator|headset|earphone)\b/i.test(pName);
+
+  // Helmet accessory / visor / cleaner / bag categories vs actual helmets
+  // Preserve legitimate Dual Visor / Double Visor helmet categories (e.g. Axor Apex Dual Visor Full Face Helmets)
+  const isDualVisorHelmetCat = /\b(dual|double)[-_\s]*visor\b/i.test(combined) && /\bhelmets?\b/i.test(combined);
+  const isAccCat =
+    !isDualVisorHelmetCat &&
+    /\b(visor|pinlock|helmet[-_\s]?accessor|helmet[-_\s]?cleaner|helmet[-_\s]?bag|balaclava|intercom|communicator)\b/i.test(
+      combined
+    );
+  const isHelmetCat =
+    !isAccCat &&
+    (/\bhelmets?\b/i.test(combined) ||
+      ancestorSlugs.some((a) =>
+        [
+          "motorcycle-helmets",
+          "full-face-helmets",
+          "modular-helmets",
+          "off-road-helmets",
+          "open-face-helmets",
+          "carbon-fibre-helmets",
+        ].includes(a)
+      ));
+
+  if (isHelmetCat) {
+    if (!hasCanonical("motorcycle-helmets", ...CATEGORY_DOMAIN_GROUPS.HELMETS)) return false;
+    // Prevent cross-type pollution (e.g. off-road/hybrid helmet in modular-helmets model bucket)
+    if (ancestorSlugs.includes("full-face-helmets") && !hasCanonical("full-face-helmets") && !isBluetoothHelmet) {
+      return false;
+    }
+    if (ancestorSlugs.includes("modular-helmets") && !hasCanonical("modular-helmets")) return false;
+    if (ancestorSlugs.includes("open-face-helmets") && !hasCanonical("open-face-helmets")) return false;
+    if (ancestorSlugs.includes("off-road-helmets") && !hasCanonical("off-road-helmets")) return false;
+    return true;
+  }
+
+  if (isAccCat) {
+    if (/\bhelmet[-_\s]?bag\b/i.test(combined)) return hasCanonical("helmet-bags");
+    if (/\bbalaclava\b/i.test(combined)) return hasCanonical("balaclava");
+    if (/\b(intercom|communicator)\b/i.test(combined)) {
+      return hasCanonical("communicators", "bluetooth-intercoms");
+    }
+    if (/\bhelmet[-_\s]?cleaner\b/i.test(combined)) return hasCanonical("helmet-cleaners", "chain-care");
+    return hasCanonical("helmet-accessories");
+  }
+
+  // Gadgets / Action Cameras / Camera Accessories / Phone Holders
+  const isCameraOrGadgetCat =
+    s === "gadgets" ||
+    /\b(action[-_\s]?camera|camera[-_\s]?accessor|phone[-_\s]?holder|mobile[-_\s]?holder|smart[-_\s]?display)\b/i.test(
+      combined
+    ) || ancestorSlugs.includes("gadgets");
+  if (isCameraOrGadgetCat) {
+    if (hasCanonical("merchandise") && !hasCanonical("gadgets", "action-cameras", "camera-accessories", "bike-phone-holders")) {
+      return false;
+    }
+    return hasCanonical("gadgets", "action-cameras", "camera-accessories", "bike-phone-holders", "communicators", "bluetooth-intercoms");
+  }
+
+  // Apparel / Gear categories (never let luggage, helmets, or casual T-shirts leak in)
+  const isGearCat =
+    s === "riding-gear" ||
+    /\b(riding[-_\s]?jacket|touring[-_\s]?jacket|racing[-_\s]?suit|riding[-_\s]?pant|touring[-_\s]?pant|sports[-_\s]?pant|riding[-_\s]?jean|riding[-_\s]?boot|touring[-_\s]?boot|riding[-_\s]?shoe|riding[-_\s]?glove|touring[-_\s]?glove|gauntlet|short[-_\s]?glove|base[-_\s]?layer|knee[-_\s]?guard|protector[-_\s]?armour|motocross|touring[-_\s]?gear|monsoon[-_\s]?gear|rain[-_\s]?gear)\b/i.test(
+      combined
+    ) || ancestorSlugs.includes("riding-gear");
+  if (isGearCat) {
+    if (/\b(rynox|ls2|touring)?[-_\s]*gloves?\b/i.test(combined)) {
+      return hasCanonical("riding-gloves", "full-gauntlet-gloves", "semi-gauntlet-gloves", "short-motorbike-gloves");
+    }
+    if (/\b(boot|shoe)s?\b/i.test(combined)) {
+      return hasCanonical("motorcycle-riding-boots", "short-biking-boots", "sports-riding-shoes", "off-road-riding-boots");
+    }
+    if (/\b(jacket|suit)s?\b/i.test(combined)) {
+      const isArmourProduct =
+        /\b(chest\s*guards?|chest\s*protectors?|back\s*protectors?|spine\s*protectors?|armour\s*inserts?|armor\s*inserts?|elbow\s*guards?|bionic|knee\s*guards?|knee\s*protectors?|hip\s*protectors?|shoulder\s*protectors?)\b/i.test(
+          pName
+        ) && !/\b(jackets?|suits?)\b/i.test(pName);
+      if (isArmourProduct) return false;
+      return /\bjackets?\b/i.test(combined)
+        ? hasCanonical("riding-jackets")
+        : hasCanonical("racing-suits");
+    }
+    if (/\b(pant|jean)s?\b/i.test(combined)) {
+      return hasCanonical("riding-pants", "touring-pants", "motorcycle-riding-jeans");
+    }
+    if (/\bknee[-_\s]?guards?\b/i.test(combined)) {
+      return hasCanonical("knee-guards-bikers");
+    }
+    return hasCanonical("riding-gear", "touring-gear", "off-road-motocross-riding-gear", "monsoon-gear-for-riders", "riding-gear-for-women");
+  }
+
+  // Luggage subcategories (protect pure tank/tail/saddle bags from cross-leaking)
+  const isLuggageCat =
+    /\b(saddle[-_\s]?bags?|tail[-_\s]?bags?|tank[-_\s]?bags?|top[-_\s]?box(?:es)?|crash[-_\s]?bar[-_\s]?bags?|thigh[-_\s]?bags?|hydration[-_\s]?bags?|other[-_\s]?luggage)\b/i.test(
+      combined
+    ) || ancestorSlugs.includes("motorcycle-bags-bike-luggage");
+  if (isLuggageCat) {
+    if (!hasCanonical("motorcycle-bags-bike-luggage", ...CATEGORY_DOMAIN_GROUPS.LUGGAGE)) return false;
+    const isComboContainer = /\bsaddle[-_\s]?bags?.*tank[-_\s]?bags?.*tail[-_\s]?bags?/i.test(combined);
+    if (!isComboContainer) {
+      if (/\btail[-_\s]?bags?\b/i.test(combined) && !hasCanonical("motorcycle-tail-bags")) return false;
+      if (/\btank[-_\s]?bags?\b/i.test(combined) && !hasCanonical("tank-bags-bikes")) return false;
+      if (/\bsaddle[-_\s]?bags?\b/i.test(combined) && !hasCanonical("saddle-bags-bikes")) return false;
+    }
+    return true;
+  }
+
+  // Merchandise categories (t-shirts, hoodies, keychains)
+  if (/\b(t[-_\s]?shirt|hoodie|key[-_\s]?chain|merchandise)\b/i.test(combined)) {
+    return hasCanonical("merchandise");
+  }
+
+  // Exhausts / Spares
+  if (/\b(exhaust|sprocket|spark[-_\s]?plug|air[-_\s]?filter|brake[-_\s]?pad)\b/i.test(combined)) {
+    return hasCanonical("exhausts", "spares", "chain-sprocket-kits", "iridium-spark-plugs", "performance-air-filters", "brake-pads");
+  }
+
+  // Brand-new Admin custom categories or accessories sub-categories (e.g. paddocks, seating, custom collections)
+  if (ancestorSlugs.length > 0) {
+    const hasMatchingAncestor = ancestorSlugs.some((a) => {
+      if (canonicalSet.has(a)) return true;
+      const aliases = CATEGORY_ALIAS_MAP[a] || [];
+      return aliases.some((al) => canonicalSet.has(al));
+    });
+    if (hasMatchingAncestor) return true;
+    // Allow standalone accessories subcategories only when product is an accessory
+    if (ancestorSlugs.includes("motorcycle-accessories-online")) {
+      return hasCanonical("motorcycle-accessories-online", "crash-bar-bags", "bike-covers", "rally-tower", "performance-parts");
+    }
+    return false;
+  }
+
+  return true;
+}
+
+/**
+ * Resolves `categoryIds` (stringified MongoDB CategoryModel._id values) for a list of category slugs.
+ */
+export function buildCategoryIdsForSlugs(
+  slugs: string[],
+  dbCategories: CategoryDocLike[] = []
+): string[] {
+  if (!Array.isArray(slugs) || slugs.length === 0 || dbCategories.length === 0) return [];
+  const idx = buildDbCategoryIndex(dbCategories);
+  const idSet = new Set<string>();
+  for (const raw of slugs) {
+    const clean = String(raw || "").replace(/\.html$/i, "").toLowerCase().trim();
+    if (!clean) continue;
+    if (/^[0-9a-f]{24}$/i.test(clean) && idx.activeById.has(String(raw).trim())) {
+      idSet.add(String(raw).trim());
+      continue;
+    }
+    const direct = idx.activeBySlug.get(clean)?.[0];
+    if (direct?._id) {
+      idSet.add(String(direct._id));
+      continue;
+    }
+    const aliases = CATEGORY_ALIAS_MAP[clean] || [];
+    for (const al of aliases) {
+      const match = idx.activeBySlug.get(al.toLowerCase())?.[0];
+      if (match?._id) {
+        idSet.add(String(match._id));
+        break;
+      }
+    }
+  }
+  return Array.from(idSet);
+}
+
+/**
+ * Single source of truth for resolving product categories against live MongoDB `CategoryModel`
+ * documents while preserving domain anti-corruption guards.
+ *
+ * - Keeps canonical parent/root slugs first so existing card/PDP ordering stays stable.
+ * - Preserves matched active leaf subcategories (e.g. `axor-apex-dual-visor-full-face-helmets`).
+ * - Skips root wrapper segments (`Root Test 01`, `Default Category`), price-SEO slugs, and `isDeleted` categories.
+ * - When `requireParentAlreadyPresent` is true (additive backfill mode), only appends missing leaf
+ *   categories whose parent is already present in `existingCategorySlugs` (protecting manual Admin moves).
+ */
+export function resolveCategoriesWithDb(params: {
+  name?: string;
+  magentoCategories?: string;
+  explicitCategorySlugs?: string[];
+  existingCategorySlugs?: string[];
+  dbCategories?: CategoryDocLike[];
+  requireParentAlreadyPresent?: boolean;
+}): {
+  categorySlugs: string[];
+  categoryIds: string[];
+  addedLeafSlugs: string[];
+  skippedDeletedSlugs: string[];
+  skippedConflictSlugs: string[];
+} {
+  const dbCategories = Array.isArray(params.dbCategories) ? params.dbCategories : [];
+  const idx = buildDbCategoryIndex(dbCategories);
+  const skippedDeletedSlugs: string[] = [];
+  const skippedConflictSlugs: string[] = [];
+  const addedLeafSlugs: string[] = [];
+
+  // 1. Explicit slug selection (Admin UI or CSV `category_slugs` column) is honored directly
+  if (Array.isArray(params.explicitCategorySlugs) && params.explicitCategorySlugs.length > 0) {
+    const resolvedSlugs: string[] = [];
+    const seen = new Set<string>();
+    const resolvedIds = new Set<string>();
+
+    for (const rawEntry of params.explicitCategorySlugs) {
+      const trimmed = String(rawEntry || "").trim();
+      if (!trimmed) continue;
+      if (/^[0-9a-f]{24}$/i.test(trimmed) && idx.activeById.has(trimmed)) {
+        const doc = idx.activeById.get(trimmed)!;
+        const slug = typeof doc.slug === "string" ? doc.slug.toLowerCase().trim() : "";
+        resolvedIds.add(String(doc._id));
+        if (slug && !seen.has(slug)) {
+          seen.add(slug);
+          resolvedSlugs.push(slug);
+        }
+        continue;
+      }
+      const clean = trimmed.replace(/\.html$/i, "").toLowerCase();
+      if (!seen.has(clean)) {
+        seen.add(clean);
+        resolvedSlugs.push(clean);
+      }
+      const doc = idx.activeBySlug.get(clean)?.[0];
+      if (doc?._id) {
+        resolvedIds.add(String(doc._id));
+      }
+    }
+
+    for (const id of buildCategoryIdsForSlugs(resolvedSlugs, dbCategories)) {
+      resolvedIds.add(id);
+    }
+
+    return {
+      categorySlugs: resolvedSlugs,
+      categoryIds: Array.from(resolvedIds),
+      addedLeafSlugs,
+      skippedDeletedSlugs,
+      skippedConflictSlugs,
+    };
+  }
+
+  // 2. Compute authoritative canonical domain slugs (anti-corruption baseline)
+  const canonicalSlugs = resolveCanonicalCategorySlugs({
+    name: params.name || "",
+    magentoCategories: params.magentoCategories || "",
+  }).filter((slug) => {
+    const clean = slug.toLowerCase().trim();
+    if (idx.deletedSlugs.has(clean)) {
+      if (!skippedDeletedSlugs.includes(clean)) skippedDeletedSlugs.push(clean);
+      return false;
+    }
+    return true;
+  });
+  const canonicalSet = new Set(canonicalSlugs.map((s) => s.toLowerCase().trim()));
+  const existingSet = new Set(
+    (params.existingCategorySlugs || []).map((s) => String(s || "").toLowerCase().trim()).filter(Boolean)
+  );
+
+  const hasExistingEquivalent = (candidate: string): boolean => {
+    const c = candidate.toLowerCase().trim();
+    if (!c) return false;
+    if (existingSet.has(c)) return true;
+    const aliases = CATEGORY_ALIAS_MAP[c] || [];
+    if (aliases.some((a) => existingSet.has(a.toLowerCase()))) return true;
+    for (const existing of existingSet) {
+      if ((CATEGORY_ALIAS_MAP[existing] || []).some((a) => a.toLowerCase() === c)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const finalSlugs: string[] = params.requireParentAlreadyPresent
+    ? [...new Set((params.existingCategorySlugs || []).map((s) => String(s || "").trim()).filter(Boolean))]
+    : [...canonicalSlugs];
+  const finalSlugSet = new Set(finalSlugs.map((s) => s.toLowerCase()));
+
+  // 3. Walk Magento category paths against live CategoryModel to preserve valid leaf subcategories
+  const mc = typeof params.magentoCategories === "string" ? params.magentoCategories : "";
+  if (mc && dbCategories.length > 0) {
+    const paths = mc.split(",").map((p) => p.trim()).filter(Boolean);
+    for (const rawPath of paths) {
+      const protectedPath = rawPath.replace(/\\+\//g, "##ESCAPED_SLASH##");
+      const segments = protectedPath
+        .split("/")
+        .map((s) => s.replace(/##ESCAPED_SLASH##/g, " / ").replace(/\s+/g, " ").trim())
+        .filter(Boolean);
+
+      const parentKeys = new Set<string>();
+      const pathMatchedSlugs: string[] = [];
+
+      for (const seg of segments) {
+        if (isRootWrapperSegment(seg)) continue;
+        const segSlug = toCategorySlugLocal(seg);
+        const segNorm = normalizeCategoryNameKey(seg);
+        if (!segSlug || isPriceSeoCategorySlug(segSlug) || isPriceSeoCategorySlug(seg)) continue;
+
+        if (idx.deletedSlugs.has(segSlug)) {
+          if (!skippedDeletedSlugs.includes(segSlug)) skippedDeletedSlugs.push(segSlug);
+          continue;
+        }
+
+        // Try direct DB match (exact slug -> normalized name -> singular/plural -> legacy alias lookup)
+        let matchedDoc =
+          pickBestCategoryCandidate(idx.activeBySlug.get(segSlug), parentKeys, idx) ||
+          pickBestCategoryCandidate(idx.activeByNormName.get(segNorm), parentKeys, idx);
+
+        if (!matchedDoc) {
+          const altSlug = segSlug.endsWith("s") && !segSlug.endsWith("ss")
+            ? segSlug.slice(0, -1)
+            : `${segSlug}s`;
+          matchedDoc = pickBestCategoryCandidate(idx.activeBySlug.get(altSlug), parentKeys, idx);
+        }
+
+        if (!matchedDoc) {
+          const mappedSlug =
+            MAGENTO_PATH_TO_NAVBAR_SLUG[seg.toLowerCase()] ||
+            MAGENTO_PATH_TO_NAVBAR_SLUG[segSlug] ||
+            (NAVBAR_TO_DB_SLUG_MAP[segSlug] ? segSlug : null);
+          if (mappedSlug) {
+            matchedDoc = pickBestCategoryCandidate(idx.activeBySlug.get(mappedSlug), parentKeys, idx);
+            if (!matchedDoc) {
+              parentKeys.add(mappedSlug);
+              pathMatchedSlugs.push(mappedSlug);
+            }
+          }
+        }
+
+        if (!matchedDoc || !matchedDoc.slug) continue;
+
+        const docSlug = matchedDoc.slug.replace(/\.html$/i, "").toLowerCase().trim();
+        if (!docSlug || isPriceSeoCategorySlug(docSlug)) continue;
+        if (idx.deletedSlugs.has(docSlug)) {
+          if (!skippedDeletedSlugs.includes(docSlug)) skippedDeletedSlugs.push(docSlug);
+          continue;
+        }
+
+        const dbAncestors = getAncestorSlugsFromDb(matchedDoc, idx);
+        const mappedParent = LEAF_TO_PARENT_MAP[docSlug];
+        const allAncestors = Array.from(
+          new Set([
+            ...dbAncestors,
+            ...pathMatchedSlugs,
+            ...(mappedParent ? [mappedParent] : []),
+          ])
+        ).filter((a) => a !== docSlug);
+
+        // Domain consistency check against authoritative product nature
+        const allowed = isDomainCompatibleLeafCategory({
+          slug: docSlug,
+          name: matchedDoc.name || seg,
+          ancestorSlugs: allAncestors,
+          canonicalSet,
+          productName: params.name || "",
+        });
+
+        // Update path parent chain even when checking deeper segments
+        if (matchedDoc._id) parentKeys.add(String(matchedDoc._id));
+        parentKeys.add(docSlug);
+        pathMatchedSlugs.push(docSlug);
+
+        if (!allowed) continue;
+
+        // Avoid polluting categorySlugs with redundant alias duplicates of a canonical slug already present
+        // (e.g. don't append "full-face-helmet" when "full-face-helmets" is already in finalSlugSet),
+        // ONLY when querying `docSlug` itself via buildSearchSlugs(docSlug) maps back to that existing slug.
+        // Distinct subcategories (e.g. "premium-full-face-helmets", "rynox-riding-jacket") must be kept!
+        const docAliases = (CATEGORY_ALIAS_MAP[docSlug] || []).map((a) => a.toLowerCase());
+        const docSingular =
+          docSlug.endsWith("s") && !docSlug.endsWith("ss") ? docSlug.slice(0, -1) : docSlug;
+        const docPlural = docSlug.endsWith("s") ? docSlug : `${docSlug}s`;
+        const hasCanonicalPeer =
+          !finalSlugSet.has(docSlug) &&
+          (finalSlugSet.has(docSingular) ||
+            finalSlugSet.has(docPlural) ||
+            docAliases.some((a) => finalSlugSet.has(a)));
+        if (hasCanonicalPeer) {
+          continue;
+        }
+
+        if (params.requireParentAlreadyPresent && !finalSlugSet.has(docSlug)) {
+          // Strict safety guard for additive backfill: only append missing leaf slug
+          // when at least one of its parent/ancestor slugs is ALREADY on the product.
+          const hasMatchingParent =
+            allAncestors.length > 0 && allAncestors.some((anc) => hasExistingEquivalent(anc));
+          if (!hasMatchingParent) {
+            if (!skippedConflictSlugs.includes(docSlug)) skippedConflictSlugs.push(docSlug);
+            continue;
+          }
+        }
+
+        if (!finalSlugSet.has(docSlug)) {
+          finalSlugSet.add(docSlug);
+          finalSlugs.push(docSlug);
+          addedLeafSlugs.push(docSlug);
+        }
+
+        if (!params.requireParentAlreadyPresent) {
+          for (const anc of dbAncestors) {
+            if (
+              anc &&
+              !idx.deletedSlugs.has(anc) &&
+              !isPriceSeoCategorySlug(anc) &&
+              !finalSlugSet.has(anc) &&
+              isDomainCompatibleLeafCategory({
+                slug: anc,
+                name: idx.activeBySlug.get(anc)?.[0]?.name || anc,
+                ancestorSlugs: [],
+                canonicalSet,
+                productName: params.name || "",
+              })
+            ) {
+              finalSlugSet.add(anc);
+              finalSlugs.push(anc);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    categorySlugs: finalSlugs,
+    categoryIds: buildCategoryIdsForSlugs(finalSlugs, dbCategories),
+    addedLeafSlugs,
+    skippedDeletedSlugs,
+    skippedConflictSlugs,
+  };
+}
+
+/**
+ * Formats human-readable category paths from real DB `categorySlugs` + `CategoryModel`
+ * (used by CSV export & storefront facets so they never lie with stale `magentoCategories`).
+ */
+export function formatCategoryPathsFromSlugs(
+  categorySlugs: string[] | undefined,
+  dbCategories: CategoryDocLike[] = []
+): string[] {
+  if (!Array.isArray(categorySlugs) || categorySlugs.length === 0) return [];
+  const idx = buildDbCategoryIndex(dbCategories);
+  const paths: string[] = [];
+  const seen = new Set<string>();
+
+  for (const rawSlug of categorySlugs) {
+    const clean = String(rawSlug || "").replace(/\.html$/i, "").toLowerCase().trim();
+    if (!clean || isPriceSeoCategorySlug(clean)) continue;
+    const doc = idx.activeBySlug.get(clean)?.[0];
+    if (!doc) {
+      const fallback = clean.replace(/-/g, " ").replace(/\b\w/g, (l) => l.toUpperCase());
+      if (!seen.has(fallback)) {
+        seen.add(fallback);
+        paths.push(fallback);
+      }
+      continue;
+    }
+
+    const parts: string[] = [];
+    const visited = new Set<string>();
+    let cur: CategoryDocLike | undefined = doc;
+    while (cur && cur.name && !visited.has(String(cur._id || cur.slug))) {
+      visited.add(String(cur._id || cur.slug));
+      parts.unshift(String(cur.name).trim());
+      const pid: string = cur.parentId ? String(cur.parentId).trim() : "";
+      if (!pid) break;
+      cur = idx.activeById.get(pid) || idx.activeBySlug.get(pid.toLowerCase())?.[0];
+    }
+
+    const formatted = parts.join("/");
+    if (formatted && !seen.has(formatted)) {
+      seen.add(formatted);
+      paths.push(formatted);
+    }
+  }
+
+  return paths;
+}
+
+/**
+ * Smart diff helper for CSV updates: returns true when the incoming CSV category cell
+ * is unchanged relative to the existing product (so editing price/qty in an exported CSV
+ * never accidentally overwrites Admin UI category curation, while genuinely edited CSV
+ * category values DO apply).
+ */
+export function shouldSkipUnchangedCsvCategories(params: {
+  incomingCategorySlugs?: string[];
+  incomingCategories?: string;
+  existing?: {
+    categorySlugs?: string[];
+    magentoCategories?: string;
+  } | null;
+}): boolean {
+  const { existing } = params;
+  if (!existing) return false;
+  const existingSlugs = normalizeCategorySlugList(existing.categorySlugs);
+  if (existingSlugs.length === 0) return false;
+
+  if (Array.isArray(params.incomingCategorySlugs) && params.incomingCategorySlugs.length > 0) {
+    const incomingSet = new Set(normalizeCategorySlugList(params.incomingCategorySlugs));
+    const existingSet = new Set(existingSlugs);
+    if (incomingSet.size === existingSet.size && [...incomingSet].every((s) => existingSet.has(s))) {
+      return true;
+    }
+    return false;
+  }
+
+  if (params.incomingCategories && existing.magentoCategories) {
+    return (
+      normalizeCategoryPathCompareString(params.incomingCategories) ===
+      normalizeCategoryPathCompareString(existing.magentoCategories)
+    );
+  }
+
+  return false;
 }

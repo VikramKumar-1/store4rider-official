@@ -565,3 +565,270 @@ describe("ProductValidator Category Query Isolation & Rally Tower Alias", () => 
     expect(aliases).not.toContain("modular-helmets");
   });
 });
+
+describe("DB-Backed Category Resolution, Bluetooth Helmets & Price-SEO Aliases", () => {
+  const CAT_HELMETS_ID = "6aa000000000000000000001";
+  const CAT_FF_ID = "6aa000000000000000000002";
+  const CAT_APEX_ID = "6aa000000000000000000003";
+  const CAT_CUSTOM_ID = "6aa000000000000000000004";
+  const CAT_DELETED_ID = "6aa000000000000000000005";
+  const CAT_MT_BLADE_ID = "6aa000000000000000000006";
+  const CAT_CAM_ACC_ID = "6aa000000000000000000007";
+  const CAT_ACTION_CAM_ID = "6aa000000000000000000008";
+  const CAT_GADGETS_ID = "6aa000000000000000000009";
+  const CAT_MERCH_ID = "6aa000000000000000000010";
+  const CAT_PRICE_ID = "6aa000000000000000000011";
+  const CAT_RG_ID = "6aa000000000000000000012";
+  const CAT_ACC_ID = "6aa000000000000000000013";
+  const CAT_PROT_RG_ID = "6aa000000000000000000014";
+  const CAT_PROT_ACC_ID = "6aa000000000000000000015";
+
+  const mockDbCats = [
+    { _id: CAT_HELMETS_ID, name: "Motorcycle Helmets", slug: "motorcycle-helmets" },
+    { _id: CAT_FF_ID, name: "Full Face Helmets", slug: "full-face-helmets", parentId: CAT_HELMETS_ID },
+    { _id: CAT_APEX_ID, name: "Axor Apex Dual Visor Full Face Helmets", slug: "axor-apex-dual-visor-full-face-helmets", parentId: CAT_FF_ID },
+    { _id: CAT_CUSTOM_ID, name: "Axor Apex Limited 2027", slug: "axor-apex-limited-2027", parentId: CAT_FF_ID },
+    { _id: CAT_DELETED_ID, name: "Old Discontinued Apex", slug: "old-discontinued-apex", parentId: CAT_FF_ID, isDeleted: true },
+    { _id: CAT_MT_BLADE_ID, name: "MT Blade 2 Helmets", slug: "mt-blade-2-helmets", parentId: CAT_FF_ID },
+    { _id: CAT_GADGETS_ID, name: "Gadgets", slug: "gadgets" },
+    { _id: CAT_ACTION_CAM_ID, name: "Action Cameras", slug: "action-cameras", parentId: CAT_GADGETS_ID },
+    { _id: CAT_CAM_ACC_ID, name: "Camera Accessories", slug: "camera-accessories", parentId: CAT_ACTION_CAM_ID },
+    { _id: CAT_MERCH_ID, name: "Merchandise", slug: "merchandise" },
+    { _id: CAT_PRICE_ID, name: "Helmets Between Rs.5000-6000", slug: "helmets-between-rs-5000-6000", parentId: CAT_FF_ID },
+    { _id: CAT_RG_ID, name: "Riding Gear", slug: "riding-gear" },
+    { _id: CAT_ACC_ID, name: "Motorcycle Accessories", slug: "motorcycle-accessories-online" },
+    { _id: CAT_PROT_RG_ID, name: "Protectors", slug: "protectors-armour", parentId: CAT_RG_ID },
+    { _id: CAT_PROT_ACC_ID, name: "Protectors", slug: "bike-protectors", parentId: CAT_ACC_ID },
+  ];
+
+  it("preserves Axor Apex leaf slug, newly created Admin categories, and categoryIds while skipping Root Test 01, price-SEO, and deleted categories", async () => {
+    const { resolveCategoriesWithDb } = await import("../product.category-constants");
+    const res = resolveCategoriesWithDb({
+      name: "Axor Apex Turbine Gloss Full Face Helmet",
+      magentoCategories:
+        "Root Test 01/Motorcycle Helmets/Full Face Helmet/Axor Apex Dual Visor Full Face Helmets," +
+        "Root Test 01/Motorcycle Helmets/Full Face Helmet/Axor Apex Limited 2027," +
+        "Root Test 01/Motorcycle Helmets/Full Face Helmet/Old Discontinued Apex," +
+        "Root Test 01/Motorcycle Helmets/Full Face Helmet/Helmets Between Rs.5000-6000",
+      dbCategories: mockDbCats,
+    });
+
+    expect(res.categorySlugs).toContain("full-face-helmets");
+    expect(res.categorySlugs).toContain("motorcycle-helmets");
+    expect(res.categorySlugs).toContain("axor-apex-dual-visor-full-face-helmets");
+    expect(res.categorySlugs).toContain("axor-apex-limited-2027");
+    expect(res.categorySlugs).not.toContain("helmets-between-rs-5000-6000");
+    expect(res.categorySlugs).not.toContain("old-discontinued-apex");
+    expect(res.categoryIds).toContain(CAT_APEX_ID);
+    expect(res.categoryIds).toContain(CAT_CUSTOM_ID);
+    expect(res.categoryIds).not.toContain(CAT_DELETED_ID);
+    expect(res.skippedDeletedSlugs).toContain("old-discontinued-apex");
+  });
+
+  it("keeps domain anti-corruption guards active for dirty CSV rows while allowing Smart Bluetooth Helmets", async () => {
+    const { resolveCategoriesWithDb } = await import("../product.category-constants");
+
+    const visorRes = resolveCategoriesWithDb({
+      name: "MT helmet visor for MT Mugello, Thunder3, Blade V12 Clear",
+      magentoCategories: "Root Test 01/MT Blade 2 Helmets",
+      dbCategories: mockDbCats,
+    });
+    expect(visorRes.categorySlugs).toContain("helmet-accessories");
+    expect(visorRes.categorySlugs).not.toContain("mt-blade-2-helmets");
+
+    const tshirtRes = resolveCategoriesWithDb({
+      name: "Beast T-Shirt",
+      magentoCategories: "Root Test 01/Gadgets/Action Cameras/Camera Accessories",
+      dbCategories: mockDbCats,
+    });
+    expect(tshirtRes.categorySlugs).toContain("merchandise");
+    expect(tshirtRes.categorySlugs).not.toContain("gadgets");
+    expect(tshirtRes.categorySlugs).not.toContain("action-cameras");
+    expect(tshirtRes.categorySlugs).not.toContain("camera-accessories");
+
+    const btHelmetRes = resolveCategoriesWithDb({
+      name: "Axor X Altor Apex Smart Bluetooth Helmet",
+      magentoCategories:
+        "Root Test 01/Motorcycle Helmets/Full Face Helmet/Axor Apex Dual Visor Full Face Helmets",
+      dbCategories: mockDbCats,
+    });
+    expect(btHelmetRes.categorySlugs).toContain("motorcycle-helmets");
+    expect(btHelmetRes.categorySlugs).toContain("full-face-helmets");
+    expect(btHelmetRes.categorySlugs).toContain("axor-apex-dual-visor-full-face-helmets");
+
+    const distinctTierRes = resolveCategoriesWithDb({
+      name: "SMK Titan Carbon Fiber Gloss Helmet",
+      magentoCategories:
+        "Root Test 01/Motorcycle Helmets/Full Face Helmet/Premium Full Face Helmets",
+      dbCategories: [
+        ...mockDbCats,
+        {
+          _id: "6aa000000000000000000099",
+          name: "Premium Full Face Helmets",
+          slug: "premium-full-face-helmets",
+          parentId: CAT_FF_ID,
+        },
+      ],
+    });
+    expect(distinctTierRes.categorySlugs).toContain("full-face-helmets");
+    expect(distinctTierRes.categorySlugs).toContain("premium-full-face-helmets");
+  });
+
+  it("disambiguates duplicate category names by path parentId", async () => {
+    const { resolveCategoriesWithDb } = await import("../product.category-constants");
+    const bikeGuard = resolveCategoriesWithDb({
+      name: "Headlight Protector for Royal Enfield Himalayan",
+      magentoCategories: "Root Test 01/Motorcycle Accessories/Protectors",
+      dbCategories: mockDbCats,
+    });
+    expect(bikeGuard.categorySlugs).toContain("bike-protectors");
+    expect(bikeGuard.categorySlugs).not.toContain("protectors-armour");
+  });
+
+  it("protects Admin-moved products during additive backfill via requireParentAlreadyPresent", async () => {
+    const { resolveCategoriesWithDb } = await import("../product.category-constants");
+
+    const apexBackfill = resolveCategoriesWithDb({
+      name: "Axor Apex Turbine Gloss Full Face Helmet",
+      magentoCategories:
+        "Root Test 01/Motorcycle Helmets/Full Face Helmet/Axor Apex Dual Visor Full Face Helmets",
+      existingCategorySlugs: ["full-face-helmets", "motorcycle-helmets"],
+      dbCategories: mockDbCats,
+      requireParentAlreadyPresent: true,
+    });
+    expect(apexBackfill.addedLeafSlugs).toEqual(["axor-apex-dual-visor-full-face-helmets"]);
+    expect(apexBackfill.categorySlugs).toEqual([
+      "full-face-helmets",
+      "motorcycle-helmets",
+      "axor-apex-dual-visor-full-face-helmets",
+    ]);
+
+    const adminMovedBackfill = resolveCategoriesWithDb({
+      name: "Beast T-Shirt",
+      magentoCategories: "Root Test 01/Gadgets/Action Cameras/Camera Accessories",
+      existingCategorySlugs: ["merchandise"],
+      dbCategories: mockDbCats,
+      requireParentAlreadyPresent: true,
+    });
+    expect(adminMovedBackfill.addedLeafSlugs).toEqual([]);
+    expect(adminMovedBackfill.categorySlugs).toEqual(["merchandise"]);
+
+    const tankBagRes = resolveCategoriesWithDb({
+      name: "BBG Tank Bag",
+      magentoCategories:
+        "Root Test 01/Motorcycle Bags \\/ Bike Luggage/Tank Bags for bike,Root Test 01/Motorcycle Bags \\/ Bike Luggage/Motorcycle Tail Bags",
+      existingCategorySlugs: ["tank-bags-bikes", "motorcycle-bags-bike-luggage"],
+      dbCategories: [
+        ...mockDbCats,
+        { _id: "6aa000000000000000000101", name: "Motorcycle Bags / Bike Luggage", slug: "motorcycle-bags-bike-luggage" },
+        { _id: "6aa000000000000000000102", name: "Tank Bags for bike", slug: "tank-bags-bikes", parentId: "6aa000000000000000000101" },
+        { _id: "6aa000000000000000000103", name: "Motorcycle Tail Bags", slug: "motorcycle-tail-bags", parentId: "6aa000000000000000000101" },
+      ],
+      requireParentAlreadyPresent: true,
+    });
+    expect(tankBagRes.categorySlugs).not.toContain("motorcycle-tail-bags");
+
+    const chestGuardRes = resolveCategoriesWithDb({
+      name: "BBG Double Chest Guards",
+      magentoCategories:
+        "Root Test 01/Riding Gear/Riding Jackets | Bike Jackets/Protectors \\/ Armour,Root Test 01/Riding Gear/Racing Suits",
+      existingCategorySlugs: ["protectors-armour", "riding-gear"],
+      dbCategories: [
+        ...mockDbCats,
+        { _id: "6aa000000000000000000104", name: "Riding Jackets", slug: "riding-jackets", parentId: CAT_RG_ID },
+        { _id: "6aa000000000000000000106", name: "Racing Suits", slug: "racing-suits", parentId: CAT_RG_ID },
+      ],
+      requireParentAlreadyPresent: true,
+    });
+    expect(chestGuardRes.categorySlugs).not.toContain("riding-jackets");
+    expect(chestGuardRes.categorySlugs).not.toContain("racing-suits");
+
+    const axorStreetBackfill = resolveCategoriesWithDb({
+      name: "Axor Street Solid Gloss Helmet",
+      magentoCategories: "Root Test 01/Axor Street Helmets",
+      existingCategorySlugs: ["motorcycle-helmets", "full-face-helmets"],
+      dbCategories: [
+        ...mockDbCats,
+        { _id: "6aa000000000000000000105", name: "Axor Street Helmets", slug: "axor-street-helmets" },
+      ],
+      requireParentAlreadyPresent: true,
+    });
+    expect(axorStreetBackfill.addedLeafSlugs).toEqual(["axor-street-helmets"]);
+  });
+
+  it("allows Smart Bluetooth Helmets on helmet pages while still excluding intercoms & headsets", async () => {
+    const { buildCategoryExclusionConditions } = await import("../product.category-constants");
+
+    for (const slug of ["full-face-helmets", "helmets", "modular-helmets"]) {
+      const conds = buildCategoryExclusionConditions(slug);
+      const nameConds = conds.filter((c: any) => c.name?.$not);
+      expect(nameConds.some((c: any) => c.name.$not.test("Axor X Altor Apex Smart Bluetooth Helmet"))).toBe(false);
+      expect(nameConds.some((c: any) => c.name.$not.test("BluArmor C50 Pro Bluetooth Communicator"))).toBe(true);
+      expect(nameConds.some((c: any) => c.name.$not.test("SMK A2 helmet Bluetooth Headset"))).toBe(true);
+    }
+  });
+
+  it("resolves all CSV price-SEO parent slugs via buildSearchSlugs and formats truthful paths", async () => {
+    const { buildSearchSlugs, formatCategoryPathsFromSlugs, parsePriceSeoCategory } = await import(
+      "../product.category-constants"
+    );
+
+    const cases: Array<[string, string]> = [
+      ["motorcycle-riding-jackets-between-rs-6000-8000", "riding-jackets"],
+      ["bike-gloves-below-rs-3000", "riding-gloves"],
+      ["short-biker-gloves-between-rs-3000-4000", "short-motorbike-gloves"],
+      ["short-biking-gloves-between-rs-4000-5000", "short-motorbike-gloves"],
+      ["full-gauntlet-riding-gloves-between-rs-3000-4000", "full-gauntlet-gloves"],
+    ];
+    for (const [seoSlug, expectedParent] of cases) {
+      const parsed = parsePriceSeoCategory(seoSlug);
+      expect(parsed).not.toBeNull();
+      expect(buildSearchSlugs(parsed!.parentSlug)).toContain(expectedParent);
+    }
+
+    const formatted = formatCategoryPathsFromSlugs(
+      ["full-face-helmets", "axor-apex-dual-visor-full-face-helmets", "helmets-between-rs-5000-6000"],
+      mockDbCats
+    );
+    expect(formatted).toContain("Motorcycle Helmets/Full Face Helmets/Axor Apex Dual Visor Full Face Helmets");
+    expect(formatted.some((p) => /5000-6000/i.test(p))).toBe(false);
+  });
+
+  it("smart-diffs CSV categories so unchanged cells never overwrite Admin edits while edited CSV values apply", async () => {
+    const { shouldSkipUnchangedCsvCategories } = await import("../product.category-constants");
+
+    expect(
+      shouldSkipUnchangedCsvCategories({
+        incomingCategorySlugs: ["motorcycle-helmets", "full-face-helmets"],
+        existing: { categorySlugs: ["full-face-helmets", "motorcycle-helmets"] },
+      })
+    ).toBe(true);
+
+    expect(
+      shouldSkipUnchangedCsvCategories({
+        incomingCategorySlugs: ["full-face-helmets", "axor-apex-dual-visor-full-face-helmets"],
+        existing: { categorySlugs: ["full-face-helmets", "motorcycle-helmets"] },
+      })
+    ).toBe(false);
+
+    expect(
+      shouldSkipUnchangedCsvCategories({
+        incomingCategories: "Root Test 01/Gadgets/Action Cameras/Camera Accessories",
+        existing: {
+          categorySlugs: ["merchandise"],
+          magentoCategories: "Root Test 01/Gadgets/Action Cameras/Camera Accessories",
+        },
+      })
+    ).toBe(true);
+
+    expect(
+      shouldSkipUnchangedCsvCategories({
+        incomingCategories: "Root Test 01/Merchandise",
+        existing: {
+          categorySlugs: ["action-cameras"],
+          magentoCategories: "Root Test 01/Gadgets/Action Cameras/Camera Accessories",
+        },
+      })
+    ).toBe(false);
+  });
+});

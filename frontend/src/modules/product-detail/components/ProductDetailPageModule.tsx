@@ -4,7 +4,11 @@ import { useParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, type ReactNode } from "react";
 import { useProductBySlug, useProductKit, useProductUpsell, useProductCrossSell, useProductReviews, IBackendProduct } from "@/core/hooks/useProducts";
 import { useCategoryTree } from "@/core/hooks/useCategories";
-import { CATEGORY_SPEC_ALIAS_MAP } from "@/core/utils/navCategories";
+import {
+  CATEGORY_SPEC_ALIAS_MAP,
+  isLegacyNonMenuCategory,
+  LEGACY_BREADCRUMB_ROLLUP_MAP,
+} from "@/core/utils/navCategories";
 import {
   extractVariantSecondaryOption,
   isMeaningfulVariantValue,
@@ -107,9 +111,16 @@ const extractCategoryInfo = (
 
   const categorySlugs = (product as any).categorySlugs;
   if (categorySlugs && Array.isArray(categorySlugs) && categorySlugs.length > 0) {
-    if (categorySlugs.length >= 2) {
-      const leafSlug = categorySlugs[0];
-      const parentSlug = categorySlugs[1];
+    const preferredSlugs = categorySlugs.filter(
+      (s: string) =>
+        s &&
+        !isLegacyNonMenuCategory(s) &&
+        !LEGACY_BREADCRUMB_ROLLUP_MAP[String(s).toLowerCase().trim()]
+    );
+    const activeList = preferredSlugs.length > 0 ? preferredSlugs : categorySlugs;
+    if (activeList.length >= 2) {
+      const leafSlug = activeList[0];
+      const parentSlug = activeList[1];
       if (!subCategoryName) {
         subCategorySlug = `${parentSlug}/${leafSlug}`;
         subCategoryName = leafSlug.replace(/-/g, " ").toUpperCase();
@@ -120,8 +131,8 @@ const extractCategoryInfo = (
       }
     } else {
       const norm = categoryName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
-      const matched = categorySlugs.find((s: string) => s === norm || s.includes(norm) || norm.includes(s));
-      categorySlug = matched || categorySlugs[categorySlugs.length - 1];
+      const matched = activeList.find((s: string) => s === norm || s.includes(norm) || norm.includes(s));
+      categorySlug = matched || activeList[activeList.length - 1];
       if (categoryName === "GEAR") {
         categoryName = categorySlug.replace(/-/g, " ").toUpperCase();
       }

@@ -226,26 +226,36 @@ export class CouponService {
             }
           }
 
-          // Canonical category slugs with leaf-to-parent propagation
-          try {
-            const canonicalSlugs = resolveCanonicalCategorySlugs(product as any);
-            for (const c of canonicalSlugs) {
-              const cLower = c.toLowerCase();
-              productCategories.add(cLower);
-              if (LEAF_TO_PARENT_MAP[cLower]) {
-                productCategories.add(LEAF_TO_PARENT_MAP[cLower].toLowerCase());
-              }
+          // Attached category IDs (stable ObjectId references)
+          if (Array.isArray((product as any).categoryIds)) {
+            for (const cid of (product as any).categoryIds) {
+              if (cid) productCategories.add(String(cid).trim().toLowerCase());
             }
-          } catch {}
+          }
 
-          // Legacy Magento category paths
-          if (product.magentoCategories && typeof product.magentoCategories === "string") {
-            const rawMag = product.magentoCategories.toLowerCase();
-            productCategories.add(rawMag);
-            const pathParts = rawMag.split(/[,/]/).map((p) => p.trim()).filter(Boolean);
-            for (const p of pathParts) {
-              productCategories.add(p);
-              productCategories.add(p.replace(/[^a-z0-9]+/g, "-"));
+          // Only fall back to legacy magentoCategories / heuristic slug guessing when product has no explicit categorySlugs
+          const hasAuthoritativeCategorySlugs =
+            Array.isArray(product.categorySlugs) && product.categorySlugs.length > 0;
+          if (!hasAuthoritativeCategorySlugs) {
+            try {
+              const canonicalSlugs = resolveCanonicalCategorySlugs(product as any);
+              for (const c of canonicalSlugs) {
+                const cLower = c.toLowerCase();
+                productCategories.add(cLower);
+                if (LEAF_TO_PARENT_MAP[cLower]) {
+                  productCategories.add(LEAF_TO_PARENT_MAP[cLower].toLowerCase());
+                }
+              }
+            } catch {}
+
+            if (product.magentoCategories && typeof product.magentoCategories === "string") {
+              const rawMag = product.magentoCategories.toLowerCase();
+              productCategories.add(rawMag);
+              const pathParts = rawMag.split(/[,/]/).map((p) => p.trim()).filter(Boolean);
+              for (const p of pathParts) {
+                productCategories.add(p);
+                productCategories.add(p.replace(/[^a-z0-9]+/g, "-"));
+              }
             }
           }
 

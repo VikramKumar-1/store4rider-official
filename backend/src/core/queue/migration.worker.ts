@@ -25,6 +25,9 @@ import {
 import { BrandMatchCandidate } from "../utils/brandQuery";
 import {
   buildSearchSlugs,
+  CategoryDocLike,
+  isPriceSeoCategorySlug,
+  isRootWrapperSegment,
   MAGENTO_PATH_TO_NAVBAR_SLUG,
 } from "../../modules/product/product.category-constants";
 
@@ -217,11 +220,12 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
       let parentId: string | null = null;
       let currentSlug = "";
       for (const p of parts) {
-        if (p === "Default Category" || p === "Root Catalog") continue;
-        if (isTestSegment(p)) break;
+        if (isRootWrapperSegment(p)) continue;
+        if (isTestSegment(p)) continue;
 
         const leafSlug = slugify(p);
-        if (!leafSlug || isTestSegment(leafSlug)) break;
+        if (!leafSlug || isRootWrapperSegment(leafSlug) || isTestSegment(leafSlug)) continue;
+        if (isPriceSeoCategorySlug(p) || isPriceSeoCategorySlug(leafSlug)) continue;
 
         currentSlug = currentSlug ? `${currentSlug}-${leafSlug}` : leafSlug;
         const mappedSegmentSlug = MAGENTO_PATH_TO_NAVBAR_SLUG[p.toLowerCase()];
@@ -258,6 +262,17 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
     }
   }
 
+  // Load active & deleted CategoryModel docs once so CSV resolution binds directly to MongoDB
+  let dbCategories: CategoryDocLike[] = [];
+  try {
+    dbCategories = (await CategoryModel.find({})
+      .select("_id name slug parentId isDeleted")
+      .lean()
+      .exec()) as CategoryDocLike[];
+  } catch {
+    dbCategories = [];
+  }
+
   // Pre-Scan: Collect all unique SKUs from CSV (including old_sku & parent_sku) to check DB
   const parentSkusFromChildren = Array.from(simples.values())
     .map((r: any) => getCol(r, ["parent_sku", "parentsku"]))
@@ -277,7 +292,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
   logger.info(`Job ${job.id}: Checking MongoDB for ${allCsvSkus.length} unique SKUs...`);
 
   const rootSelectFields =
-    "sku name basePrice specialPrice specialPriceFromDate specialPriceToDate images variants colorImages status qty stockStatus description shortDescription customSpecs categoryId categorySlugs magentoCategories brand brandId slug attributes configurableVariationLabels configurableVariations weight weightUnit length breadth height dimensionUnit allowBackorders isFreeShipping minCartQty maxCartQty taxClassName hsnCode relatedSkus upsellSkus crosssellSkus metaTitle metaKeywords metaDescription sizeChart gender countryOfManufacture attributeSetCode videoUrl googleProductCategory tags isFeatured showFeaturedBadge isBestSeller";
+    "sku name basePrice specialPrice specialPriceFromDate specialPriceToDate images variants colorImages status qty stockStatus description shortDescription customSpecs categoryId categorySlugs categoryIds hiddenCategorySlugs magentoCategories brand brandId slug attributes configurableVariationLabels configurableVariations weight weightUnit length breadth height dimensionUnit allowBackorders isFreeShipping minCartQty maxCartQty taxClassName hsnCode relatedSkus upsellSkus crosssellSkus metaTitle metaKeywords metaDescription sizeChart gender countryOfManufacture attributeSetCode videoUrl googleProductCategory tags isFeatured showFeaturedBadge isBestSeller";
 
   // 1. Existing root products in MongoDB (exact B-tree $in first, case-insensitive fallback for unmatched SKUs)
   const existingRoots = await ProductModel.find({ sku: { $in: allCsvSkus } })
@@ -340,7 +355,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
 
   // Helper to map a raw CSV row into standardized product attributes and presence metadata
   const mapRowToProduct = (row: any) => {
-    const mapped = mapCsvRowToProductData(row, formatImageUrl);
+    const mapped = mapCsvRowToProductData(row, formatImageUrl, dbCategories);
     if (mapped.brand) {
       const normalizedBrand = CSV_BRAND_ALIAS_MAP[mapped.brand.trim().toLowerCase()] || mapped.brand;
       const bSlug = slugify(normalizedBrand);
@@ -752,7 +767,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
         const existing = directExisting || oldSkuExisting;
 
         if (existing) {
-          const updateDoc = buildExistingProductUpdateDoc(p, existing);
+          const updateDoc = buildExistingProductUpdateDoc(p, existing, dbCategories);
           if (oldSkuExisting && !directExisting) {
             updateDoc.sku = p.sku;
           }
@@ -801,6 +816,8 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
           if (!newDoc.videoUrl) delete newDoc.videoUrl;
           if (!newDoc.googleProductCategory) delete newDoc.googleProductCategory;
           if (!newDoc.tags || newDoc.tags.length === 0) delete newDoc.tags;
+          if (!newDoc.categoryIds || newDoc.categoryIds.length === 0) delete newDoc.categoryIds;
+          if (!newDoc.hiddenCategorySlugs || newDoc.hiddenCategorySlugs.length === 0) delete newDoc.hiddenCategorySlugs;
           if (newDoc.isFeatured === undefined) delete newDoc.isFeatured;
           if (newDoc.showFeaturedBadge === undefined) delete newDoc.showFeaturedBadge;
           if (newDoc.isBestSeller === undefined) delete newDoc.isBestSeller;
@@ -850,14 +867,16 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
               p._present.hasStockStatus ||
               p._present.hasStatus ||
               p._present.hasBrand ||
-              p._present.hasCategories
+              p._present.hasCategories ||
+              p._present.hasCategorySlugs ||
+              p._present.hasHiddenCategorySlugs
             );
           })
           .map((p) => p.sku);
 
         if (indexableSkus.length > 0) {
           const syncedDocs = await ProductModel.find({ sku: { $in: indexableSkus } })
-            .select("name slug sku description categoryId basePrice specialPrice specialPriceFromDate specialPriceToDate categorySlugs brand status visibility stockStatus qty salesCount createdAt variants tags metaKeywords images attributes")
+            .select("name slug sku description categoryId basePrice specialPrice specialPriceFromDate specialPriceToDate categorySlugs categoryIds hiddenCategorySlugs brand status visibility stockStatus qty salesCount createdAt variants tags metaKeywords images attributes")
             .lean()
             .exec();
           if (syncedDocs.length > 0) {

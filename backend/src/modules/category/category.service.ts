@@ -157,13 +157,51 @@ export class CategoryService {
     if (!category) throw new NotFoundError("Category not found");
     await this.invalidateCache();
     if (previousCategory?.slug && category.slug && previousCategory.slug !== category.slug) {
+      const oldSlug = previousCategory.slug;
+      const newSlug = category.slug;
       const { UrlRedirectService } = await import("../url-redirect/url-redirect.service");
       await UrlRedirectService.recordSlugChange(
-        `/${previousCategory.slug}`,
-        `/${category.slug}`,
+        `/${oldSlug}`,
+        `/${newSlug}`,
         "auto_category",
         `Category "${category.name}" slug updated`
       );
+      // Propagate category slug rename to linked products so they never become orphaned
+      try {
+        const mongoose = (await import("mongoose")).default;
+        const { ProductModel } = await import("../product/product.model");
+        if (mongoose.connection?.readyState === 1 && typeof ProductModel?.updateMany === "function") {
+          await ProductModel.updateMany(
+            { categoryId: oldSlug },
+            { $set: { categoryId: newSlug } }
+          ).exec?.();
+          const replaceSlugInArrayField = async (field: "categorySlugs" | "hiddenCategorySlugs") => {
+            const docs = await ProductModel.find({ [field]: oldSlug })
+              .select(`_id ${field}`)
+              .lean()
+              .exec();
+            if (!Array.isArray(docs) || docs.length === 0) return;
+            const ops = docs.map((doc: any) => {
+              const current: string[] = Array.isArray(doc[field]) ? doc[field] : [];
+              const next = Array.from(new Set(current.map((s) => (s === oldSlug ? newSlug : s))));
+              return {
+                updateOne: {
+                  filter: { _id: doc._id },
+                  update: { $set: { [field]: next } },
+                },
+              };
+            });
+            await ProductModel.bulkWrite(ops, { ordered: false });
+          };
+          await Promise.all([
+            replaceSlugInArrayField("categorySlugs"),
+            replaceSlugInArrayField("hiddenCategorySlugs"),
+          ]);
+        }
+      } catch {
+        // Non-blocking in disconnected unit tests
+      }
+      await this.invalidateCache();
     }
     return category;
   }

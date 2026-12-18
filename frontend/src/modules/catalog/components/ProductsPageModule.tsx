@@ -10,7 +10,11 @@ import { CatalogModule } from "@/modules/catalog";
 import { CatalogProduct } from "@/modules/catalog/types/catalog.types";
 import { inferRichColorFromUrl, isValidCssSwatch, parseColorToBackground } from "@/core/utils/colorSwatchHelper";
 import { getProductThumbnailUrl, getPreferredInStockColor } from "@/core/utils/mediaUrlHelper";
-import { findCategoryNodeInTree } from "@/core/utils/navCategories";
+import {
+  findCategoryNodeInTree,
+  isLegacyNonMenuCategory,
+  LEGACY_BREADCRUMB_ROLLUP_MAP,
+} from "@/core/utils/navCategories";
 import {
   buildProductVariantHref,
   extractVariantAttrValue,
@@ -241,7 +245,15 @@ export const ProductsPageModule = ({
       cleanCat = pAny.category.name;
     } else if (pAny.categorySlugs && pAny.categorySlugs.length > 0) {
       const leafSlugs = pAny.categorySlugs.filter((s: string) => !BROAD_ROOT_SLUGS.has(s));
-      const chosenSlug = leafSlugs.length > 0 ? leafSlugs[leafSlugs.length - 1] : pAny.categorySlugs[0];
+      const canonicalLeafSlugs = leafSlugs.filter(
+        (s: string) => !isLegacyNonMenuCategory(s) && !LEGACY_BREADCRUMB_ROLLUP_MAP[String(s).toLowerCase().trim()]
+      );
+      const chosenSlug =
+        canonicalLeafSlugs.length > 0
+          ? canonicalLeafSlugs[canonicalLeafSlugs.length - 1]
+          : leafSlugs.length > 0
+          ? leafSlugs[leafSlugs.length - 1]
+          : pAny.categorySlugs[0];
       cleanCat = chosenSlug.replace(/-/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase());
     } else if (p.magentoCategories) {
       const parts = p.magentoCategories.split(/[\/,|]/).map((s: string) => s.trim()).filter((s: string) => s && !s.toLowerCase().includes("root test") && !s.toLowerCase().includes("default"));

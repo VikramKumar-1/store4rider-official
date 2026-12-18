@@ -182,4 +182,29 @@ describe("ProductService.bulkUpdateFromCsv - Partial CSV Protection", () => {
       null
     );
   });
+
+  it("supports explicit category_slugs and hidden_category_slugs columns in bulk CSV update", async () => {
+    const csv = [
+      "sku,category_slugs,hidden_category_slugs",
+      'AXOR-APEX-M,"full-face-helmets,motorcycle-helmets,axor-apex-dual-visor-full-face-helmets","touring-gear"',
+    ].join("\n");
+
+    const report = await ProductService.bulkUpdateFromCsv(csv);
+
+    expect(report.successCount).toBe(1);
+    expect(report.errorRows).toEqual([]);
+    expect(mockUpdateBySku).toHaveBeenCalledWith(
+      "AXOR-APEX-M",
+      {
+        categoryId: "full-face-helmets",
+        categorySlugs: [
+          "full-face-helmets",
+          "motorcycle-helmets",
+          "axor-apex-dual-visor-full-face-helmets",
+        ],
+        hiddenCategorySlugs: ["touring-gear"],
+      },
+      null
+    );
+  });
 });

@@ -38,9 +38,15 @@ import {
   buildOnSaleFilterCondition,
   buildPriceRangeFilterCondition,
   buildSearchSlugs,
+  CategoryDocLike,
   doesProductMatchCategoryFacet,
+  formatCategoryPathsFromSlugs,
+  isPriceSeoCategorySlug,
+  normalizeCategorySlugList,
   parsePriceSeoCategory,
+  resolveCategoriesWithDb,
   resolveCanonicalCategorySlugs,
+  shouldSkipUnchangedCsvCategories,
 } from "./product.category-constants";
 import { supportsTransactions } from "../../core/database/transaction";
 import {
@@ -1253,7 +1259,7 @@ export class ProductService {
       return Object.entries(obj).map(([k, v]) => `${k}:${serializeFilter(v)}`).sort().join(";");
     };
 
-    const cacheKey = `aggs_v48_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
+    const cacheKey = `aggs_v49_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
     const cached = await getCache(cacheKey);
     if (cached) return cached;
 
@@ -1394,9 +1400,25 @@ export class ProductService {
     }
 
     const products = await ProductModel.find(baseFilters)
-      .select("name brand brandId brandSlug gender categoryId categorySlugs hiddenCategorySlugs magentoCategories variants.attributes variants.stock variants.price variants.specialPrice variants.specialPriceFromDate variants.specialPriceToDate configurableVariations colorImages stockStatus allowBackorders attributes basePrice specialPrice specialPriceFromDate specialPriceToDate")
+      .select("name brand brandId brandSlug gender categoryId categorySlugs categoryIds hiddenCategorySlugs magentoCategories variants.attributes variants.stock variants.price variants.specialPrice variants.specialPriceFromDate variants.specialPriceToDate configurableVariations colorImages stockStatus allowBackorders attributes basePrice specialPrice specialPriceFromDate specialPriceToDate")
       .lean()
       .exec();
+
+    // Load active DB categories once for truthful sidebar category facet paths (non-blocking in unit tests)
+    let activeDbCategoriesForAggs: CategoryDocLike[] = [];
+    try {
+      const mongoose = await import("mongoose");
+      const { CategoryModel } = await import("../category/category.model");
+      if (mongoose.default.connection?.readyState === 1 && typeof CategoryModel?.find === "function") {
+        const docs = await CategoryModel.find({ isDeleted: { $ne: true } })
+          .select("_id name slug parentId isDeleted")
+          .lean()
+          .exec();
+        if (Array.isArray(docs)) activeDbCategoriesForAggs = docs as CategoryDocLike[];
+      }
+    } catch {
+      activeDbCategoriesForAggs = [];
+    }
 
     // Resolve canonical brand display names (as saved on Brand pages, e.g. "SMK Helmets")
     const brandNameByKey = new Map<string, string>();
@@ -1751,29 +1773,48 @@ export class ProductService {
         brandsMap.set(displayBrand, (brandsMap.get(displayBrand) || 0) + 1);
       }
 
-      if (p.magentoCategories && matchesBrand && matchesColorAndSize && matchesModel && matchesPrice && matchesAllDynamic) {
-        const paths = p.magentoCategories.split(",");
-        for (const path of paths) {
-          const pathLower = path.toLowerCase();
-          if (pathLower.includes("between") || pathLower.includes("under ") || pathLower.includes("price") || pathLower.includes("rs.") || pathLower.includes("₹")) continue;
-          
-          const escToken = "__ESC_SLASH__";
-          const parts = path
-            .replace(/\\\//g, escToken)
-            .split("/")
-            .map((part: string) => part.replace(new RegExp(escToken, "g"), "/").trim())
-            .filter((part: string) => part && !part.toLowerCase().includes("root"));
-          if (parts.length > 0) {
-            const leafName = parts[parts.length - 1];
-            const catSlug = slugify(leafName.replace(/\//g, " "));
+      if (matchesBrand && matchesColorAndSize && matchesModel && matchesPrice && matchesAllDynamic) {
+        const dbCatSlugs: string[] = Array.isArray(p.categorySlugs) ? p.categorySlugs : [];
+        if (dbCatSlugs.length > 0 && activeDbCategoriesForAggs.length > 0) {
+          for (const rawSlug of dbCatSlugs) {
+            const catSlug = String(rawSlug || "").replace(/\.html$/i, "").toLowerCase().trim();
+            if (!catSlug || isPriceSeoCategorySlug(catSlug)) continue;
             if (!doesProductMatchCategoryFacet(p, catSlug)) continue;
-            const cleanPath = parts.join(" > ");
+            const formatted = formatCategoryPathsFromSlugs([catSlug], activeDbCategoriesForAggs)[0];
+            if (!formatted) continue;
+            const cleanPath = formatted.split("/").map((part) => part.trim()).filter(Boolean).join(" > ");
+            if (!cleanPath) continue;
             let idSet = categoriesMap.get(cleanPath);
             if (!idSet) {
               idSet = new Set<string>();
               categoriesMap.set(cleanPath, idSet);
             }
             idSet.add(productIdStr);
+          }
+        } else if (p.magentoCategories) {
+          const paths = p.magentoCategories.split(",");
+          for (const path of paths) {
+            const pathLower = path.toLowerCase();
+            if (pathLower.includes("between") || pathLower.includes("under ") || pathLower.includes("price") || pathLower.includes("rs.") || pathLower.includes("₹")) continue;
+            
+            const escToken = "__ESC_SLASH__";
+            const parts = path
+              .replace(/\\\//g, escToken)
+              .split("/")
+              .map((part: string) => part.replace(new RegExp(escToken, "g"), "/").trim())
+              .filter((part: string) => part && !part.toLowerCase().includes("root"));
+            if (parts.length > 0) {
+              const leafName = parts[parts.length - 1];
+              const catSlug = slugify(leafName.replace(/\//g, " "));
+              if (!doesProductMatchCategoryFacet(p, catSlug)) continue;
+              const cleanPath = parts.join(" > ");
+              let idSet = categoriesMap.get(cleanPath);
+              if (!idSet) {
+                idSet = new Set<string>();
+                categoriesMap.set(cleanPath, idSet);
+              }
+              idSet.add(productIdStr);
+            }
           }
         }
       }
@@ -2159,7 +2200,7 @@ export class ProductService {
         );
       }
     }
-    const { categoryId, categorySlugs } = await this.resolveAndEnrichCategoryAssignment(data);
+    const { categoryId, categorySlugs, categoryIds } = await this.resolveAndEnrichCategoryAssignment(data);
     if (data.hiddenCategorySlugs !== undefined) {
       data.hiddenCategorySlugs = await this.resolveHiddenCategorySlugs(data.hiddenCategorySlugs);
     }
@@ -2209,7 +2250,13 @@ export class ProductService {
       });
     }
 
-    const productData = { ...data, slug, categorySlugs, ...(categoryId ? { categoryId } : {}) };
+    const productData = {
+      ...data,
+      slug,
+      categorySlugs,
+      ...(categoryIds.length > 0 ? { categoryIds } : {}),
+      ...(categoryId ? { categoryId } : {}),
+    };
     if (data.hiddenCategorySlugs !== undefined) {
       data.hiddenCategorySlugs = await this.resolveHiddenCategorySlugs(data.hiddenCategorySlugs);
     }
@@ -2286,7 +2333,7 @@ export class ProductService {
     magentoCategories?: string;
     categoryId?: string;
     categorySlugs?: string[];
-  }): Promise<{ categoryId?: string; categorySlugs: string[] }> {
+  }): Promise<{ categoryId?: string; categorySlugs: string[]; categoryIds: string[] }> {
     const isHexId = (val: string) => /^[0-9a-fA-F]{24}$/.test(val);
     const seedSlugs = new Set<string>(
       Array.isArray(data.categorySlugs)
@@ -2315,6 +2362,7 @@ export class ProductService {
     }
 
     let resolvedCategoryId = data.categoryId;
+    const resolvedCategoryIds = new Set<string>();
 
     const hexIds = new Set<string>();
     if (rawCategoryId && isHexId(rawCategoryId)) {
@@ -2352,6 +2400,7 @@ export class ProductService {
         for (const catDoc of matchedCats as Array<{ _id?: unknown; slug?: string }>) {
           const curId = catDoc._id ? String(catDoc._id) : "";
           const catSlug = typeof catDoc.slug === "string" ? catDoc.slug.trim() : "";
+          if (curId) resolvedCategoryIds.add(curId);
           if (!catSlug) continue;
 
           // Replace raw ObjectIds with that exact category's own slug (without adding parents).
@@ -2370,6 +2419,7 @@ export class ProductService {
     return {
       categoryId: resolvedCategoryId,
       categorySlugs: Array.from(seedSlugs),
+      categoryIds: Array.from(resolvedCategoryIds),
     };
   }
 
@@ -2429,6 +2479,9 @@ export class ProductService {
         enriched.categorySlugs.length > 0
       ) {
         data.categorySlugs = enriched.categorySlugs;
+        if (enriched.categoryIds.length > 0) {
+          data.categoryIds = enriched.categoryIds;
+        }
       }
       if (!data.categoryId && enriched.categoryId && (data.categorySlugs !== undefined || !existingDoc.categoryId)) {
         data.categoryId = enriched.categoryId;
@@ -2578,6 +2631,25 @@ export class ProductService {
           }
 
           try {
+            // Load active & deleted categories once before row loop so CSV binds directly to MongoDB CategoryModel
+            let bulkDbCategories: CategoryDocLike[] = [];
+            try {
+              const { CategoryModel } = await import("../category/category.model");
+              if (mongoose.connection?.readyState === 1 && typeof CategoryModel?.find === "function") {
+                const docs = await CategoryModel.find({})
+                  .select("_id name slug parentId isDeleted")
+                  .lean()
+                  .exec();
+                if (Array.isArray(docs)) bulkDbCategories = docs as CategoryDocLike[];
+              }
+            } catch {
+              bulkDbCategories = [];
+            }
+
+            const { ProductModel } = await import("./product.model");
+            const canReadExistingProduct =
+              mongoose.connection?.readyState === 1 && typeof ProductModel?.findOne === "function";
+
             for (let i = 0; i < rows.length; i++) {
               const row = rows[i];
               if (!row || typeof row !== "object") continue;
@@ -2836,17 +2908,85 @@ export class ProductService {
                 }
               }
 
-              // 10. Categories & Canonical resolution
+              // 10. Categories & DB-backed resolution (smart diff protects unchanged Admin edits while allowing CSV edits)
               const rawCats = getCol(["categories", "magentoCategories", "category"]);
-              if (rawCats) {
-                updateData.magentoCategories = rawCats;
-                const canonicalSlugs = resolveCanonicalCategorySlugs({
-                  name: updateData.name || "",
-                  magentoCategories: rawCats,
+              const rawCategorySlugs = getCol(["category_slugs", "categorySlugs", "categoryslugs"]);
+              const rawHiddenCategorySlugs = getCol([
+                "hidden_category_slugs",
+                "hiddenCategorySlugs",
+                "hiddencategoryslugs",
+              ]);
+
+              if (rawHiddenCategorySlugs) {
+                const parsedHidden = normalizeCategorySlugList(rawHiddenCategorySlugs);
+                if (parsedHidden.length > 0) {
+                  updateData.hiddenCategorySlugs = parsedHidden;
+                }
+              }
+
+              const parsedExplicitCatSlugs = rawCategorySlugs
+                ? normalizeCategorySlugList(rawCategorySlugs)
+                : [];
+
+              if (parsedExplicitCatSlugs.length > 0 || rawCats) {
+                let existingCatCtx: {
+                  name?: string;
+                  categoryId?: string;
+                  categorySlugs?: string[];
+                  magentoCategories?: string;
+                } | null = null;
+                if (canReadExistingProduct) {
+                  try {
+                    const escapedLookup = lookupSku.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                    const findQ = ProductModel.findOne({
+                      sku: new RegExp(`^${escapedLookup}$`, "i"),
+                    })
+                      .select("name categoryId categorySlugs magentoCategories")
+                      .lean();
+                    existingCatCtx = (await (session ? findQ.session(session) : findQ).exec()) as any;
+                  } catch {
+                    existingCatCtx = null;
+                  }
+                }
+
+                const skipUnchanged = shouldSkipUnchangedCsvCategories({
+                  incomingCategorySlugs:
+                    parsedExplicitCatSlugs.length > 0 ? parsedExplicitCatSlugs : undefined,
+                  incomingCategories: parsedExplicitCatSlugs.length === 0 ? rawCats : undefined,
+                  existing: existingCatCtx,
                 });
-                if (canonicalSlugs && canonicalSlugs.length > 0) {
-                  updateData.categoryId = canonicalSlugs[0];
-                  updateData.categorySlugs = canonicalSlugs;
+
+                if (!skipUnchanged) {
+                  const effectiveName = updateData.name || existingCatCtx?.name || "";
+                  if (parsedExplicitCatSlugs.length > 0) {
+                    const resolvedExplicit = resolveCategoriesWithDb({
+                      name: effectiveName,
+                      explicitCategorySlugs: parsedExplicitCatSlugs,
+                      dbCategories: bulkDbCategories,
+                    });
+                    if (resolvedExplicit.categorySlugs.length > 0) {
+                      updateData.categorySlugs = resolvedExplicit.categorySlugs;
+                      updateData.categoryId = resolvedExplicit.categorySlugs[0];
+                      if (resolvedExplicit.categoryIds.length > 0) {
+                        updateData.categoryIds = resolvedExplicit.categoryIds;
+                      }
+                    }
+                    if (rawCats) updateData.magentoCategories = rawCats;
+                  } else if (rawCats) {
+                    updateData.magentoCategories = rawCats;
+                    const resolvedDb = resolveCategoriesWithDb({
+                      name: effectiveName,
+                      magentoCategories: rawCats,
+                      dbCategories: bulkDbCategories,
+                    });
+                    if (resolvedDb.categorySlugs.length > 0) {
+                      updateData.categoryId = resolvedDb.categorySlugs[0];
+                      updateData.categorySlugs = resolvedDb.categorySlugs;
+                      if (resolvedDb.categoryIds.length > 0) {
+                        updateData.categoryIds = resolvedDb.categoryIds;
+                      }
+                    }
+                  }
                 }
               }
 
@@ -2934,15 +3074,31 @@ export class ProductService {
       ];
     }
 
+    // Load active CategoryModel docs once so CSV export outputs truthful real DB categories
+    let exportDbCategories: CategoryDocLike[] = [];
+    try {
+      const mongoose = await import("mongoose");
+      const { CategoryModel } = await import("../category/category.model");
+      if (mongoose.default.connection?.readyState === 1 && typeof CategoryModel?.find === "function") {
+        const docs = await CategoryModel.find({ isDeleted: { $ne: true } })
+          .select("_id name slug parentId isDeleted")
+          .lean()
+          .exec();
+        if (Array.isArray(docs)) exportDbCategories = docs as CategoryDocLike[];
+      }
+    } catch {
+      exportDbCategories = [];
+    }
+
     // Stream full product documents via MongoDB cursor for progressive export
     const totalProducts = await ProductModel.countDocuments(filter);
     await onProgress?.(15);
 
-    // Map to Magento CSV Headers with image labels and swatches
+    // Map to Magento CSV Headers with truthful DB category columns, image labels, and swatches
     const baseHeaders = [
       "sku", "name", "description", "short_description", "custom_specs", "url_key", "price", "special_price",
       "special_from_date", "special_to_date", "weight", "weight_unit", "length", "breadth", "height", "dimension_unit", "is_in_stock", "qty", "min_cart_qty", "max_cart_qty", "product_type",
-      "categories", "brand", "tax_class_name", "hsn_code", "status", "visibility",
+      "categories", "category_slugs", "hidden_category_slugs", "legacy_magento_categories", "brand", "tax_class_name", "hsn_code", "status", "visibility",
       "base_image", "base_image_label",
       "additional_images", "additional_image_labels",
       "swatch_image", "swatch_image_label",
@@ -3067,6 +3223,15 @@ export class ProductService {
           ? JSON.stringify(cleanCustomSpecs)
           : cleanCustomSpecs.map((s: { label: string; value: string }) => `${s.label} - ${s.value}`).join(" | ");
 
+      const realCategorySlugs = Array.isArray(p.categorySlugs) ? p.categorySlugs.join(",") : "";
+      const realHiddenCategorySlugs = Array.isArray((p as any).hiddenCategorySlugs)
+        ? (p as any).hiddenCategorySlugs.join(",")
+        : "";
+      const formattedCategories =
+        Array.isArray(p.categorySlugs) && p.categorySlugs.length > 0 && exportDbCategories.length > 0
+          ? formatCategoryPathsFromSlugs(p.categorySlugs, exportDbCategories).join(",")
+          : p.magentoCategories || realCategorySlugs;
+
       // 1. Parent product row
       const parentBaseRow = [
         p.sku,
@@ -3090,7 +3255,10 @@ export class ProductService {
         (p as any).minCartQty || "",
         (p as any).maxCartQty || "",
         p.productType,
-        p.magentoCategories || p.categorySlugs?.join(","),
+        formattedCategories,
+        realCategorySlugs,
+        realHiddenCategorySlugs,
+        p.magentoCategories || "",
         p.brand || "",
         p.taxClassName || "",
         (p as any).hsnCode || "",
@@ -3163,7 +3331,10 @@ export class ProductService {
             "", // min_cart_qty
             "", // max_cart_qty
             "simple", // child product type
-            p.magentoCategories || p.categorySlugs?.join(","),
+            formattedCategories,
+            realCategorySlugs,
+            realHiddenCategorySlugs,
+            p.magentoCategories || "",
             p.brand || "",
             p.taxClassName || "",
             v.hsnCode || (p as any).hsnCode || "",

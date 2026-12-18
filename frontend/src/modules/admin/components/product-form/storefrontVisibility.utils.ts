@@ -251,6 +251,44 @@ function isAutoBlockedOnCategory(
       productName
     );
   }
+  if (clean.includes("full-face")) {
+    return /\b(modular|flip\s*up|open\s*face|half\s*face|jet\b|off\s*road|motocross|dirt\s*bike|bluetooth(?!\s*(?:smart\s*)?helmets?)|intercom|headset|earphone|communicator|cleaner|spray|wash|backpack|bag)\b/i.test(
+      productName
+    );
+  }
+  if (clean.includes("modular")) {
+    return /\b(open\s*face|half\s*face|jet\b|bluetooth(?!\s*(?:smart\s*)?helmets?)|intercom|headset|earphone|communicator|cleaner|spray|wash|backpack|bag)\b/i.test(
+      productName
+    );
+  }
+  if (clean.includes("open-face")) {
+    return /\b(modular|flip\s*up|full\s*face|bluetooth(?!\s*(?:smart\s*)?helmets?)|intercom|headset|earphone|communicator|cleaner|spray|wash|backpack|bag)\b/i.test(
+      productName
+    );
+  }
+  if (
+    clean.includes("helmet") &&
+    !clean.includes("bag") &&
+    !clean.includes("visor") &&
+    !clean.includes("cleaner") &&
+    !clean.includes("balaclava") &&
+    !clean.includes("intercom") &&
+    !clean.includes("communicator") &&
+    !clean.includes("spoiler") &&
+    !clean.includes("pinlock") &&
+    !clean.includes("lens") &&
+    !clean.includes("shield") &&
+    !clean.includes("accessories")
+  ) {
+    const blockedByHelmetPart =
+      /\b(communicator|communicators|intercom|intercoms|bluetooth(?!\s*(?:smart\s*)?helmets?)|headset|camera|action\s*cam|pinlock|spoiler|deflector|pad|pads|screw|lock|chin\s*curtain|ratchet|pivot|vent|vents|replacement|cleaner|spray|masks?|balaclavas?|neck\s*gaiters?|gaiters?|bandanas?|buffs?|face\s*coverings?|face\s*tubes?|neck\s*tubes?|neck\s*warmers?|headwraps?|lens|shield|glove|gloves|jacket|jackets|boots?|shoes?|pants?|backpacks?|bags?|luggage|hydration|tail\s*bag|tank\s*bag|saddle\s*bag|panniers?|goggle|goggles)\b/i.test(
+        productName
+      );
+    if (blockedByHelmetPart) return true;
+    const isStandaloneVisor =
+      /\bvisors?\b/i.test(productName) && !/\b(dual|double)\s+visor/i.test(productName);
+    if (isStandaloneVisor) return true;
+  }
   return false;
 }
 
