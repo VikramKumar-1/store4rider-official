@@ -211,4 +211,83 @@ describe("ModernCategorySelect and MultiCategorySelect", () => {
       "motorcycle-bags-bike-luggage",
     ]);
   });
+
+  it("keeps model/brand subcategories (LS2 FF800/FF320, Axor Agera) and canonical template children (Touring Pants) selectable", () => {
+    const onChangePrimary = vi.fn();
+    const dbCategories = [
+      {
+        _id: "id-helmets",
+        name: "Motorcycle Helmets",
+        slug: "motorcycle-helmets",
+        includeInMenu: true,
+        children: [
+          {
+            _id: "id-full-face",
+            name: "Full Face Helmets",
+            slug: "full-face-helmets",
+            includeInMenu: true,
+            children: [
+              {
+                _id: "id-ls2-800",
+                name: "LS2 FF800 Storm II Helmets (Touring Range)",
+                slug: "ls2-ff800-storm-ii-helmets-touring-range",
+                parentId: "id-full-face",
+                includeInMenu: false,
+                children: [],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        _id: "id-ls2-320",
+        name: "LS2 FF320 Stream II (Daily Rider Range)",
+        slug: "ls2-ff320-stream-ii-daily-rider-range",
+        includeInMenu: false,
+        children: [],
+      },
+    ];
+
+    render(
+      <ModernCategorySelect
+        value="ls2-ff800-storm-ii-helmets-touring-range"
+        onChange={onChangePrimary}
+        dbCategories={dbCategories}
+      />
+    );
+
+    expect(screen.getByText("LS2 FF800 Storm II Helmets (Touring Range)")).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button"));
+    expect(
+      screen.getAllByRole("button", { name: /LS2 FF800 Storm II Helmets \(Touring Range\)/i })
+        .length
+    ).toBeGreaterThanOrEqual(2);
+    expect(
+      screen.getByRole("button", { name: /LS2 FF320 Stream II \(Daily Rider Range\)/i })
+    ).toBeDefined();
+    expect(screen.getByRole("button", { name: /^Full Face Helmets$/i })).toBeDefined();
+    expect(screen.getByRole("button", { name: /^Touring Pants$/i })).toBeDefined();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /LS2 FF320 Stream II \(Daily Rider Range\)/i })
+    );
+    expect(onChangePrimary).toHaveBeenCalledWith("ls2-ff320-stream-ii-daily-rider-range");
+  });
+
+  it("does not conflate Touring Pants with Riding Pants when toggling MultiCategorySelect", () => {
+    const onChange = vi.fn();
+    render(
+      <MultiCategorySelect
+        values={["riding-pants"]}
+        onChange={onChange}
+        dbCategories={[]}
+        primaryCategory="riding-pants"
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Search and attach/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Touring Pants$/i }));
+    expect(onChange).toHaveBeenCalledWith(["riding-pants", "touring-pants"]);
+  });
 });

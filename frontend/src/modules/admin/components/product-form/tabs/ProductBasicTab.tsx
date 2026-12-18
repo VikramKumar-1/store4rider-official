@@ -9,8 +9,12 @@ import {
   MultiCategorySelect,
   countAdditionalCategories,
 } from "@/components/ui/ModernCategorySelect";
-import { areCategorySlugsEquivalent } from "@/core/utils/navCategories";
+import {
+  areCategorySlugsEquivalent,
+  getStoreNavbarCategoryTree,
+} from "@/core/utils/navCategories";
 import { StorefrontCategoryVisibilityPanel } from "./StorefrontCategoryVisibilityPanel";
+import { PARENT_EXPANSION_RULES } from "../storefrontVisibility.utils";
 import { useProductFormContext } from "../ProductFormContext";
 import { detectAttributeSetFromCategory } from "../product-specs.constants";
 import { apiClient } from "@/core/api/client";
@@ -30,6 +34,70 @@ function findCategoryNodeIdentifiers(nodes: any[], target: string): string[] {
     }
   }
   return [];
+}
+
+const ISOLATED_PARENT_CHILD_PAIRS = new Set([
+  "gadgets::motorcycle-smart-display",
+  "gadgets::action-cameras",
+  "gadgets::camera-accessories",
+  "action-cameras::camera-accessories",
+]);
+
+export function findDirectParentSlugForSubcategory(
+  dbCategories: any[],
+  targetVal: string
+): string | null {
+  const cleanTarget = (targetVal || "").trim();
+  if (!cleanTarget || !Array.isArray(dbCategories) || dbCategories.length === 0) {
+    return null;
+  }
+
+  const findPath = (nodes: any[], ancestors: any[] = []): any[] | null => {
+    for (const node of nodes) {
+      if (!node || node.isDeleted) continue;
+      const nodeId = node._id ? String(node._id) : "";
+      const nodeSlug = node.slug ? String(node.slug) : "";
+      if (
+        cleanTarget === nodeId ||
+        cleanTarget.toLowerCase() === nodeSlug.toLowerCase()
+      ) {
+        return [...ancestors, node];
+      }
+      if (Array.isArray(node.children) && node.children.length > 0) {
+        const nested = findPath(node.children, [...ancestors, node]);
+        if (nested) return nested;
+      }
+    }
+    return null;
+  };
+
+  const path = findPath(getStoreNavbarCategoryTree(dbCategories)) || findPath(dbCategories);
+  if (!path || path.length < 2) return null;
+
+  const targetNode = path[path.length - 1];
+  const directParent = path[path.length - 2];
+  const childSlug = String(targetNode?.slug || cleanTarget).toLowerCase().trim();
+  const parentSlug = String(directParent?.slug || "").toLowerCase().trim();
+  if (!parentSlug || !childSlug || parentSlug === childSlug || directParent?.isDeleted) {
+    return null;
+  }
+  if (ISOLATED_PARENT_CHILD_PAIRS.has(`${parentSlug}::${childSlug}`)) {
+    return null;
+  }
+
+  // Skip parents that already auto-include this child via backend buildSearchSlugs()
+  const alreadyCoveredByParentRule = PARENT_EXPANSION_RULES.some(
+    (rule) =>
+      areCategorySlugsEquivalent(rule.parentSlug, parentSlug) &&
+      rule.childSlugs.some(
+        (c) => c === childSlug || areCategorySlugsEquivalent(c, childSlug)
+      )
+  );
+  if (alreadyCoveredByParentRule) {
+    return null;
+  }
+
+  return String(directParent.slug || directParent._id || "");
 }
 
 export function ProductBasicTab() {
@@ -667,22 +735,36 @@ export function ProductBasicTab() {
                   ...(categoryId ? [categoryId] : []),
                   ...findCategoryNodeIdentifiers(categoryTree, categoryId),
                 ]);
+                const directParentSlug = findDirectParentSlugForSubcategory(
+                  categoryTree,
+                  catVal
+                );
                 setCategoryId(catVal);
                 applyCategoryBlueprint(catVal);
-                setCategorySlugs((prev) =>
-                  Array.from(
+                setCategorySlugs((prev) => {
+                  const keptSecondary = prev.filter((c) => {
+                    if (
+                      directParentSlug &&
+                      (c === directParentSlug ||
+                        areCategorySlugsEquivalent(c, directParentSlug))
+                    ) {
+                      return true;
+                    }
+                    return (
+                      !prevPrimaryKeys.has(c) &&
+                      !Array.from(prevPrimaryKeys).some((pk) =>
+                        areCategorySlugsEquivalent(c, pk)
+                      )
+                    );
+                  });
+                  return Array.from(
                     new Set([
                       catVal,
-                      ...prev.filter(
-                        (c) =>
-                          !prevPrimaryKeys.has(c) &&
-                          !Array.from(prevPrimaryKeys).some((pk) =>
-                            areCategorySlugsEquivalent(c, pk)
-                          )
-                      ),
+                      ...(directParentSlug ? [directParentSlug] : []),
+                      ...keptSecondary,
                     ])
-                  )
-                );
+                  );
+                });
               }}
               dbCategories={categoryTree}
             />

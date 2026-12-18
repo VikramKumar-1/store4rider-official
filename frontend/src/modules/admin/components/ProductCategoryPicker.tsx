@@ -80,7 +80,6 @@ export function ProductCategoryPicker({
 
   // Store Categories Browser State (Hierarchical drill-down)
   const [selectedParentCategory, setSelectedParentCategory] = useState<IStoreCategoryNode | null>(null);
-  const [selectedSubCategory, setSelectedSubCategory] = useState<IStoreCategoryNode | null>(null);
 
   // Quick Add Category State
   const [showQuickAdd, setShowQuickAdd] = useState(false);
@@ -92,17 +91,41 @@ export function ProductCategoryPicker({
   const [customUrl, setCustomUrl] = useState("");
   const [customTitle, setCustomTitle] = useState("");
 
-  // Subcategories of selected parent in Product Filter
+  // Subcategories of selected parent in Product Filter (flattened L1/L2+ for deep selection)
   const subCategoriesForProductFilter = useMemo(() => {
     if (!filterParentSlug) return [];
     const parent = rootCategories.find((c) => c.slug === filterParentSlug);
-    return parent?.children || [];
+    if (!parent?.children?.length) return [];
+    const flattened: Array<{ node: IStoreCategoryNode; label: string; depth: number }> = [];
+    const walk = (nodes: IStoreCategoryNode[], prefix: string, depth: number) => {
+      for (const n of nodes) {
+        if (!n || n.isDeleted) continue;
+        const label = prefix ? `${prefix} › ${n.name}` : n.name;
+        flattened.push({ node: n, label, depth });
+        if (n.children && n.children.length > 0) {
+          walk(n.children, label, depth + 1);
+        }
+      }
+    };
+    walk(parent.children, "", 0);
+    return flattened;
   }, [rootCategories, filterParentSlug]);
 
-  // Subcategories of selected parent in Category Browser Tab
+  // Subcategories of selected parent in Category Browser Tab (L1 + nested L2/L3 children)
   const subCategoriesForBrowser = useMemo(() => {
-    if (!selectedParentCategory) return [];
-    return selectedParentCategory.children || [];
+    if (!selectedParentCategory?.children?.length) return [];
+    const flattened: Array<{ node: IStoreCategoryNode; parentTrail: string; depth: number }> = [];
+    const walk = (nodes: IStoreCategoryNode[], trail: string, depth: number) => {
+      for (const n of nodes) {
+        if (!n || n.isDeleted) continue;
+        flattened.push({ node: n, parentTrail: trail, depth });
+        if (n.children && n.children.length > 0) {
+          walk(n.children, `${trail} › ${n.name}`, depth + 1);
+        }
+      }
+    };
+    walk(selectedParentCategory.children, selectedParentCategory.name, 0);
+    return flattened;
   }, [selectedParentCategory]);
 
   // Debounce product search query
@@ -479,9 +502,9 @@ export function ProductCategoryPicker({
                             : "-- All Subcategories under this Parent --",
                           value: "",
                         },
-                        ...subCategoriesForProductFilter.map((sub) => ({
-                          label: sub.name,
-                          value: sub.slug,
+                        ...subCategoriesForProductFilter.map(({ node, label }) => ({
+                          label,
+                          value: node.slug,
                         })),
                       ]}
                     />
@@ -495,7 +518,7 @@ export function ProductCategoryPicker({
                       Filtering:{" "}
                       <strong className="text-slate-900">
                         {filterSubSlug
-                          ? `${rootCategories.find((c) => c.slug === filterParentSlug)?.name} › ${subCategoriesForProductFilter.find((s) => s.slug === filterSubSlug)?.name}`
+                          ? `${rootCategories.find((c) => c.slug === filterParentSlug)?.name} › ${subCategoriesForProductFilter.find((s) => s.node.slug === filterSubSlug)?.label || filterSubSlug}`
                           : rootCategories.find((c) => c.slug === filterParentSlug)?.name}
                       </strong>
                     </span>
@@ -645,7 +668,6 @@ export function ProductCategoryPicker({
                           key={parent.slug}
                           onClick={() => {
                             setSelectedParentCategory(parent);
-                            setSelectedSubCategory(null);
                           }}
                           className={`flex items-center justify-between px-2.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer transition-all ${
                             isSelected
@@ -704,14 +726,17 @@ export function ProductCategoryPicker({
                           : "Choose a parent category from the left column."}
                       </div>
                     ) : (
-                      subCategoriesForBrowser.map((sub) => (
+                      subCategoriesForBrowser.map(({ node: sub, parentTrail, depth }) => (
                         <div
-                          key={sub.slug}
-                          className="flex items-center justify-between px-2.5 py-1.5 rounded-md border border-slate-200 hover:border-brand/40 bg-white hover:bg-slate-50/70 transition-all shadow-2xs group"
+                          key={`${depth}::${sub._id || sub.slug}`}
+                          style={depth > 0 ? { marginLeft: `${Math.min(depth, 3) * 14}px` } : undefined}
+                          className={`flex items-center justify-between px-2.5 py-1.5 rounded-md border border-slate-200 hover:border-brand/40 bg-white hover:bg-slate-50/70 transition-all shadow-2xs group ${
+                            depth > 0 ? "border-l-2 border-l-brand/40" : ""
+                          }`}
                         >
                           <div className="flex flex-col min-w-0 pr-2">
                             <span className="text-xs font-bold text-slate-900 group-hover:text-brand transition-colors truncate">
-                              {sub.name}
+                              {depth > 0 ? `↳ ${sub.name}` : sub.name}
                             </span>
                             <span className="text-[9px] text-slate-400 font-mono truncate">
                               /{sub.slug}
@@ -720,7 +745,7 @@ export function ProductCategoryPicker({
 
                           <button
                             type="button"
-                            onClick={() => handleSelectCategory(sub, selectedParentCategory?.name)}
+                            onClick={() => handleSelectCategory(sub, parentTrail)}
                             className="px-2 py-1 bg-brand text-white rounded text-[10px] font-bold flex items-center gap-0.5 group-hover:bg-brand/90 shadow-2xs cursor-pointer shrink-0"
                           >
                             <span>Select</span>

@@ -45,7 +45,8 @@ function getIndexedCategoryCatalog(dbCategories: any[] = []): IndexedCategoryCat
   const options: CategoryOption[] = [];
   const optionById = new Map<string, CategoryOption>();
   const optionBySlug = new Map<string, CategoryOption>();
-  const seenSlugs = new Set<string>();
+  const seenExactSlugs = new Set<string>();
+  const seenAliasSlugs = new Set<string>();
   const seenNormNames = new Set<string>();
   const dbBySlug = new Map<string, any>();
 
@@ -89,7 +90,8 @@ function getIndexedCategoryCatalog(dbCategories: any[] = []): IndexedCategoryCat
     rawSlug: string,
     rawName: string,
     group: string,
-    linkUrl?: string
+    linkUrl?: string,
+    allowDistinctTemplate = false
   ) => {
     const cleanName = (rawName || "").trim();
     const cleanSlug = (rawSlug || "").toLowerCase().trim();
@@ -97,11 +99,14 @@ function getIndexedCategoryCatalog(dbCategories: any[] = []): IndexedCategoryCat
     if (isTestCategory(cleanSlug, cleanName)) return;
 
     const eqSlugs = getEquivalentCategorySlugs(cleanSlug);
-    const alreadyHasSlug = eqSlugs.some((s) => seenSlugs.has(s));
+    const alreadyHasSlug = allowDistinctTemplate
+      ? seenExactSlugs.has(cleanSlug)
+      : eqSlugs.some((s) => seenAliasSlugs.has(s));
     const normName = normalizeCategoryName(cleanName);
     if (alreadyHasSlug || (normName && seenNormNames.has(normName))) {
       // Link skipped duplicate IDs/slugs back to the canonical option for fast metadata lookup
       const canonical =
+        optionBySlug.get(cleanSlug) ||
         eqSlugs.map((s) => optionBySlug.get(s)).find(Boolean) ||
         options.find((o) => normalizeCategoryName(o.name) === normName);
       if (canonical) {
@@ -110,7 +115,8 @@ function getIndexedCategoryCatalog(dbCategories: any[] = []): IndexedCategoryCat
       return;
     }
 
-    for (const eq of eqSlugs) seenSlugs.add(eq);
+    seenExactSlugs.add(cleanSlug);
+    for (const eq of eqSlugs) seenAliasSlugs.add(eq);
     if (normName) seenNormNames.add(normName);
 
     const option: CategoryOption = {
@@ -126,7 +132,11 @@ function getIndexedCategoryCatalog(dbCategories: any[] = []): IndexedCategoryCat
 
   // 1. Authoritative storefront menu hierarchy enriched with database IDs & canonical slugs
   const menuTree = getStoreNavbarCategoryTree(dbCategories);
-  const traverseMenuTree = (nodes: any[], parentNames: string[] = []) => {
+  const traverseMenuTree = (
+    nodes: any[],
+    parentNames: string[] = [],
+    ancestorLinks: Set<string> = new Set()
+  ) => {
     for (const node of nodes) {
       const nodeSlug = String(node.slug || "").trim();
       const dbMatch = nodeSlug ? findDbMatch(nodeSlug) : null;
@@ -135,15 +145,27 @@ function getIndexedCategoryCatalog(dbCategories: any[] = []): IndexedCategoryCat
       const resolvedName = String(node.name || dbMatch?.name || "").trim();
       const groupLabel =
         parentNames.length > 0 ? parentNames.join(" > ") : resolvedName || "Storefront Menu";
+      const normalizedLink = String(node.linkUrl || `/${resolvedSlug}`).toLowerCase().trim();
+      const isDistinctTemplate = Boolean(node.isTemplate) && !ancestorLinks.has(normalizedLink);
 
       if (resolvedSlug && resolvedName) {
-        tryAddOption(resolvedId, resolvedSlug, resolvedName, groupLabel, node.linkUrl);
+        tryAddOption(
+          resolvedId,
+          resolvedSlug,
+          resolvedName,
+          groupLabel,
+          node.linkUrl,
+          isDistinctTemplate
+        );
       }
 
       if (Array.isArray(node.children) && node.children.length > 0) {
+        const nextAncestorLinks = new Set(ancestorLinks);
+        if (normalizedLink) nextAncestorLinks.add(normalizedLink);
         traverseMenuTree(
           node.children,
-          resolvedName ? [...parentNames, resolvedName] : parentNames
+          resolvedName ? [...parentNames, resolvedName] : parentNames,
+          nextAncestorLinks
         );
       }
     }
@@ -204,8 +226,8 @@ function matchesCategoryValue(
   }
   if (catalog) {
     const resolved = resolveCatalogOption(catalog, trimmed);
-    if (resolved && (resolved === cat || resolved.slug === cat.slug || resolved.id === cat.id)) {
-      return true;
+    if (resolved) {
+      return resolved === cat || resolved.slug === cat.slug || resolved.id === cat.id;
     }
   }
   return areCategorySlugsEquivalent(cat.slug, trimmed);

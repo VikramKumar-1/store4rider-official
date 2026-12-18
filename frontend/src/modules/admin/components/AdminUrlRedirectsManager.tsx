@@ -11,7 +11,7 @@ import { useCategoryTree, ICategoryTree } from "@/core/hooks/useCategories";
 import { IUrlRedirect, UrlRedirectSource, UrlRedirectStatusCode } from "@store4riders/shared-types";
 import { DEFAULT_NAV_ITEMS } from "@/modules/homepage/components/navbar/nav.constants";
 import { OFFICIAL_PAGE_DEFINITIONS } from "./AdminPolicyPagesSettings.defaults";
-import { areCategorySlugsEquivalent, isLegacyNonMenuCategory } from "@/core/utils/navCategories";
+import { areCategorySlugsEquivalent } from "@/core/utils/navCategories";
 import { toast } from "sonner";
 import Button from "@/components/ui/Button";
 import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
@@ -105,19 +105,23 @@ export function AdminUrlRedirectsManager() {
       .filter(Boolean);
     const list: { label: string; url: string }[] = [];
 
+    const isTestSlug = (slug: string) =>
+      /^(?:test(?:[-_]|$)|root[-_]test)|[-_]test(?:[-_]|$)/i.test(slug);
+
     const traverse = (nodes: ICategoryTree[], parentPath = "") => {
       for (const node of nodes) {
+        if (!node || (node as any).isDeleted) continue;
         const slug = String(node.slug || "").toLowerCase().trim();
         const name = String(node.name || "").trim();
-        if (!slug || !name || isLegacyNonMenuCategory(slug) || node.includeInMenu === false) {
-          continue;
-        }
-        const currentPath = parentPath ? `${parentPath} → ${name}` : name;
-        const cleanUrl = `/${slug.replace(/^\/+/, "")}`;
-        const dup = seenSlugs.some((s) => s === slug || areCategorySlugsEquivalent(s, slug));
-        if (!dup) {
-          seenSlugs.push(slug);
-          list.push({ label: currentPath, url: cleanUrl });
+        const currentPath = parentPath ? `${parentPath} → ${name}` : name || parentPath;
+
+        if (slug && name && !isTestSlug(slug)) {
+          const cleanUrl = `/${slug.replace(/^\/+/, "")}`;
+          const dup = seenSlugs.some((s) => s === slug || areCategorySlugsEquivalent(s, slug));
+          if (!dup) {
+            seenSlugs.push(slug);
+            list.push({ label: currentPath, url: cleanUrl });
+          }
         }
         if (node.children?.length) {
           traverse(node.children, currentPath);

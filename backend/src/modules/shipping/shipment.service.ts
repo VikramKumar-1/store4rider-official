@@ -13,7 +13,13 @@ import { PincodeService } from "../pincode/pincode.service";
 import { ShippingProviderFactory } from "../../core/shipping/ShippingProviderFactory";
 import { CreateShipmentInput } from "../../core/shipping/ShippingProvider";
 import { logger } from "../../core/utils/logger";
-import { sendOrderShippedWhatsApp, sendOrderDeliveredWhatsApp, sendInvoicePdfWhatsApp, sendExchangeUpdateWhatsApp } from "../../core/notifications/whatsapp";
+import {
+  sendOrderShippedWhatsApp,
+  sendOrderReachedDestinationHubWhatsApp,
+  sendOrderDeliveredWhatsApp,
+  sendInvoicePdfWhatsApp,
+  sendExchangeUpdateWhatsApp,
+} from "../../core/notifications/whatsapp";
 import { addEmailJob, QueuedAttachment } from "../../core/queue/email.queue";
 import { EmailSubjects, getInlineBrandLogoBase64, renderShipmentDispatchedEmail, renderTransactionalNoticeEmail } from "../../core/email/emailTemplates";
 import { UserRepository } from "../user/user.repository";
@@ -1184,11 +1190,26 @@ export class ShipmentService {
     isExchangeFwd: boolean;
     order: any;
     providerKey: string;
+    existingUpperStatusOverride?: string;
+    scanLocation?: string;
+    scanMessage?: string;
+    rawStatusText?: string;
   }): Promise<void> {
-    const { shipment, mappedStatus, isReverse, isExchangeFwd, order, providerKey } = params;
+    const {
+      shipment,
+      mappedStatus,
+      isReverse,
+      isExchangeFwd,
+      order,
+      providerKey,
+      existingUpperStatusOverride,
+      scanLocation,
+      scanMessage,
+      rawStatusText,
+    } = params;
     if (!mappedStatus) return;
 
-    const existingUpperStatus = String(shipment.status || "").toUpperCase();
+    const existingUpperStatus = existingUpperStatusOverride || String(shipment.status || "").toUpperCase();
     const isTerminalForwardStatus = ["DELIVERED", "RTO_DELIVERED", "CANCELLED", "LOST", "DAMAGED", "DESTROYED", "DISPOSED_OFF"].includes(
       existingUpperStatus
     );
@@ -1373,6 +1394,18 @@ export class ShipmentService {
           awb: shipment.awb,
           trackingUrl: shipment.trackingUrl || this.resolveProviderTrackingUrl(providerKey, shipment.awb),
         });
+      }
+
+      if (mappedStatus === "IN_TRANSIT" || mappedStatus === "OUT_FOR_DELIVERY") {
+        void this.notifyDestinationHubIfReached({
+          shipment,
+          order,
+          mappedStatus,
+          existingUpperStatus,
+          scanLocation,
+          scanMessage,
+          rawStatusText,
+        }).catch(() => {});
       }
       return;
     }
@@ -1697,6 +1730,90 @@ export class ShipmentService {
     }
   }
 
+  /**
+   * Detects destination hub arrival (explicit hub scan, customer city match post-pickup,
+   * or OUT_FOR_DELIVERY) and dispatches order_reached_destination_hub at most once per shipment.
+   */
+  private static async notifyDestinationHubIfReached(params: {
+    shipment: any;
+    order: any;
+    mappedStatus: "IN_TRANSIT" | "OUT_FOR_DELIVERY";
+    existingUpperStatus: string;
+    scanLocation?: string;
+    scanMessage?: string;
+    rawStatusText?: string;
+  }): Promise<void> {
+    const { shipment, order, mappedStatus, existingUpperStatus, scanLocation, scanMessage, rawStatusText } = params;
+    if (!order || !shipment || shipment.destinationHubWaSentAt) return;
+    if (existingUpperStatus === "DELIVERED") return;
+    const ordStatus = String(order.status || "").toLowerCase();
+    if (["delivered", "cancelled", "refunded", "return_requested", "return_approved", "return_picked", "returned"].includes(ordStatus)) {
+      return;
+    }
+    if (
+      !(process.env.WHATSAPP_PROVIDER || "").trim() ||
+      !(process.env.WHATSAPP_TEMPLATE_DESTINATION_HUB || "").trim()
+    ) {
+      return;
+    }
+
+    const customerCity = String(order?.shippingAddress?.city || "").trim();
+    const combinedStatusText = `${rawStatusText || ""} ${scanMessage || ""}`.trim();
+    const hasExplicitHubText =
+      /(reached|arrived)\s+(at\s+)?destination|destination\s+hub|reached\s+.*delivery\s+hub/i.test(
+        combinedStatusText
+      );
+
+    let matchesCustomerCity = false;
+    if (
+      mappedStatus === "IN_TRANSIT" &&
+      customerCity.length >= 3 &&
+      scanLocation &&
+      (existingUpperStatus === "PICKED_UP" || existingUpperStatus === "IN_TRANSIT")
+    ) {
+      const escapedCity = customerCity.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
+      const cityRegex = new RegExp(`(^|[^a-z0-9])${escapedCity}([^a-z0-9]|$)`, "i");
+      matchesCustomerCity = cityRegex.test(scanLocation);
+    }
+
+    const reachedHub =
+      mappedStatus === "OUT_FOR_DELIVERY" || hasExplicitHubText || matchesCustomerCity;
+    if (!reachedHub) return;
+
+    const shipmentIdStr = String(shipment._id || shipment.id || "").trim();
+    const canUseDbClaim =
+      Boolean(shipmentIdStr) &&
+      mongoose.Types.ObjectId.isValid(shipmentIdStr) &&
+      (mongoose.connection?.readyState === 1 || Boolean((ShipmentModel.findOneAndUpdate as any)?.mock));
+
+    let claimed = false;
+    if (canUseDbClaim) {
+      const claimedDoc = await ShipmentModel.findOneAndUpdate(
+        {
+          _id: shipmentIdStr,
+          $or: [{ destinationHubWaSentAt: { $exists: false } }, { destinationHubWaSentAt: null }],
+        },
+        { $set: { destinationHubWaSentAt: new Date() } },
+        { new: true }
+      )
+        .lean()
+        .exec();
+      if (!claimedDoc) return;
+      claimed = true;
+    }
+
+    shipment.destinationHubWaSentAt = new Date();
+    const resolvedCity = customerCity || String(scanLocation || "").trim() || "your city";
+    const res = await sendOrderReachedDestinationHubWhatsApp(order, resolvedCity);
+    if (!res.sent && !res.skipped && claimed) {
+      shipment.destinationHubWaSentAt = undefined;
+      await ShipmentModel.updateOne(
+        { _id: shipmentIdStr },
+        { $unset: { destinationHubWaSentAt: 1 } }
+      ).exec();
+    }
+  }
+
   private static notifyWhatsAppDispatchAndInvoice(
     order: any,
     shipmentMeta: { courierName?: string; awb?: string; trackingUrl?: string }
@@ -1994,6 +2111,11 @@ export class ShipmentService {
       const prevAwb = shipment.awb || "";
       const prevCourier = shipment.courierName || "";
 
+      const latestSyncEvent =
+        Array.isArray(trackingInfo.events) && trackingInfo.events.length > 0
+          ? trackingInfo.events[0]
+          : undefined;
+
       await this.applyNormalizedShipmentTransition({
         shipment,
         mappedStatus,
@@ -2001,6 +2123,9 @@ export class ShipmentService {
         isExchangeFwd,
         order: linkedOrder,
         providerKey: activeProvider,
+        scanLocation: latestSyncEvent?.location,
+        scanMessage: (latestSyncEvent as any)?.message || latestSyncEvent?.status,
+        rawStatusText: trackingInfo.currentStatus,
       });
 
       const parsedSyncEtd = this.parseValidEtdDate(trackingInfo.estimatedDelivery);
@@ -2570,6 +2695,9 @@ export class ShipmentService {
           isExchangeFwd: isExchangeForwardShipment,
           order,
           providerKey,
+          scanLocation,
+          scanMessage,
+          rawStatusText: rawProviderStatusText,
         });
       } else if (
         wasAwbMissing &&

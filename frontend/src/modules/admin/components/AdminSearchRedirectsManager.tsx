@@ -31,7 +31,7 @@ import {
   X,
 } from "lucide-react";
 import { DEFAULT_NAV_ITEMS } from "@/modules/homepage/components/navbar/nav.constants";
-import { areCategorySlugsEquivalent, isLegacyNonMenuCategory } from "@/core/utils/navCategories";
+import { areCategorySlugsEquivalent } from "@/core/utils/navCategories";
 
 export function AdminSearchRedirectsManager() {
   const [page, setPage] = useState(1);
@@ -110,27 +110,27 @@ export function AdminSearchRedirectsManager() {
 
     const traverse = (nodes: ICategoryTree[], parentPath = "") => {
       for (const node of nodes) {
+        if (!node || (node as any).isDeleted) continue;
         const slug = String(node.slug || "").toLowerCase().trim();
         const name = String(node.name || "").trim();
-        if (!slug || !name || isTestSlug(slug) || isLegacyNonMenuCategory(slug) || node.includeInMenu === false) {
-          continue;
-        }
+        const currentPath = parentPath ? `${parentPath} → ${name}` : name || parentPath;
 
-        const currentPath = parentPath ? `${parentPath} → ${name}` : name;
-        const cleanUrl = `/${slug.replace(/^\//, "")}`;
-        const matchesMenuUrl =
-          menuUrls.has(cleanUrl.toLowerCase()) || menuUrls.has(`/${slug}`.toLowerCase());
-        const matchesSeenSlug = seenSlugs.some(
-          (existing) => existing === slug || areCategorySlugsEquivalent(existing, slug)
-        );
+        if (slug && name && !isTestSlug(slug)) {
+          const cleanUrl = `/${slug.replace(/^\//, "")}`;
+          const matchesMenuUrl =
+            menuUrls.has(cleanUrl.toLowerCase()) || menuUrls.has(`/${slug}`.toLowerCase());
+          const matchesSeenSlug = seenSlugs.some(
+            (existing) => existing === slug || areCategorySlugsEquivalent(existing, slug)
+          );
 
-        if (!matchesMenuUrl && !matchesSeenSlug) {
-          seenSlugs.push(slug);
-          list.push({
-            name,
-            url: cleanUrl,
-            path: currentPath,
-          });
+          if (!matchesMenuUrl && !matchesSeenSlug) {
+            seenSlugs.push(slug);
+            list.push({
+              name,
+              url: cleanUrl,
+              path: currentPath,
+            });
+          }
         }
 
         if (node.children && node.children.length > 0) {

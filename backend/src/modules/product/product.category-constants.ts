@@ -21,7 +21,7 @@ export const CATEGORY_ALIAS_MAP: Record<string, string[]> = {
   "motorcycle-helmets": ["motorcycle-helmets", "helmets"],
   "helmets": ["motorcycle-helmets", "helmets"],
   "full-face-helmets": ["full-face-helmets", "full-face-helmet", "full-face", "premium-full-face-helmets"],
-  "modular-helmets": ["modular-helmets-flip-up-helmets", "modular-flip-up", "modular-helmet", "smk-glide-modular-helmet"],
+  "modular-helmets": ["modular-helmets-flip-up-helmets", "modular-flip-up", "modular-helmet"],
   "modular-helmets-flip-up-helmets": ["modular-helmets", "modular-flip-up", "modular-helmet"],
   "off-road-helmets": ["off-road-helmets-motocross-helmet", "motocross-helmet", "off-road-helmet", "motocross-helmets"],
   "off-road-helmets-motocross-helmet": ["off-road-helmets", "motocross-helmet", "off-road-helmet", "motocross-helmets"],
@@ -295,6 +295,15 @@ export function buildSearchSlugs(cleanSlug: string): string[] {
 
   // Expand parent curated groups to include all child subcategories when querying products,
   // while keeping CATEGORY_ALIAS_MAP parent-only so CategoryRepository bidirectional lookups never conflate leaf categories.
+  if (
+    cleanSlug === "modular-helmets" ||
+    cleanSlug === "modular-helmets-flip-up-helmets" ||
+    cleanSlug === "modular-flip-up" ||
+    cleanSlug === "modular-helmet"
+  ) {
+    searchSlugs.push("smk-glide-modular-helmet");
+  }
+
   if (
     cleanSlug === "riding-pants" ||
     cleanSlug === "riding-pant" ||

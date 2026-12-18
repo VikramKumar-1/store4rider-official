@@ -1823,6 +1823,89 @@ describe("ShipmentService - Deep Edge Case & Robustness Suite", () => {
         waShipSpy.mockRestore();
       }
     });
+
+    it("sends order_reached_destination_hub once on destination hub city match and skips duplicate on OUT_FOR_DELIVERY", async () => {
+      const prevProvider = process.env.WHATSAPP_PROVIDER;
+      const prevTemplate = process.env.WHATSAPP_TEMPLATE_DESTINATION_HUB;
+      process.env.WHATSAPP_PROVIDER = "aisensy";
+      process.env.WHATSAPP_TEMPLATE_DESTINATION_HUB = "order_reached_destination_hub";
+
+      const whatsappMod = await import("../../../core/notifications/whatsapp");
+      const waHubSpy = vi
+        .spyOn(whatsappMod, "sendOrderReachedDestinationHubWhatsApp")
+        .mockResolvedValue({ sent: true, provider: "aisensy" });
+
+      try {
+        const mockOrder: any = {
+          _id: "ord_wa_hub_1",
+          orderNumber: "OD-WA-HUB-1",
+          status: "shipped",
+          shippingAddress: { fullName: "Vikram Kumar", phone: "9876543210", city: "Pune" },
+        };
+        const mockShipment: any = {
+          _id: "ship_wa_hub_1",
+          orderId: "ord_wa_hub_1",
+          provider: "delhivery",
+          shipmentType: "forward",
+          awb: "DLV-HUB-1",
+          courierName: "Delhivery",
+          status: "PICKED_UP",
+          save: vi.fn().mockResolvedValue(true),
+        };
+
+        (OrderModel.findOne as any) = vi.fn().mockResolvedValue(mockOrder);
+        (ShipmentModel.findOne as any) = vi.fn().mockResolvedValue(mockShipment);
+
+        // 1. In Transit at intermediate hub (Mumbai) -> MUST NOT fire destination hub WhatsApp
+        await ShipmentService.handleWebhook(
+          "delhivery",
+          {
+            Shipment: {
+              AWB: "DLV-HUB-1",
+              ReferenceNo: "OD-WA-HUB-1",
+              Status: { Status: "In Transit", StatusLocation: "Mumbai Hub (Maharashtra)" },
+            },
+          },
+          {}
+        );
+        expect(waHubSpy).not.toHaveBeenCalled();
+
+        // 2. In Transit at destination city (Pune) -> MUST fire destination hub WhatsApp once
+        await ShipmentService.handleWebhook(
+          "delhivery",
+          {
+            Shipment: {
+              AWB: "DLV-HUB-1",
+              ReferenceNo: "OD-WA-HUB-1",
+              Status: { Status: "In Transit", StatusLocation: "Pune Hub (Maharashtra)" },
+            },
+          },
+          {}
+        );
+        expect(waHubSpy).toHaveBeenCalledTimes(1);
+        expect(waHubSpy).toHaveBeenCalledWith(mockOrder, "Pune");
+
+        // 3. Subsequent Out For Delivery -> MUST NOT duplicate destination hub WhatsApp
+        await ShipmentService.handleWebhook(
+          "delhivery",
+          {
+            Shipment: {
+              AWB: "DLV-HUB-1",
+              ReferenceNo: "OD-WA-HUB-1",
+              Status: { Status: "Dispatched", StatusLocation: "Pune" },
+            },
+          },
+          {}
+        );
+        expect(waHubSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        waHubSpy.mockRestore();
+        if (prevProvider === undefined) delete process.env.WHATSAPP_PROVIDER;
+        else process.env.WHATSAPP_PROVIDER = prevProvider;
+        if (prevTemplate === undefined) delete process.env.WHATSAPP_TEMPLATE_DESTINATION_HUB;
+        else process.env.WHATSAPP_TEMPLATE_DESTINATION_HUB = prevTemplate;
+      }
+    });
   });
 });
 

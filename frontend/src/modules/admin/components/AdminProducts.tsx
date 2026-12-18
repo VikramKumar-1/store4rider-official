@@ -36,7 +36,6 @@ import { apiClient } from "@/core/api/client";
 import {
   areCategorySlugsEquivalent,
   getStoreNavbarCategoryTree,
-  isLegacyNonMenuCategory,
 } from "@/core/utils/navCategories";
 import { toast } from "sonner";
 import Link from "next/link";
@@ -131,7 +130,8 @@ export function AdminProducts() {
 
   const flatCategoryOptions: Option[] = useMemo(() => {
     const canonicalTree = getStoreNavbarCategoryTree(categoryTree as ICategoryTree[]);
-    const seenSlugs: string[] = [];
+    const seenExactSlugs = new Set<string>();
+    const seenAliasSlugs: string[] = [];
     const seenNames = new Set<string>();
     const list: (ICategoryTree & { depth: number })[] = [];
 
@@ -140,23 +140,26 @@ export function AdminProducts() {
 
     const traverse = (nodes: ICategoryTree[], depth = 0) => {
       for (const node of nodes) {
+        if ((node as any).isDeleted) continue;
         const slug = String(node.slug || "").toLowerCase().trim();
         const name = String(node.name || "").trim();
         const normName = name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+        const isTemplateNode = Boolean((node as any).isTemplate);
         const isDupSlug =
           Boolean(slug) &&
-          seenSlugs.some((s) => s === slug || areCategorySlugsEquivalent(s, slug));
+          (isTemplateNode
+            ? seenExactSlugs.has(slug)
+            : seenAliasSlugs.some((s) => s === slug || areCategorySlugsEquivalent(s, slug)));
 
         if (
           name &&
           slug &&
           !isTestSlug(slug) &&
-          !isLegacyNonMenuCategory(slug) &&
-          node.includeInMenu !== false &&
           !isDupSlug &&
           !(normName && seenNames.has(normName))
         ) {
-          seenSlugs.push(slug);
+          seenExactSlugs.add(slug);
+          seenAliasSlugs.push(slug);
           if (normName) seenNames.add(normName);
           list.push({ ...node, depth });
         }

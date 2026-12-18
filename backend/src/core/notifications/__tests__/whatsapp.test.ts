@@ -6,6 +6,7 @@ import {
   sendExchangeUpdateWhatsApp,
   sendOrderConfirmedWhatsApp,
   sendOrderDeliveredWhatsApp,
+  sendOrderReachedDestinationHubWhatsApp,
   sendOrderShippedWhatsApp,
   sendOrderVerificationWhatsApp,
   sendPaymentFailedWhatsApp,
@@ -371,6 +372,24 @@ describe("WhatsApp Template Notification Service", () => {
 
     const emptyRes = await sendAbandonedCartWhatsApp({ items: [] }, { firstName: "Vikram", phone: "9876543210" });
     expect(emptyRes).toEqual({ sent: false, skipped: true, reason: "Cart is empty" });
+  });
+
+  it("sends order_reached_destination_hub with customer first name, order number, and destination city", async () => {
+    process.env.WHATSAPP_PROVIDER = "aisensy";
+    process.env.WHATSAPP_AISENSY_API_KEY = "aisensy-live-key";
+    process.env.WHATSAPP_TEMPLATE_DESTINATION_HUB = "order_reached_destination_hub";
+
+    fetchMock.mockResolvedValue({ ok: true, status: 200 });
+
+    const res = await sendOrderReachedDestinationHubWhatsApp({
+      orderNumber: "OD-S4R-HUB1",
+      shippingAddress: { fullName: "Vikram Kumar", phone: "9876543210", city: "Pune" },
+    });
+
+    expect(res).toEqual({ sent: true, provider: "aisensy" });
+    const parsedBody = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(parsedBody.campaignName).toBe("order_reached_destination_hub");
+    expect(parsedBody.templateParams).toEqual(["Vikram", "OD-S4R-HUB1", "Pune"]);
   });
 
   it("sends shipped, delivered, exchange update, auth OTP, and payment failed templates when configured via env", async () => {

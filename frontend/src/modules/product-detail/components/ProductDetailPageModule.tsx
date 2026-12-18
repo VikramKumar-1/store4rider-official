@@ -4,7 +4,7 @@ import { useParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, type ReactNode } from "react";
 import { useProductBySlug, useProductKit, useProductUpsell, useProductCrossSell, useProductReviews, IBackendProduct } from "@/core/hooks/useProducts";
 import { useCategoryTree } from "@/core/hooks/useCategories";
-import { CATEGORY_SLUG_ALIASES } from "@/core/utils/navCategories";
+import { CATEGORY_SPEC_ALIAS_MAP } from "@/core/utils/navCategories";
 import {
   extractVariantSecondaryOption,
   isMeaningfulVariantValue,
@@ -957,7 +957,7 @@ export const ProductDetailPageModule = ({
           subCategory: mapped.subCategory,
           subCategorySlug: mapped.subCategorySlug,
         },
-        CATEGORY_SLUG_ALIASES
+        CATEGORY_SPEC_ALIAS_MAP
       );
       mapped.categorySpecTemplate = resolved.categorySpecTemplate;
       mapped.specifications = resolved.specifications;

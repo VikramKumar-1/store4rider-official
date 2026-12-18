@@ -593,6 +593,33 @@ export async function sendOrderShippedWhatsApp(
 }
 
 /**
+ * Dispatches the Order Reached Destination Hub WhatsApp template (order_reached_destination_hub).
+ * Template params order: [firstName, orderNumber, destinationCity]
+ */
+export async function sendOrderReachedDestinationHubWhatsApp(
+  order: any,
+  destinationCity?: string,
+  user?: any
+): Promise<WhatsAppSendResult> {
+  const templateName = (process.env.WHATSAPP_TEMPLATE_DESTINATION_HUB || "").trim();
+  if (!templateName) {
+    return { sent: false, skipped: true, reason: "WHATSAPP_TEMPLATE_DESTINATION_HUB is not configured" };
+  }
+
+  const { customerName, firstName, phone, orderNumber } = resolveOrderWhatsAppContext(order, user);
+  const city =
+    sanitizeWhatsAppParam(String(destinationCity || order?.shippingAddress?.city || "")) ||
+    "your city";
+
+  return sendWhatsAppTemplate({
+    phone,
+    templateName,
+    userName: customerName,
+    templateParams: [firstName, orderNumber, city],
+  });
+}
+
+/**
  * Dispatches the Order Delivered WhatsApp template (order_delivered) when configured in .env.
  * Template params order: [firstName, orderNumber]
  */

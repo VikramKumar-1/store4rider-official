@@ -547,4 +547,21 @@ describe("ProductValidator Category Query Isolation & Rally Tower Alias", () => 
       "riding-gear",
     ]);
   });
+
+  it("keeps model-range leaf subcategories (ls2-ff800, smk-glide-modular-helmet) isolated when queried directly while modular-helmets still matches smk-glide", async () => {
+    const { buildSearchSlugs } = await import("../product.category-constants");
+    const { CategoryRepository } = await import("../../category/category.repository");
+
+    expect(buildSearchSlugs("modular-helmets")).toContain("smk-glide-modular-helmet");
+    expect(buildSearchSlugs("smk-glide-modular-helmet")).not.toContain("modular-helmets");
+    expect(buildSearchSlugs("ls2-ff800-storm-ii-helmets-touring-range")).not.toContain(
+      "full-face-helmets"
+    );
+    expect(buildSearchSlugs("full-face-helmets")).not.toContain(
+      "ls2-ff800-storm-ii-helmets-touring-range"
+    );
+    // Ensure CategoryRepository alias lookup never conflates smk-glide with modular-helmets
+    const aliases = (CategoryRepository as any).getCategoryAliases("smk-glide-modular-helmet");
+    expect(aliases).not.toContain("modular-helmets");
+  });
 });

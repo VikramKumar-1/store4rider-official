@@ -92,27 +92,10 @@ export const CATEGORY_SLUG_ALIASES: Record<string, string[]> = {
     "full-face-helmets",
     "full-face-helmet",
     "full-face",
-    "axor-agera-full-face-helmets",
-    "axor-agera-helmets",
-    "axor-agera-helmet",
-    "axor-agera",
-    "axor-street-helmets",
-    "axor-rage-helmets",
-    "axor-stealth-motorcycle-helmet",
-    "axor-apex-helmet-sport-touring-performance",
-    "axor-brutale-dual-spoiler-helmet",
-    "smk-twister-helmet",
-    "smk-stellar-helmet",
-    "smk-typhoon-helmet",
-    "smk-agnar-helmet-full-face-protection-with-race-ready-styling",
-    "smk-nova-helmets",
-    "smk-nova-helmet",
-    "ls2-ff800-storm-ii-helmets-touring-range",
-    "ls2-ff320-stream-ii-daily-rider-range",
   ],
   "modular-helmets": ["modular-helmets", "modular-helmets-flip-up-helmets", "modular-flip-up", "modular-helmet"],
   "off-road-helmets": ["off-road-helmets", "off-road-helmets-motocross-helmet", "motocross-helmet", "off-road-helmet", "motocross-helmets"],
-  "open-face-helmets": ["open-face-helmets", "half-face-helmets", "open-face", "open-face-helmet", "half-face-helmet", "smk-open-face-helmets", "smk-gtj-helmets", "axor-open-face-helmets"],
+  "open-face-helmets": ["open-face-helmets", "half-face-helmets", "open-face", "open-face-helmet", "half-face-helmet"],
   "carbon-fibre-helmets": ["carbon-fibre-helmets", "carbon-fibre-helmet", "carbon-fiber-helmets", "carbon-fiber-helmet"],
   "helmet-accessories": ["helmet-accessories", "helmet-accessories-helmet-visors", "helmet-visors", "visors", "visor"],
   "helmet-visors": ["helmet-accessories", "helmet-accessories-helmet-visors", "helmet-visors", "visors", "visor"],
@@ -215,6 +198,56 @@ export const CATEGORY_SLUG_ALIASES: Record<string, string[]> = {
 };
 
 /**
+ * Distinct model/brand subcategory slugs that roll up to a canonical navbar
+ * category ONLY for PDP breadcrumbs, spec-template fallback, and route skeleton
+ * detection. Kept separate from CATEGORY_SLUG_ALIASES so Admin category pickers,
+ * filters, and visibility controls treat them as distinct selectable categories.
+ */
+export const LEGACY_BREADCRUMB_ROLLUP_MAP: Record<string, string> = {
+  "axor-agera-full-face-helmets": "full-face-helmets",
+  "axor-agera-helmets": "full-face-helmets",
+  "axor-agera-helmet": "full-face-helmets",
+  "axor-agera": "full-face-helmets",
+  "axor-street-helmets": "full-face-helmets",
+  "axor-rage-helmets": "full-face-helmets",
+  "axor-stealth-motorcycle-helmet": "full-face-helmets",
+  "axor-apex-helmet-sport-touring-performance": "full-face-helmets",
+  "axor-brutale-dual-spoiler-helmet": "full-face-helmets",
+  "smk-twister-helmet": "full-face-helmets",
+  "smk-stellar-helmet": "full-face-helmets",
+  "smk-typhoon-helmet": "full-face-helmets",
+  "smk-agnar-helmet-full-face-protection-with-race-ready-styling": "full-face-helmets",
+  "smk-nova-helmets": "full-face-helmets",
+  "smk-nova-helmet": "full-face-helmets",
+  "ls2-ff800-storm-ii-helmets-touring-range": "full-face-helmets",
+  "ls2-ff320-stream-ii-daily-rider-range": "full-face-helmets",
+  "smk-open-face-helmets": "open-face-helmets",
+  "smk-gtj-helmets": "open-face-helmets",
+  "axor-open-face-helmets": "open-face-helmets",
+  "smk-glide-modular-helmet": "modular-helmets",
+};
+
+/**
+ * Combined alias map used exclusively for PDP specification template inheritance
+ * so model-range subcategories inherit parent spec definitions even without an
+ * ancestor link in the category tree.
+ */
+export const CATEGORY_SPEC_ALIAS_MAP: Record<string, string[]> = (() => {
+  const merged: Record<string, string[]> = {};
+  for (const [key, list] of Object.entries(CATEGORY_SLUG_ALIASES)) {
+    merged[key] = [...list];
+  }
+  for (const [childSlug, parentSlug] of Object.entries(LEGACY_BREADCRUMB_ROLLUP_MAP)) {
+    const bucket = merged[parentSlug] || [parentSlug];
+    if (!bucket.includes(childSlug)) {
+      bucket.push(childSlug);
+    }
+    merged[parentSlug] = bucket;
+  }
+  return merged;
+})();
+
+/**
  * Set of legacy Magento categories that are NOT part of the storefront menu / taxonomy.
  */
 export const LEGACY_NON_MENU_SLUGS = new Set<string>([
@@ -307,6 +340,13 @@ export const LEGACY_NON_MENU_SLUGS = new Set<string>([
   "smk-nova-helmet",
   "axor-agera-full-face-helmets",
   "axor-agera-helmets",
+  "axor-agera-helmet",
+  "axor-agera",
+  "axor-rage-helmets",
+  "smk-typhoon-helmet",
+  "smk-open-face-helmets",
+  "smk-gtj-helmets",
+  "axor-open-face-helmets",
   "best-helmets-under-rs5000",
   "best-helmets-under-rs-5000",
   "bike-exhausts",
@@ -1047,12 +1087,17 @@ export function resolveProductBreadcrumbs(product: {
     const slugForm = raw.replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
     const leafSegment = slugForm.split("/").pop() || slugForm;
 
-    // Resolve alias if present (e.g. full-face -> full-face-helmets)
-    let canonical = leafSegment;
-    for (const [targetCanonical, aliases] of Object.entries(CATEGORY_SLUG_ALIASES)) {
-      if (aliases.some((a) => a.toLowerCase() === leafSegment || a.toLowerCase() === raw)) {
-        canonical = targetCanonical;
-        break;
+    // Resolve alias or model-subcategory rollup if present (e.g. full-face -> full-face-helmets)
+    let canonical =
+      LEGACY_BREADCRUMB_ROLLUP_MAP[leafSegment] ||
+      LEGACY_BREADCRUMB_ROLLUP_MAP[raw] ||
+      leafSegment;
+    if (canonical === leafSegment) {
+      for (const [targetCanonical, aliases] of Object.entries(CATEGORY_SLUG_ALIASES)) {
+        if (aliases.some((a) => a.toLowerCase() === leafSegment || a.toLowerCase() === raw)) {
+          canonical = targetCanonical;
+          break;
+        }
       }
     }
 
@@ -1144,6 +1189,10 @@ Object.values(CORE_PRODUCT_PARENTS).forEach((c) => {
 Object.entries(CATEGORY_SLUG_ALIASES).forEach(([key, aliases]) => {
   ALL_CATEGORY_SLUGS.add(key.toLowerCase());
   aliases.forEach((a) => ALL_CATEGORY_SLUGS.add(a.toLowerCase()));
+});
+Object.entries(LEGACY_BREADCRUMB_ROLLUP_MAP).forEach(([childSlug, targetSlug]) => {
+  ALL_CATEGORY_SLUGS.add(childSlug.toLowerCase());
+  ALL_CATEGORY_SLUGS.add(targetSlug.toLowerCase());
 });
 
 // 3. Official catalog navbar URLs & subcategory paths

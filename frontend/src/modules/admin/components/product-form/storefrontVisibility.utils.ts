@@ -20,7 +20,7 @@ interface ParentRule {
   childSlugs: string[];
 }
 
-const PARENT_EXPANSION_RULES: ParentRule[] = [
+export const PARENT_EXPANSION_RULES: ParentRule[] = [
   {
     parentSlug: "riding-gear",
     parentName: "Riding Gear",

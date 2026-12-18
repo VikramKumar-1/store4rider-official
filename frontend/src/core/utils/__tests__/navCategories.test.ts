@@ -241,6 +241,30 @@ describe("navCategories Suite — Storefront Navbar & Admin Categories Tree", ()
     expect(areCategorySlugsEquivalent("touring-gear", "motorcycle-touring-gear")).toBe(true);
     expect(areCategorySlugsEquivalent("full-face-helmets", "carbon-fibre-helmets")).toBe(false);
     expect(areCategorySlugsEquivalent("bike-phone-holders", "motorcycle-smart-display")).toBe(false);
+    expect(areCategorySlugsEquivalent("full-face-helmets", "ls2-ff800-storm-ii-helmets-touring-range")).toBe(false);
+    expect(areCategorySlugsEquivalent("full-face-helmets", "ls2-ff320-stream-ii-daily-rider-range")).toBe(false);
+    expect(areCategorySlugsEquivalent("full-face-helmets", "axor-agera-full-face-helmets")).toBe(false);
+    expect(areCategorySlugsEquivalent("open-face-helmets", "smk-open-face-helmets")).toBe(false);
+  });
+
+  it("keeps model-range slugs recognized by isKnownCategorySlug and rolled up in PDP breadcrumbs", () => {
+    expect(isKnownCategorySlug("ls2-ff800-storm-ii-helmets-touring-range")).toBe(true);
+    expect(isKnownCategorySlug("ls2-ff320-stream-ii-daily-rider-range")).toBe(true);
+
+    const breadcrumbs = resolveProductBreadcrumbs({
+      name: "LS2 FF800 Storm II Nerve Helmet",
+      category: "Full Face Helmets",
+      categorySlug: "full-face-helmets",
+      subCategory: "LS2 FF800 Storm II Helmets (Touring Range)",
+      subCategorySlug: "ls2-ff800-storm-ii-helmets-touring-range",
+    });
+
+    expect(breadcrumbs).toEqual([
+      { label: "HOME", href: "/" },
+      { label: "HELMETS", href: "/motorcycle-helmets" },
+      { label: "FULL FACE HELMETS", href: "/motorcycle-helmets/full-face-helmets" },
+      { label: "LS2 FF800 Storm II Nerve Helmet" },
+    ]);
   });
 
   it("prioritizes database category name when admin renames categories", () => {

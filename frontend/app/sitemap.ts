@@ -1,6 +1,10 @@
 import type { MetadataRoute } from "next";
 import { GUIDE_CATEGORIES, GUIDE_POSTS } from "@/modules/guides";
-import { areCategorySlugsEquivalent, isLegacyNonMenuCategory } from "@/core/utils/navCategories";
+import {
+  LEGACY_BREADCRUMB_ROLLUP_MAP,
+  areCategorySlugsEquivalent,
+  isLegacyNonMenuCategory,
+} from "@/core/utils/navCategories";
 import { LEGACY_DISCONTINUED_SLUG_REDIRECTS } from "@/core/utils/urlRedirects";
 
 const isTestSlug = (slug: string) =>
@@ -148,21 +152,27 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
     const traverse = (items: any[], parentPath = "") => {
       for (const item of items) {
+        if (!item || item.isDeleted) continue;
         const slug = String(item?.slug || "").trim().toLowerCase();
         const name = String(item?.name || "").trim();
-        if (!slug || !name || isTestSlug(slug) || isLegacyNonMenuCategory(slug)) {
-          continue;
-        }
-
         const currentPath = parentPath ? `${parentPath}/${slug}` : `/${slug}`;
-        if (LEGACY_DISCONTINUED_SLUG_REDIRECTS[currentPath]) {
-          continue;
-        }
+        const isRollupSeoSubcategory = Boolean(LEGACY_BREADCRUMB_ROLLUP_MAP[slug]);
+        const isDiscontinued =
+          Boolean(LEGACY_DISCONTINUED_SLUG_REDIRECTS[currentPath]) ||
+          Boolean(LEGACY_DISCONTINUED_SLUG_REDIRECTS[`/${slug}`]);
         const isDupSlug = seenSlugs.some(
           (existing) => existing === slug || areCategorySlugsEquivalent(existing, slug)
         );
 
-        if (!seenPaths.has(currentPath) && !isDupSlug) {
+        if (
+          slug &&
+          name &&
+          !isTestSlug(slug) &&
+          (!isLegacyNonMenuCategory(slug) || isRollupSeoSubcategory) &&
+          !isDiscontinued &&
+          !seenPaths.has(currentPath) &&
+          !isDupSlug
+        ) {
           seenPaths.add(currentPath);
           seenSlugs.push(slug);
           categoryRoutes.push({
@@ -173,7 +183,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
           });
         }
         if (item.children && Array.isArray(item.children)) {
-          traverse(item.children, currentPath);
+          traverse(item.children, slug ? currentPath : parentPath);
         }
       }
     };

@@ -16,8 +16,9 @@ vi.mock("sonner", () => ({
   },
 }));
 
+const mockCategoryTree: any[] = [];
 vi.mock("@/core/hooks/useCategories", () => ({
-  useCategoryTree: () => ({ data: [] }),
+  useCategoryTree: () => ({ data: mockCategoryTree }),
 }));
 
 vi.mock("@/core/hooks/useUrlRedirects", () => ({
@@ -96,5 +97,52 @@ describe("AdminUrlRedirectsManager", () => {
         })
       );
     });
+  });
+
+  it("includes hidden and legacy L2 subcategories as selectable redirect destinations", async () => {
+    mockCategoryTree.splice(0, mockCategoryTree.length, {
+      _id: "ff-1",
+      name: "Full Face Helmets",
+      slug: "full-face-helmets",
+      includeInMenu: true,
+      children: [
+        {
+          _id: "ls2-800",
+          name: "LS2 FF800 Storm II Helmets (Touring Range)",
+          slug: "ls2-ff800-storm-ii-helmets-touring-range",
+          includeInMenu: false,
+          children: [],
+        },
+        {
+          _id: "deleted-cat",
+          name: "Deleted Old Cat",
+          slug: "deleted-old-cat",
+          includeInMenu: false,
+          isDeleted: true,
+          children: [],
+        },
+      ],
+    });
+
+    render(<AdminUrlRedirectsManager />);
+    fireEvent.click(screen.getByRole("button", { name: /Add Page Redirect/i }));
+    fireEvent.change(screen.getByPlaceholderText("e.g. /old-helmet-page"), {
+      target: { value: "/old-ls2-storm" },
+    });
+
+    fireEvent.click(screen.getByLabelText("Select destination page"));
+    expect(screen.queryByText(/Deleted Old Cat/i)).toBeNull();
+    fireEvent.click(screen.getByText(/LS2 FF800 Storm II Helmets \(Touring Range\)/i));
+    fireEvent.click(screen.getByRole("button", { name: /Save Redirect/i }));
+
+    await waitFor(() => {
+      expect(createMutateAsyncMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          fromPath: "/old-ls2-storm",
+          toPath: "/ls2-ff800-storm-ii-helmets-touring-range",
+        })
+      );
+    });
+    mockCategoryTree.length = 0;
   });
 });
