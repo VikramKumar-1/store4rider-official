@@ -1333,6 +1333,10 @@ export const OrderFulfillmentPanel: React.FC<OrderFulfillmentPanelProps> = ({ or
                       </button>
                     </div>
 
+                    <p className="text-[11px] text-slate-600 leading-relaxed">
+                      Use this if you created a replacement shipment directly in the Shiprocket dashboard (for example, after a warehouse stockout). Click <span className="font-semibold text-slate-800">Auto-Detect</span> to fetch the new AWB and warehouse, or click the title above to enter the Shiprocket AWB / Order ID manually.
+                    </p>
+
                     {showLinkExistingSr && (
                       <div className="pt-2 border-t border-slate-200 space-y-2">
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

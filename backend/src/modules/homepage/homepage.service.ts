@@ -131,7 +131,7 @@ export class HomepageService {
         }
       } else {
         // Asynchronous background refresh: automatically keeps followers, bio, and reels live
-        getCache(INSTAGRAM_LAST_SYNC_KEY)
+        Promise.resolve(getCache(INSTAGRAM_LAST_SYNC_KEY))
           .then(async (lastSync) => {
             if (!lastSync) {
               await setCache(INSTAGRAM_LAST_SYNC_KEY, Date.now(), INSTAGRAM_AUTO_SYNC_TTL);

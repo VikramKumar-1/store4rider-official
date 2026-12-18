@@ -95,7 +95,7 @@ export function triggerStorefrontRevalidation(paths: Array<string | undefined | 
   for (const origin of origins) {
     for (let i = 0; i < cleanPaths.length; i += MAX_PATHS_PER_CALL) {
       const chunk = cleanPaths.slice(i, i + MAX_PATHS_PER_CALL);
-      void fetch(`${origin}/api/revalidate`, {
+      void fetch(`${origin}/revalidate-storefront`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

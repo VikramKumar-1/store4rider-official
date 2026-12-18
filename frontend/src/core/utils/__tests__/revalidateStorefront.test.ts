@@ -43,10 +43,10 @@ describe("revalidateStorefrontPaths", () => {
       expect(fetchMock).toHaveBeenCalledTimes(3);
     });
 
-    expect(fetchMock.mock.calls[0][0]).toBe("/api/revalidate");
+    expect(fetchMock.mock.calls[0][0]).toBe("/revalidate-storefront");
     expect(String(fetchMock.mock.calls[1][0])).toMatch(/\/auth\/refresh$/);
     expect(setTokenMock).toHaveBeenCalledWith("fresh_admin_token");
-    expect(fetchMock.mock.calls[2][0]).toBe("/api/revalidate");
+    expect(fetchMock.mock.calls[2][0]).toBe("/revalidate-storefront");
     expect(fetchMock.mock.calls[2][1]).toEqual(
       expect.objectContaining({
         headers: expect.objectContaining({

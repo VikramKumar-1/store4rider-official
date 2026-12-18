@@ -141,7 +141,7 @@ export function revalidateStorefrontPaths(paths: Array<string | undefined | null
     if (accessToken) {
       headers.Authorization = `Bearer ${accessToken}`;
     }
-    return fetch("/api/revalidate", {
+    return fetch("/revalidate-storefront", {
       method: "POST",
       headers,
       credentials: "include",

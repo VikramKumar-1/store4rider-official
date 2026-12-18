@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { IHomepageConfig } from "@store4riders/shared-types";
 
 vi.mock("@/core/cache/redis", () => ({
-  getCache: vi.fn(),
+  getCache: vi.fn().mockResolvedValue(null),
   setCache: vi.fn().mockResolvedValue(undefined),
   deleteCache: vi.fn().mockResolvedValue(undefined),
 }));

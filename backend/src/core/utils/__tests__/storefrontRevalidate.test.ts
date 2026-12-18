@@ -58,7 +58,7 @@ describe("storefrontRevalidate", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith(
-      "https://www.store4riders.com/api/revalidate",
+      "https://www.store4riders.com/revalidate-storefront",
       expect.objectContaining({
         method: "POST",
         headers: {

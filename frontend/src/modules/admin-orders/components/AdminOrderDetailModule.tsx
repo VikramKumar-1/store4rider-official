@@ -33,6 +33,7 @@ import {
 } from "@/core/hooks/useAdminShipments";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
 import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import {
   ExchangeWorkflowModals,
   resolveOrderExchangeState,
@@ -1441,9 +1442,41 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                     <span className="w-2 h-2 rounded-full bg-amber-500" />
                     Pending Courier Dispatch
                   </div>
-                  <p className="text-xs text-neutral-800">
-                    Dispatch Warehouse: <span className="font-bold">{assignedWarehouse?.name || "Central Warehouse"} ({originState})</span>
-                  </p>
+                  <div className="space-y-1">
+                    <label className="block text-[11px] font-bold text-neutral-700">
+                      Dispatch Warehouse
+                    </label>
+                    {!isNonDispatchable && !isCustomerCare && Array.isArray(warehouses) && warehouses.length > 0 ? (
+                      <SearchableSelect
+                        ariaLabel="Dispatch Warehouse"
+                        value={assignedWarehouse?.id || String(assignedWarehouse?._id || "")}
+                        onChange={(warehouseId) => {
+                          if (!warehouseId) return;
+                          assignWarehouseMutation.mutate(
+                            { orderId, warehouseId },
+                            {
+                              onSuccess: () => toast.success("Dispatch warehouse updated"),
+                              onError: (err: any) =>
+                                toast.error(err?.response?.data?.error || err?.message || "Failed to update warehouse"),
+                            }
+                          );
+                        }}
+                        disabled={assignWarehouseMutation.isPending || pushToShiprocketMutation.isPending}
+                        placeholder="Select dispatch warehouse..."
+                        buttonClassName="!py-2 !px-2.5 !text-xs !border-amber-300"
+                        options={warehouses.map((wh: any) => ({
+                          value: wh.id || String(wh._id),
+                          label: wh.name,
+                          description: `${wh.city}, ${wh.state} (${wh.pincode})`,
+                          ...(wh.isDefault ? { badge: "Default" } : {}),
+                        }))}
+                      />
+                    ) : (
+                      <p className="text-xs text-neutral-800">
+                        <span className="font-bold">{assignedWarehouse?.name || "Central Warehouse"} ({originState})</span>
+                      </p>
+                    )}
+                  </div>
 
                   {!isNonDispatchable && !isCustomerCare && (
                     <button
@@ -1528,6 +1561,10 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                       <span>{linkShiprocketMutation.isPending ? "Searching..." : "Auto-Detect"}</span>
                     </button>
                   </div>
+
+                  <p className="text-[11px] text-neutral-600 leading-relaxed">
+                    Use this if you created a replacement shipment directly in the Shiprocket dashboard (for example, after a warehouse stockout). Click <span className="font-semibold text-neutral-800">Auto-Detect</span> to fetch the new AWB and warehouse, or click the title above to enter the Shiprocket AWB / Order ID manually.
+                  </p>
 
                   {showLinkShiprocket && (
                     <div className="pt-2 border-t border-neutral-200 space-y-2">
@@ -1685,18 +1722,20 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                   <span className="text-[10px] text-neutral-400 group-open:rotate-180 transition-transform">▼</span>
                 </summary>
                 <div className="mt-2 pt-2 border-t border-neutral-100">
-                  <select
+                  <SearchableSelect
+                    ariaLabel="Manual Warehouse Override"
                     value={assignedWarehouse?.id || String(assignedWarehouse?._id || "")}
-                    onChange={(e) => assignWarehouseMutation.mutate({ orderId, warehouseId: e.target.value })}
+                    onChange={(warehouseId) => assignWarehouseMutation.mutate({ orderId, warehouseId })}
                     disabled={assignWarehouseMutation.isPending}
-                    className="w-full px-3 py-2 border border-neutral-300 rounded text-xs bg-white font-medium text-neutral-900 focus:outline-none focus:border-brand"
-                  >
-                    {warehouses?.map((wh: any) => (
-                      <option key={wh.id || String(wh._id)} value={wh.id || String(wh._id)}>
-                        {wh.name} — {wh.city}, {wh.state} ({wh.pincode}) {wh.isDefault ? "[Default Hub]" : ""}
-                      </option>
-                    ))}
-                  </select>
+                    placeholder="Select warehouse..."
+                    buttonClassName="!py-2 !px-3 !text-xs !border-neutral-300"
+                    options={(warehouses || []).map((wh: any) => ({
+                      value: wh.id || String(wh._id),
+                      label: wh.name,
+                      description: `${wh.city}, ${wh.state} (${wh.pincode})`,
+                      ...(wh.isDefault ? { badge: "Default Hub" } : {}),
+                    }))}
+                  />
                   <p className="text-[10px] text-neutral-400 mt-1">
                     Only use manual override if shipping outside Shiprocket/courier dashboards.
                   </p>
