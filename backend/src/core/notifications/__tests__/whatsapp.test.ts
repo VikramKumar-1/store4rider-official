@@ -329,8 +329,8 @@ describe("WhatsApp Template Notification Service", () => {
     const parsedBody = JSON.parse(fetchMock.mock.calls[0][1].body);
     expect(parsedBody.templateParams).toEqual([
       "Rohan",
-      "OD-S4R-FAIL1",
       "4999",
+      "OD-S4R-FAIL1",
       "https://www.store4riders.com/checkout?failed=true&orderId=OD-S4R-FAIL1",
     ]);
   });
@@ -365,8 +365,8 @@ describe("WhatsApp Template Notification Service", () => {
     expect(parsedBody.campaignName).toBe("abandoned_cart_reminder");
     expect(parsedBody.templateParams).toEqual([
       "Vikram",
-      "https://www.store4riders.com/cart",
       "Axor Apex Helmet (Color: Matte Black, Size: L, Qty: 2)",
+      "https://www.store4riders.com/cart",
     ]);
 
     const emptyRes = await sendAbandonedCartWhatsApp({ items: [] }, { firstName: "Vikram", phone: "9876543210" });

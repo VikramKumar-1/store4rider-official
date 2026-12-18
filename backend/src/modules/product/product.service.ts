@@ -2490,11 +2490,11 @@ export class ProductService {
     }
     if (!product) throw new NotFoundError("Product");
     
-    // Sync to search index & invalidate cache for old slug and new slug
+    // Sync to search index & invalidate cache for old slug, new slug, and product ID
     await indexProduct(product);
-    await this.invalidateProductCache(existingDoc.slug);
+    await this.invalidateProductCache(existingDoc.slug, realId);
     if (product.slug && product.slug !== existingDoc.slug) {
-      await this.invalidateProductCache(product.slug);
+      await this.invalidateProductCache(product.slug, realId);
       if (existingDoc.slug) {
         const { UrlRedirectService } = await import("../url-redirect/url-redirect.service");
         await UrlRedirectService.recordSlugChange(
@@ -2514,10 +2514,13 @@ export class ProductService {
     if (!product) throw new NotFoundError("Product");
     await ProductRepository.delete(id);
     await removeProductFromIndex(id);
-    await this.invalidateProductCache(product.slug);
+    await this.invalidateProductCache(product.slug, String((product as any)._id || id));
   }
 
-  private static async invalidateProductCache(slug?: string) {
+  private static async invalidateProductCache(slug?: string, id?: string) {
+    if (id) {
+      await deleteCache(`product_slug_v7_${id}`);
+    }
     if (slug) {
       await deleteCache(`product_slug_${slug}`);
       await deleteCache(`product_slug_v2_${slug}`);

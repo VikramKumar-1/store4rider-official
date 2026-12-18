@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CartItemImage } from "@/components/ui/CartItemImage";
 import { useQueries } from "@tanstack/react-query";
-import { formatPrice, resolveActiveSpecialPrice } from "@store4riders/shared-utils";
+import { formatPrice, isVariantInStock, resolveActiveSpecialPrice } from "@store4riders/shared-utils";
 import { IOrder } from "@store4riders/shared-types";
 import { apiClient } from "@/core/api/client";
 import { IBackendProduct, useAdminProducts } from "@/core/hooks/useProducts";
@@ -68,15 +68,29 @@ const getVariantPrice = (
 interface VariantDropdownProps {
   variants: ProductVariant[];
   value: string;
+  fallbackSku?: string;
   allowBackorders?: boolean;
+  parentDates?: { specialPriceFromDate?: Date | string | null; specialPriceToDate?: Date | string | null };
   onChange: (variantId: string) => void;
   placeholder?: string;
 }
 
+const matchesVariantValue = (v: ProductVariant, value: string, fallbackSku?: string): boolean => {
+  const val = String(v.id || v.sku || "").trim();
+  const target = (value || "").trim();
+  if (target && (val === target || (v.sku && v.sku.trim().toLowerCase() === target.toLowerCase()))) {
+    return true;
+  }
+  const skuTarget = (fallbackSku || "").trim().toLowerCase();
+  return Boolean(skuTarget && v.sku && v.sku.trim().toLowerCase() === skuTarget);
+};
+
 const VariantDropdown = ({
   variants,
   value,
+  fallbackSku,
   allowBackorders = false,
+  parentDates,
   onChange,
   placeholder = "Select variant / size...",
 }: VariantDropdownProps) => {
@@ -87,8 +101,8 @@ const VariantDropdown = ({
   const menuRef = useRef<HTMLDivElement>(null);
 
   const selectedVariant = useMemo(
-    () => variants.find((v) => String(v.id || v.sku) === value || v.sku === value),
-    [variants, value]
+    () => variants.find((v) => matchesVariantValue(v, value, fallbackSku)),
+    [variants, value, fallbackSku]
   );
 
   const filteredVariants = useMemo(() => {
@@ -177,7 +191,7 @@ const VariantDropdown = ({
             </span>
             <span className="text-neutral-400 shrink-0">•</span>
             <span className="font-mono font-bold text-neutral-700 shrink-0">
-              {formatPrice(getVariantPrice(selectedVariant))}
+              {formatPrice(getVariantPrice(selectedVariant, parentDates))}
             </span>
             <span
               className={`shrink-0 px-1.5 py-0.5 rounded text-[10px] font-bold ${
@@ -231,10 +245,13 @@ const VariantDropdown = ({
               ) : (
                 filteredVariants.map((v) => {
                   const val = String(v.id || v.sku);
-                  const isSelected = val === value || v.sku === value;
+                  const isSelected = matchesVariantValue(v, value, fallbackSku);
                   const stockNum = Number(v.stock ?? 0);
-                  const isOutOfStock = stockNum <= 0 && !allowBackorders;
-                  const isDisabled = v.status === "disabled";
+                  const hasAvailableStock = isVariantInStock({ allowBackorders }, v);
+                  const isOutOfStock = !hasAvailableStock;
+                  // Legacy Magento imports can leave status="disabled" on restocked variants;
+                  // never block selection when stock > 0 or backorders are enabled.
+                  const isDisabled = v.status === "disabled" && isOutOfStock;
 
                   return (
                     <button
@@ -272,7 +289,7 @@ const VariantDropdown = ({
 
                       <div className="flex items-center gap-2 shrink-0">
                         <span className="text-xs font-mono font-bold text-neutral-800">
-                          {formatPrice(getVariantPrice(v))}
+                          {formatPrice(getVariantPrice(v, parentDates))}
                         </span>
                         <span
                           className={`px-1.5 py-0.5 rounded text-[10px] font-bold tabular-nums ${
@@ -308,7 +325,7 @@ export const EditOrderItemsModal = ({ order, isOpen, onClose }: EditOrderItemsMo
   const [selectedAddProduct, setSelectedAddProduct] = useState<IBackendProduct | null>(null);
   const [selectedAddVariantId, setSelectedAddVariantId] = useState<string>("");
   const [selectedAddQty, setSelectedAddQty] = useState<number>(1);
-  const [productCache, setProductCache] = useState<Record<string, IBackendProduct>>({});
+  const [pickedProducts, setPickedProducts] = useState<Record<string, IBackendProduct>>({});
 
   // Sync draft items whenever modal opens
   useEffect(() => {
@@ -331,6 +348,7 @@ export const EditOrderItemsModal = ({ order, isOpen, onClose }: EditOrderItemsMo
     setSelectedAddProduct(null);
     setSelectedAddVariantId("");
     setSelectedAddQty(1);
+    setPickedProducts({});
   }, [isOpen, order]);
 
   // Debounce product search input
@@ -341,43 +359,44 @@ export const EditOrderItemsModal = ({ order, isOpen, onClose }: EditOrderItemsMo
     return () => clearTimeout(timer);
   }, [searchTerm]);
 
-  // Fetch full product details (with variants) for current draft items
+  // Fetch full product details (with variants) for current draft items.
+  // Prefer immutable productId over slug so renamed product slugs on old orders never 404.
   const uniqueProductLookups = useMemo(() => {
     const seen = new Map<string, string>();
     for (const item of draftItems) {
       if (!seen.has(item.productId)) {
-        seen.set(item.productId, item.slug || item.productId);
+        seen.set(item.productId, item.productId || item.slug || "");
       }
     }
     return Array.from(seen.entries());
   }, [draftItems]);
 
   const productQueries = useQueries({
-    queries: uniqueProductLookups.map(([productId, slugOrId]) => ({
+    queries: uniqueProductLookups.map(([productId, lookupKey]) => ({
       queryKey: ["admin-order-edit-product", productId],
       queryFn: async () => {
-        const res = await apiClient.get<{ data: IBackendProduct }>(`/products/${slugOrId}`);
+        const res = await apiClient.get<{ data: IBackendProduct }>(
+          `/products/${encodeURIComponent(lookupKey)}?scope=admin`
+        );
         return res.data.data;
       },
-      enabled: isOpen && Boolean(slugOrId),
-      staleTime: 60000,
+      enabled: isOpen && Boolean(lookupKey),
+      staleTime: 0,
+      refetchOnMount: "always" as const,
     })),
   });
 
-  useEffect(() => {
-    const nextCache: Record<string, IBackendProduct> = {};
-    let changed = false;
+  // Always derive live product map directly from refetched queries (never freeze stale data)
+  const productCache = useMemo(() => {
+    const merged: Record<string, IBackendProduct> = { ...pickedProducts };
     uniqueProductLookups.forEach(([productId], idx) => {
       const data = productQueries[idx]?.data;
-      if (data && productCache[productId]?._id !== data._id) {
-        nextCache[productId] = data;
-        changed = true;
+      if (data) {
+        merged[productId] = data;
       }
     });
-    if (changed) {
-      setProductCache((prev) => ({ ...prev, ...nextCache }));
-    }
-  }, [productQueries, uniqueProductLookups, productCache]);
+    return merged;
+  }, [pickedProducts, uniqueProductLookups, productQueries]);
 
   const { data: searchData, isFetching: isSearchingProducts } = useAdminProducts(
     debouncedSearch.length >= 2
@@ -404,15 +423,23 @@ export const EditOrderItemsModal = ({ order, isOpen, onClose }: EditOrderItemsMo
       const current = prev[index];
       if (!current) return prev;
       const product = productCache[current.productId];
-      const matchedVariant = product?.variants?.find(
-        (v) => (v.id || v.sku) === newVariantId || v.sku === newVariantId
+      const matchedVariant = product?.variants?.find((v) =>
+        matchesVariantValue(v, newVariantId)
       );
-      const nextPrice = matchedVariant
-        ? getVariantPrice(matchedVariant, {
-            specialPriceFromDate: product?.specialPriceFromDate,
-            specialPriceToDate: product?.specialPriceToDate,
-          })
-        : current.unitPrice;
+      const origOrderItem = (order.items || []).find(
+        (it) =>
+          String(it.productId) === current.productId &&
+          String(it.variantId || "") === String(newVariantId || "")
+      );
+      const nextPrice =
+        origOrderItem && typeof origOrderItem.unitPrice === "number" && origOrderItem.unitPrice >= 0
+          ? origOrderItem.unitPrice
+          : matchedVariant
+          ? getVariantPrice(matchedVariant, {
+              specialPriceFromDate: product?.specialPriceFromDate,
+              specialPriceToDate: product?.specialPriceToDate,
+            })
+          : current.unitPrice;
       const nextSku = matchedVariant?.sku || current.sku;
       const nextImage = matchedVariant?.imageUrl || current.image;
 
@@ -436,10 +463,11 @@ export const EditOrderItemsModal = ({ order, isOpen, onClose }: EditOrderItemsMo
   };
 
   const handlePickSearchProduct = (product: IBackendProduct) => {
-    setProductCache((prev) => ({ ...prev, [product._id]: product }));
+    setPickedProducts((prev) => ({ ...prev, [product._id]: product }));
     setSelectedAddProduct(product);
     const firstVariant =
-      product.variants?.find((v) => v.status !== "disabled" && (v.stock > 0 || product.allowBackorders)) ||
+      product.variants?.find((v) => v.status !== "disabled" && isVariantInStock(product, v)) ||
+      product.variants?.find((v) => isVariantInStock(product, v)) ||
       product.variants?.[0];
     setSelectedAddVariantId(firstVariant ? String(firstVariant.id || firstVariant.sku) : "");
     setSelectedAddQty(1);
@@ -594,7 +622,12 @@ export const EditOrderItemsModal = ({ order, isOpen, onClose }: EditOrderItemsMo
                             <VariantDropdown
                               variants={variants}
                               value={item.variantId || ""}
+                              fallbackSku={item.sku}
                               allowBackorders={Boolean(product?.allowBackorders)}
+                              parentDates={{
+                                specialPriceFromDate: product?.specialPriceFromDate,
+                                specialPriceToDate: product?.specialPriceToDate,
+                              }}
                               onChange={(newVal) => handleVariantChange(idx, newVal)}
                             />
                           </div>
@@ -735,6 +768,10 @@ export const EditOrderItemsModal = ({ order, isOpen, onClose }: EditOrderItemsMo
                         variants={selectedAddProduct.variants}
                         value={selectedAddVariantId}
                         allowBackorders={Boolean(selectedAddProduct.allowBackorders)}
+                        parentDates={{
+                          specialPriceFromDate: selectedAddProduct.specialPriceFromDate,
+                          specialPriceToDate: selectedAddProduct.specialPriceToDate,
+                        }}
                         onChange={(newVal) => setSelectedAddVariantId(newVal)}
                       />
                     </div>

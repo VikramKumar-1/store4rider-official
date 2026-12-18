@@ -506,6 +506,9 @@ export function useAdminEditOrderItems() {
       queryClient.invalidateQueries({ queryKey: ["admin-orders-counts"] });
       queryClient.invalidateQueries({ queryKey: ["shipments", "order", variables.orderId] });
       queryClient.invalidateQueries({ queryKey: ["products"] });
+      queryClient.invalidateQueries({ queryKey: ["product"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-products"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-order-edit-product"] });
       toast.success("Order items updated successfully");
     },
     onError: (error: any) => {

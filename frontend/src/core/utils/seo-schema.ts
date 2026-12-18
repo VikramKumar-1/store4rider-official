@@ -279,7 +279,7 @@ export function resolveProductSeoPricingAndStock(product: any): {
   const effectivePrice = specialPrice && specialPrice > 0 ? specialPrice : basePrice;
 
   const hasVariantStock = variants.some(
-    (v: any) => v && v.status !== "disabled" && Number(v.stock) > 0
+    (v: any) => v && Number(v.stock) > 0
   );
   const isInStock =
     product?.allowBackorders === true ||

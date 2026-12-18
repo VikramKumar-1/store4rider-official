@@ -305,7 +305,8 @@ export function useProductBySlug(
       return response.data.data;
     },
     enabled: !!slug,
-    staleTime: 1000 * 60 * 3, // 3 minutes instant cache
+    staleTime: scope === "admin" ? 0 : 1000 * 60 * 3, // Admin always fetches live stock/status
+    refetchOnMount: scope === "admin" ? "always" : true,
     gcTime: 1000 * 60 * 10,    // 10 minutes memory
   });
 }
@@ -442,6 +443,7 @@ export function useBulkUpdateProducts() {
       queryClient.invalidateQueries({ queryKey: ["products"] });
       queryClient.invalidateQueries({ queryKey: ["product_aggregations"] });
       queryClient.invalidateQueries({ queryKey: ["admin-products"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-order-edit-product"] });
       revalidateStorefrontPaths(["/", "/products", "/sale"]);
     },
   });
@@ -493,6 +495,7 @@ export function useCreateProduct() {
       queryClient.invalidateQueries({ queryKey: ["product"] });
       queryClient.invalidateQueries({ queryKey: ["products-by-skus"] });
       queryClient.invalidateQueries({ queryKey: ["admin-products"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-order-edit-product"] });
       queryClient.invalidateQueries({ queryKey: ["product_aggregations"] });
       revalidateStorefrontPaths(collectProductStorefrontPaths(created));
     },
@@ -528,6 +531,7 @@ export function useUpdateProduct() {
       }
       queryClient.invalidateQueries({ queryKey: ["products-by-skus"] });
       queryClient.invalidateQueries({ queryKey: ["admin-products"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-order-edit-product"] });
       queryClient.invalidateQueries({ queryKey: ["product_aggregations"] });
       revalidateStorefrontPaths([
         ...collectProductStorefrontPaths(updated),

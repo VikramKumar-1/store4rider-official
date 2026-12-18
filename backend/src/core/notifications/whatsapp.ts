@@ -690,7 +690,7 @@ export async function sendExchangeUpdateWhatsApp(
 
 /**
  * Dispatches the Payment Failed WhatsApp template (payment_failed) when configured in .env.
- * Template params order: [firstName, orderNumber, orderAmount, retryUrl]
+ * Template params order: [firstName, orderAmount, orderNumber, retryUrl]
  */
 export async function sendPaymentFailedWhatsApp(
   order: any,
@@ -713,8 +713,8 @@ export async function sendPaymentFailedWhatsApp(
     userName: customerName,
     templateParams: [
       firstName,
-      orderNumber,
       totalAmount,
+      orderNumber,
       retryUrl,
     ],
   });
@@ -722,7 +722,7 @@ export async function sendPaymentFailedWhatsApp(
 
 /**
  * Dispatches the Abandoned Cart Reminder WhatsApp template (abandoned_cart_reminder) when configured in .env.
- * Template params order: [firstName, cartUrl, orderedProductSummary]
+ * Template params order: [firstName, orderedProductSummary, cartUrl]
  */
 export async function sendAbandonedCartWhatsApp(cart: any, user?: any): Promise<WhatsAppSendResult> {
   const templateName = (process.env.WHATSAPP_TEMPLATE_ABANDONED_CART || "").trim();
@@ -754,7 +754,7 @@ export async function sendAbandonedCartWhatsApp(cart: any, user?: any): Promise<
     phone,
     templateName,
     userName: customerName,
-    templateParams: [firstName, cartUrl, itemsSummary],
+    templateParams: [firstName, itemsSummary, cartUrl],
   });
 }
 

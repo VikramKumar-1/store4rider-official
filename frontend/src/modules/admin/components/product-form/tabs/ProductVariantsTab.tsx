@@ -937,21 +937,47 @@ export function ProductVariantsTab() {
                       />
                     </td>
                     <td className="p-2">
-                      <input
-                        type="number"
-                        min="0"
-                        value={v.stock}
-                        onKeyDown={(e) => {
-                          if (e.key === "-" || e.key === "e" || e.key === "E" || e.key === "+") e.preventDefault();
-                        }}
-                        onChange={(e) => {
-                          const val = e.target.value === "" ? "" : Math.max(0, Number(e.target.value));
-                          setVariants((prev) =>
-                            prev.map((item, i) => (i === idx ? { ...item, stock: val } : item))
-                          );
-                        }}
-                        className="w-16 px-2 py-1.5 border border-slate-200 rounded font-bold"
-                      />
+                      <div className="flex flex-col items-start gap-1">
+                        <input
+                          type="number"
+                          min="0"
+                          value={v.stock}
+                          onKeyDown={(e) => {
+                            if (e.key === "-" || e.key === "e" || e.key === "E" || e.key === "+") e.preventDefault();
+                          }}
+                          onChange={(e) => {
+                            const val = e.target.value === "" ? "" : Math.max(0, Number(e.target.value));
+                            setVariants((prev) =>
+                              prev.map((item, i) =>
+                                i === idx
+                                  ? {
+                                      ...item,
+                                      stock: val,
+                                      ...(typeof val === "number" && val > 0 && item.status === "disabled"
+                                        ? { status: "enabled" as const }
+                                        : {}),
+                                    }
+                                  : item
+                              )
+                            );
+                          }}
+                          className="w-16 px-2 py-1.5 border border-slate-200 rounded font-bold"
+                        />
+                        {v.status === "disabled" && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setVariants((prev) =>
+                                prev.map((item, i) => (i === idx ? { ...item, status: "enabled" as const } : item))
+                              )
+                            }
+                            className="text-[9px] font-bold uppercase tracking-wide text-amber-700 bg-amber-50 hover:bg-emerald-50 hover:text-emerald-700 border border-amber-200 hover:border-emerald-300 px-1.5 py-0.5 rounded cursor-pointer transition-colors"
+                            title="Variant is disabled — click to enable immediately"
+                          >
+                            Disabled
+                          </button>
+                        )}
+                      </div>
                     </td>
                     <td className="p-2 text-right">
                       <div className="flex items-center justify-end gap-1">
