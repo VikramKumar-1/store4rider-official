@@ -49,6 +49,8 @@ function getIndexedCategoryCatalog(dbCategories: any[] = []): IndexedCategoryCat
   const seenAliasSlugs = new Set<string>();
   const seenNormNames = new Set<string>();
   const dbBySlug = new Map<string, any>();
+  const aliasToOption = new Map<string, CategoryOption>();
+  const pendingAliases: Array<{ option: CategoryOption; idVal: string; slugVal: string }> = [];
 
   const indexDbNodes = (nodes: any[]) => {
     for (const n of nodes) {
@@ -74,14 +76,30 @@ function getIndexedCategoryCatalog(dbCategories: any[] = []): IndexedCategoryCat
     return null;
   };
 
-  const registerOptionAliases = (option: CategoryOption, idVal: string, slugVal: string) => {
+  const registerExactOption = (option: CategoryOption, idVal: string, slugVal: string) => {
     if (idVal && !optionById.has(idVal)) optionById.set(idVal, option);
     const cleanSlug = slugVal.toLowerCase().trim();
     if (cleanSlug && !optionBySlug.has(cleanSlug)) {
       optionBySlug.set(cleanSlug, option);
     }
+    if (cleanSlug && !aliasToOption.has(cleanSlug)) {
+      aliasToOption.set(cleanSlug, option);
+    }
     for (const eq of getEquivalentCategorySlugs(cleanSlug)) {
-      if (!optionBySlug.has(eq)) optionBySlug.set(eq, option);
+      if (!aliasToOption.has(eq)) aliasToOption.set(eq, option);
+    }
+    pendingAliases.push({ option, idVal, slugVal: cleanSlug });
+  };
+
+  const applyPendingAliases = () => {
+    // Pass 2: register non-exact aliases only into unclaimed slots so an earlier
+    // option's alias can never hijack another distinct option's exact ID or slug.
+    for (const { option, idVal, slugVal } of pendingAliases) {
+      if (idVal && !optionById.has(idVal)) optionById.set(idVal, option);
+      if (slugVal && !optionBySlug.has(slugVal)) optionBySlug.set(slugVal, option);
+      for (const eq of getEquivalentCategorySlugs(slugVal)) {
+        if (!optionBySlug.has(eq)) optionBySlug.set(eq, option);
+      }
     }
   };
 
@@ -104,13 +122,14 @@ function getIndexedCategoryCatalog(dbCategories: any[] = []): IndexedCategoryCat
       : eqSlugs.some((s) => seenAliasSlugs.has(s));
     const normName = normalizeCategoryName(cleanName);
     if (alreadyHasSlug || (normName && seenNormNames.has(normName))) {
-      // Link skipped duplicate IDs/slugs back to the canonical option for fast metadata lookup
+      // Link skipped duplicate IDs/slugs back to the canonical option in Pass 2
       const canonical =
         optionBySlug.get(cleanSlug) ||
-        eqSlugs.map((s) => optionBySlug.get(s)).find(Boolean) ||
+        aliasToOption.get(cleanSlug) ||
+        eqSlugs.map((s) => optionBySlug.get(s) || aliasToOption.get(s)).find(Boolean) ||
         options.find((o) => normalizeCategoryName(o.name) === normName);
       if (canonical) {
-        registerOptionAliases(canonical, rawId, cleanSlug);
+        pendingAliases.push({ option: canonical, idVal: rawId, slugVal: cleanSlug });
       }
       return;
     }
@@ -127,7 +146,7 @@ function getIndexedCategoryCatalog(dbCategories: any[] = []): IndexedCategoryCat
       ...(linkUrl ? { linkUrl } : {}),
     };
     options.push(option);
-    registerOptionAliases(option, option.id, cleanSlug);
+    registerExactOption(option, option.id, cleanSlug);
   };
 
   // 1. Authoritative storefront menu hierarchy enriched with database IDs & canonical slugs
@@ -195,6 +214,7 @@ function getIndexedCategoryCatalog(dbCategories: any[] = []): IndexedCategoryCat
     }
   };
   traverseRemainingDb(Array.isArray(dbCategories) ? dbCategories : []);
+  applyPendingAliases();
 
   const result: IndexedCategoryCatalog = { options, optionById, optionBySlug };
   if (Array.isArray(dbCategories)) {
@@ -505,11 +525,13 @@ export function MultiCategorySelect({
   const selectedSlugSet = useMemo(() => {
     const set = new Set<string>();
     for (const val of values) {
-      const resolved = resolveCatalogOption(catalog, val);
+      const trimmed = typeof val === "string" ? val.trim() : "";
+      if (!trimmed) continue;
+      const resolved = resolveCatalogOption(catalog, trimmed);
       if (resolved) {
-        set.add(resolved.slug);
-      } else if (typeof val === "string" && val.trim()) {
-        for (const eq of getEquivalentCategorySlugs(val)) set.add(eq);
+        set.add(resolved.slug.toLowerCase());
+      } else {
+        for (const eq of getEquivalentCategorySlugs(trimmed)) set.add(eq);
       }
     }
     return set;
@@ -522,7 +544,7 @@ export function MultiCategorySelect({
 
   const toggleCategory = (cat: CategoryOption) => {
     const targetValue = cat.slug || cat.id;
-    const alreadySelected = selectedSlugSet.has(cat.slug);
+    const alreadySelected = selectedSlugSet.has(cat.slug.toLowerCase());
     const remaining = values.filter((v) => !matchesCategoryValue(cat, v, catalog));
     if (alreadySelected) {
       onChange(remaining);

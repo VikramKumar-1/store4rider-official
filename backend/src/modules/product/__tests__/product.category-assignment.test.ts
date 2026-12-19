@@ -944,4 +944,184 @@ describe("DB-Backed Category Resolution, Bluetooth Helmets & Price-SEO Aliases",
     expect(touringPantsFull.categorySlugs).toContain("riding-pants");
     expect(touringPantsFull.categoryIds).toContain(CAT_TOURING_PANTS_ID);
   });
+
+  it("keeps distinct subcategories isolated in CATEGORY_ALIAS_MAP while preserving one-way parent search expansion", async () => {
+    const {
+      CATEGORY_ALIAS_MAP,
+      buildSearchSlugs,
+      buildHiddenCategoryCheckSlugs,
+      resolveCategoriesWithDb,
+    } = await import("../product.category-constants");
+
+    const getBidirectionalAliases = (slug: string): Set<string> => {
+      const clean = slug.toLowerCase().trim();
+      const set = new Set<string>(CATEGORY_ALIAS_MAP[clean] || []);
+      for (const [key, list] of Object.entries(CATEGORY_ALIAS_MAP)) {
+        if (list.includes(clean)) {
+          set.add(key);
+          for (const item of list) set.add(item);
+        }
+      }
+      set.delete(clean);
+      return set;
+    };
+
+    const isolatedPairs: Array<[string, string]> = [
+      ["touring-pants", "riding-pants"],
+      ["short-biking-boots", "sports-riding-shoes"],
+      ["short-biking-boots", "motorcycle-riding-boots"],
+      ["sports-riding-shoes", "motorcycle-riding-boots"],
+      ["bike-phone-holders", "communicators"],
+      ["bike-phone-holders", "gadgets"],
+      ["communicators", "gadgets"],
+      ["spares", "performance-parts"],
+      ["protectors-armour", "protectors"],
+      ["helmet-cleaners", "chain-care"],
+      ["bike-auxiliary-lights", "bike-auxiliary-lights-filters-flashers"],
+      ["full-face-helmets", "premium-full-face-helmets"],
+      ["full-gauntlet-gloves", "premium-full-gauntlet-riding-gloves"],
+      ["riding-jackets", "riding-jackets-motorcycle-jackets"],
+      ["riding-jackets", "rynox-riding-jacket"],
+      ["saddle-bags-bikes", "rynox-saddle-bags"],
+      ["tank-bags-bikes", "rynox-tank-bags"],
+      ["motorcycle-tail-bags", "rynox-tail-bags"],
+    ];
+
+    for (const [a, b] of isolatedPairs) {
+      expect(getBidirectionalAliases(a).has(b), `${a} should not alias ${b}`).toBe(false);
+      expect(getBidirectionalAliases(b).has(a), `${b} should not alias ${a}`).toBe(false);
+    }
+
+    // Leaf touring-pants does not leak all riding-pants; parent riding-pants keeps touring-pants & riding-jeans
+    expect(buildSearchSlugs("touring-pants")).not.toContain("riding-pants");
+    expect(buildSearchSlugs("riding-pants")).toContain("touring-pants");
+    expect(buildSearchSlugs("riding-pants")).toContain("motorcycle-riding-jeans");
+    expect(buildHiddenCategoryCheckSlugs("touring-pants")).not.toContain("riding-pants");
+    expect(buildHiddenCategoryCheckSlugs("riding-pants")).not.toContain("touring-pants");
+
+    // One-way parent expansion retains child/brand subcategories on storefront parent pages
+    expect(buildSearchSlugs("full-face-helmets")).toContain("premium-full-face-helmets");
+    expect(buildSearchSlugs("full-gauntlet-gloves")).toContain("premium-full-gauntlet-riding-gloves");
+    expect(buildSearchSlugs("riding-jackets")).toContain("riding-jackets-motorcycle-jackets");
+    expect(buildSearchSlugs("riding-jackets")).toContain("rynox-riding-jacket");
+    expect(buildSearchSlugs("tank-bags-bikes")).toContain("rynox-tank-bags");
+    expect(buildSearchSlugs("saddle-bags-bikes")).toContain("rynox-saddle-bags");
+    expect(buildSearchSlugs("motorcycle-tail-bags")).toContain("rynox-tail-bags");
+    expect(buildSearchSlugs("gadgets")).toContain("bike-phone-holders");
+    expect(buildSearchSlugs("gadgets")).toContain("communicators");
+    expect(buildSearchSlugs("bike-auxiliary-lights-filters-flashers")).toContain("bike-auxiliary-lights");
+    expect(buildSearchSlugs("spares")).toContain("performance-parts");
+    expect(buildSearchSlugs("motorcycle-riding-boots")).toContain("premium-riding-boots");
+    expect(buildSearchSlugs("motorcycle-helmets")).toContain("premium-full-face-helmets");
+    expect(buildSearchSlugs("riding-gear")).toContain("riding-jackets-motorcycle-jackets");
+
+    // resolveCategoriesWithDb keeps touring-pants alongside riding-pants when riding-pants already exists
+    const CAT_PANTS_ID = "6af185228ce2a255f3ce798c";
+    const CAT_TOURING_PANTS_ID = "6af185228ce2a255f3ce7990";
+    const resolved = resolveCategoriesWithDb({
+      name: "Solace Ion Air Mesh Riding Pants Black",
+      magentoCategories: "Riding Gear/Riding Pants/Touring Pants",
+      existingCategorySlugs: ["riding-gear", "riding-pants"],
+      dbCategories: [
+        ...mockDbCats,
+        { _id: CAT_PANTS_ID, name: "Riding Pants", slug: "riding-pants", parentId: CAT_RG_ID },
+        { _id: CAT_TOURING_PANTS_ID, name: "Touring Pants", slug: "touring-pants", parentId: CAT_PANTS_ID },
+      ],
+      requireParentAlreadyPresent: true,
+    });
+    expect(resolved.addedLeafSlugs).toContain("touring-pants");
+    expect(resolved.categorySlugs).toContain("riding-pants");
+    expect(resolved.categorySlugs).toContain("touring-pants");
+    expect(resolved.categoryIds).toContain(CAT_TOURING_PANTS_ID);
+  });
+
+  it("normalizes non-hex category slugs and includes a 24-hex primary categoryId slug even when categorySlugs is non-empty", async () => {
+    const CAT_RG_HEX = "6af1851f8ce2a255f3ce797c";
+    const CAT_PANTS_HEX = "6af185228ce2a255f3ce798c";
+    const CAT_TP_HEX = "6af185228ce2a255f3ce7990";
+
+    categoryFindMock.mockReturnValue(
+      makeExecChain([
+        { _id: CAT_TP_HEX, slug: "touring-pants" },
+        { _id: CAT_RG_HEX, slug: "riding-gear" },
+        { _id: CAT_PANTS_HEX, slug: "riding-pants" },
+      ])
+    );
+
+    await ProductService.createProduct({
+      name: "Solace Ion Air Mesh Riding Pants Black",
+      sku: "SOL-IONAIR-BLK-NORM",
+      basePrice: 8950,
+      categoryId: CAT_TP_HEX,
+      categorySlugs: ["/Riding-Gear.html", "RIDING-PANTS"],
+      description: "Mesh touring pants",
+      qty: 0,
+      stockStatus: 0,
+    });
+
+    const savedPayload = createMock.mock.calls[0][0];
+    expect(savedPayload.categoryId).toBe(CAT_TP_HEX);
+    expect(savedPayload.categorySlugs).toContain("riding-gear");
+    expect(savedPayload.categorySlugs).toContain("riding-pants");
+    expect(savedPayload.categorySlugs).toContain("touring-pants");
+    expect(savedPayload.categoryIds).toContain(CAT_TP_HEX);
+    expect(savedPayload.categorySlugs).not.toContain("/Riding-Gear.html");
+    expect(savedPayload.categorySlugs).not.toContain("RIDING-PANTS");
+  });
+
+  it("normalizes hiddenCategorySlugs on createProduct and maps all active subcategories in buildSearchSlugs and LEAF_TO_PARENT_MAP", async () => {
+    const CAT_TP_HEX = "6af185228ce2a255f3ce7990";
+    createMock.mockClear();
+    categoryFindMock.mockReturnValue(
+      makeExecChain([{ _id: CAT_TP_HEX, slug: "touring-pants" }])
+    );
+
+    await ProductService.createProduct({
+      name: "Create Hidden Slugs Product",
+      sku: "CREATE-HIDDEN-NORM-01",
+      basePrice: 5000,
+      categoryId: "riding-gear",
+      categorySlugs: ["riding-gear", "riding-pants", "touring-pants"],
+      hiddenCategorySlugs: [CAT_TP_HEX, "RIDING-PANTS.html"],
+      description: "Test create hiddenCategorySlugs normalization",
+      qty: 1,
+      stockStatus: 1,
+    });
+
+    expect(createMock).toHaveBeenCalledTimes(1);
+    const savedPayload = createMock.mock.calls[0][0];
+    expect(savedPayload.hiddenCategorySlugs).toEqual(["touring-pants", "riding-pants"]);
+
+    const { buildSearchSlugs, LEAF_TO_PARENT_MAP } = await import("../product.category-constants");
+    expect(buildSearchSlugs("riding-pants")).toEqual(
+      expect.arrayContaining(["premium-riding-pants", "sports-pants"])
+    );
+    expect(buildSearchSlugs("riding-jackets")).toEqual(
+      expect.arrayContaining(["touring-jackets", "ls2-riding-jackets", "premium-mesh-riding-jackets"])
+    );
+    expect(buildSearchSlugs("motorcycle-riding-boots")).toContain("touring-boots");
+    expect(buildSearchSlugs("riding-gloves")).toEqual(
+      expect.arrayContaining(["touring-gloves", "rynox-gloves", "royal-enfield-gloves", "premium-short-gloves"])
+    );
+    expect(buildSearchSlugs("short-motorbike-gloves")).toContain("premium-short-gloves");
+
+    expect(LEAF_TO_PARENT_MAP["riding-jackets-motorcycle-jackets"]).toBe("riding-gear");
+    expect(LEAF_TO_PARENT_MAP["rynox-riding-jacket"]).toBe("riding-gear");
+    expect(LEAF_TO_PARENT_MAP["touring-jackets"]).toBe("riding-gear");
+    expect(LEAF_TO_PARENT_MAP["ls2-riding-jackets"]).toBe("riding-gear");
+    expect(LEAF_TO_PARENT_MAP["premium-mesh-riding-jackets"]).toBe("riding-gear");
+    expect(LEAF_TO_PARENT_MAP["premium-riding-pants"]).toBe("riding-gear");
+    expect(LEAF_TO_PARENT_MAP["sports-pants"]).toBe("riding-gear");
+    expect(LEAF_TO_PARENT_MAP["touring-boots"]).toBe("riding-gear");
+    expect(LEAF_TO_PARENT_MAP["premium-riding-boots"]).toBe("riding-gear");
+    expect(LEAF_TO_PARENT_MAP["touring-gloves"]).toBe("riding-gear");
+    expect(LEAF_TO_PARENT_MAP["rynox-gloves"]).toBe("riding-gear");
+    expect(LEAF_TO_PARENT_MAP["royal-enfield-gloves"]).toBe("riding-gear");
+    expect(LEAF_TO_PARENT_MAP["premium-short-gloves"]).toBe("riding-gear");
+    expect(LEAF_TO_PARENT_MAP["premium-full-gauntlet-riding-gloves"]).toBe("riding-gear");
+    expect(LEAF_TO_PARENT_MAP["rynox-saddle-bags"]).toBe("motorcycle-bags-bike-luggage");
+    expect(LEAF_TO_PARENT_MAP["rynox-tank-bags"]).toBe("motorcycle-bags-bike-luggage");
+    expect(LEAF_TO_PARENT_MAP["rynox-tail-bags"]).toBe("motorcycle-bags-bike-luggage");
+    expect(LEAF_TO_PARENT_MAP["protectors"]).toBe("motorcycle-accessories-online");
+  });
 });

@@ -105,6 +105,14 @@ describe('CategoryService — Comprehensive Unit Tests', () => {
       await CategoryService.getCategoryBySlug('full-face-helmets.html');
       expect(CategoryRepository.findBySlug).toHaveBeenCalledWith('full-face-helmets');
     });
+
+    it('should normalize leading slash, uppercase, and .html extension in getCategoryBySlug', async () => {
+      const mockCat = { _id: '1', name: 'Touring Pants', slug: 'touring-pants' };
+      vi.mocked(CategoryRepository.findBySlug).mockResolvedValue(mockCat as any);
+
+      await CategoryService.getCategoryBySlug('/Touring-Pants.html');
+      expect(CategoryRepository.findBySlug).toHaveBeenCalledWith('touring-pants');
+    });
   });
 
   describe('3. Circular Hierarchy & Validation Guards', () => {

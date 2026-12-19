@@ -591,9 +591,17 @@ export function AdminProducts() {
                         <div className="flex items-center gap-2 flex-wrap mt-0.5">
                           <span className="text-[11px] text-slate-400">{product.brand || "Store4Riders"}</span>
                           {product.categorySlugs && product.categorySlugs.length > 0 && (
-                            <span className="inline-flex items-center gap-1 text-[10px] bg-slate-100 text-slate-600 border border-slate-200 px-1.5 py-0.5 rounded font-mono">
+                            <span
+                              className="inline-flex items-center gap-1 text-[10px] bg-slate-100 text-slate-600 border border-slate-200 px-1.5 py-0.5 rounded font-mono"
+                              title={product.categorySlugs.join(", ")}
+                            >
                               <FolderTree size={9} className="text-slate-400" />
                               {product.categorySlugs[0]}
+                              {product.categorySlugs.length > 1 && (
+                                <span className="text-slate-400 font-sans font-semibold">
+                                  +{product.categorySlugs.length - 1}
+                                </span>
+                              )}
                             </span>
                           )}
                         </div>

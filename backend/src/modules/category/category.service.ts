@@ -286,7 +286,7 @@ export class CategoryService {
   }
 
   static async getCategoryBySlug(slug: string): Promise<ICategory | null> {
-    const cleanSlug = slug.replace(/\.html$/i, "");
+    const cleanSlug = slug.replace(/\.html$/i, "").replace(/^\/+/, "").toLowerCase().trim();
     const cacheKey = `cat_slug_v2_${cleanSlug}`;
     const cached = await getCache(cacheKey);
     if (cached) {

@@ -601,9 +601,9 @@ export const AdminCategories = () => {
             (c) =>
               String(c._id || "") === rawParentId ||
               String(c.id || "") === rawParentId ||
-              String(c.slug || "").toLowerCase() === rawParentId.toLowerCase() ||
-              areCategorySlugsEquivalent(c.slug, rawParentId)
-          )
+              String(c.slug || "").toLowerCase() === rawParentId.toLowerCase()
+          ) ||
+          canonicalMenuCategories.find((c) => areCategorySlugsEquivalent(c.slug, rawParentId))
         : undefined;
       const normalizedParentId = matchedParent
         ? String(matchedParent._id || matchedParent.slug)

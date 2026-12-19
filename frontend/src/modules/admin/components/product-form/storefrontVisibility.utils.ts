@@ -323,10 +323,15 @@ export function computeStorefrontCategoryVisibility({
   const byId = new Map<string, CategoryOption>();
   const bySlug = new Map<string, CategoryOption>();
 
+  // Pass 1: register exact IDs and exact slugs so no alias can hijack another option's slot
   for (const opt of options) {
     if (opt.id && !byId.has(opt.id)) byId.set(opt.id, opt);
     const s = opt.slug.toLowerCase().trim();
     if (s && !bySlug.has(s)) bySlug.set(s, opt);
+  }
+  // Pass 2: register non-exact equivalent aliases only into unclaimed slots
+  for (const opt of options) {
+    const s = opt.slug.toLowerCase().trim();
     for (const eq of getEquivalentCategorySlugs(s)) {
       if (!bySlug.has(eq)) bySlug.set(eq, opt);
     }
@@ -379,11 +384,13 @@ export function computeStorefrontCategoryVisibility({
   }
   for (const slug of categorySlugs) {
     if (!slug) continue;
+    const resolvedSlug = resolveOption(slug);
     const matchesPrimary =
       primaryOpt &&
       (slug.trim() === categoryId.trim() ||
-        resolveOption(slug)?.slug === primaryOpt.slug ||
-        areCategorySlugsEquivalent(slug, primaryOpt.slug));
+        (resolvedSlug
+          ? resolvedSlug.slug === primaryOpt.slug
+          : areCategorySlugsEquivalent(slug, primaryOpt.slug)));
     registerRawSlug(slug, matchesPrimary ? "primary" : "additional");
   }
 

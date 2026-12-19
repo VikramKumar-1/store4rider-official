@@ -290,4 +290,176 @@ describe("ModernCategorySelect and MultiCategorySelect", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Touring Pants$/i }));
     expect(onChange).toHaveBeenCalledWith(["riding-pants", "touring-pants"]);
   });
+
+  it("keeps live-DB Touring Pants, boot subcategories, and distinct legacy categories selectable without collapsing chips", () => {
+    const liveLikeDbCategories = [
+      {
+        _id: "6af1851f8ce2a255f3ce797c",
+        name: "Riding Gear",
+        slug: "riding-gear",
+        includeInMenu: true,
+        children: [
+          {
+            _id: "6af185228ce2a255f3ce798c",
+            name: "Riding Pants",
+            slug: "riding-pants",
+            includeInMenu: true,
+            children: [
+              {
+                _id: "6af185228ce2a255f3ce7990",
+                name: "Touring Pants",
+                slug: "touring-pants",
+                includeInMenu: true,
+                children: [],
+              },
+            ],
+          },
+          {
+            _id: "id-jackets",
+            name: "Riding Jackets",
+            slug: "riding-jackets",
+            includeInMenu: true,
+            children: [
+              {
+                _id: "id-jackets-mc",
+                name: "Motorcycle Riding Jackets",
+                slug: "riding-jackets-motorcycle-jackets",
+                includeInMenu: true,
+                children: [],
+              },
+            ],
+          },
+          {
+            _id: "id-boots",
+            name: "Motorcycle riding boots",
+            slug: "motorcycle-riding-boots",
+            includeInMenu: true,
+            children: [
+              {
+                _id: "id-short-boots",
+                name: "Short biking boots",
+                slug: "short-biking-boots",
+                includeInMenu: true,
+                children: [],
+              },
+              {
+                _id: "id-sports-shoes",
+                name: "Sports riding shoes",
+                slug: "sports-riding-shoes",
+                includeInMenu: true,
+                children: [],
+              },
+            ],
+          },
+          {
+            _id: "id-gloves",
+            name: "Riding Gloves",
+            slug: "riding-gloves",
+            includeInMenu: true,
+            children: [
+              {
+                _id: "id-fg",
+                name: "Full Gauntlet Gloves",
+                slug: "full-gauntlet-gloves",
+                includeInMenu: true,
+                children: [],
+              },
+              {
+                _id: "id-fg-prem",
+                name: "Premium Full Gauntlet Riding Gloves",
+                slug: "premium-full-gauntlet-riding-gloves",
+                includeInMenu: true,
+                children: [],
+              },
+            ],
+          },
+          {
+            _id: "id-protectors-armour",
+            name: "Protectors & Armour",
+            slug: "protectors-armour",
+            includeInMenu: true,
+            children: [],
+          },
+        ],
+      },
+      {
+        _id: "id-accessories",
+        name: "Motorcycle Accessories",
+        slug: "motorcycle-accessories-online",
+        includeInMenu: true,
+        children: [
+          {
+            _id: "id-protectors",
+            name: "Protectors",
+            slug: "protectors",
+            includeInMenu: true,
+            children: [],
+          },
+        ],
+      },
+    ];
+
+    const onMultiChange = vi.fn();
+    const { rerender, unmount } = render(
+      <MultiCategorySelect
+        values={["riding-gear", "riding-pants"]}
+        onChange={onMultiChange}
+        dbCategories={liveLikeDbCategories}
+        primaryCategory="riding-gear"
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Search and attach/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Touring Pants$/i }));
+    expect(onMultiChange).toHaveBeenCalledWith(["riding-gear", "riding-pants", "touring-pants"]);
+
+    // Re-render with Touring Pants attached (plus a duplicate raw entry to verify clean toggle off)
+    rerender(
+      <MultiCategorySelect
+        values={["riding-gear", "riding-pants", "touring-pants", "touring-pants"]}
+        onChange={onMultiChange}
+        dbCategories={liveLikeDbCategories}
+        primaryCategory="riding-gear"
+      />
+    );
+    expect(screen.queryAllByText("Primary").length).toBe(1);
+    expect(screen.getByRole("button", { name: "Remove Riding Pants" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Remove Touring Pants" })).toBeDefined();
+    expect(countAdditionalCategories(["riding-gear", "riding-pants", "touring-pants"], liveLikeDbCategories, "riding-gear")).toBe(2);
+
+    const touringBtn = screen.getByRole("button", { name: /^Touring Pants$/i });
+    const touringCheckbox = touringBtn.querySelector("input[type='checkbox']") as HTMLInputElement;
+    expect(touringCheckbox.checked).toBe(true);
+    fireEvent.click(touringBtn);
+    expect(onMultiChange).toHaveBeenLastCalledWith(["riding-gear", "riding-pants"]);
+
+    // Boots subcategories remain distinct chips
+    rerender(
+      <MultiCategorySelect
+        values={["motorcycle-riding-boots", "short-biking-boots", "sports-riding-shoes"]}
+        onChange={onMultiChange}
+        dbCategories={liveLikeDbCategories}
+        primaryCategory="motorcycle-riding-boots"
+      />
+    );
+    expect(screen.getByRole("button", { name: "Remove Short biking boots" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Remove Sports riding shoes" })).toBeDefined();
+    unmount();
+
+    // Primary picker displays Touring Pants (not Riding Pants) and exposes distinct DB categories
+    const onPrimaryChange = vi.fn();
+    render(
+      <ModernCategorySelect
+        value="touring-pants"
+        onChange={onPrimaryChange}
+        dbCategories={liveLikeDbCategories}
+      />
+    );
+    const primaryTrigger = screen.getByText("Touring Pants", { selector: "span.font-semibold" });
+    expect(primaryTrigger).toBeDefined();
+    fireEvent.click(primaryTrigger.closest("button")!);
+    expect(screen.getByRole("button", { name: /^Motorcycle Riding Jackets$/i })).toBeDefined();
+    expect(screen.getByRole("button", { name: /^Premium Full Gauntlet Riding Gloves$/i })).toBeDefined();
+    expect(screen.getByRole("button", { name: /^Protectors$/i })).toBeDefined();
+  });
 });

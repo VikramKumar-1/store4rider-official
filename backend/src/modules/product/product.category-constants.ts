@@ -20,7 +20,7 @@ export const CATEGORY_ALIAS_MAP: Record<string, string[]> = {
   // ── Helmets ──
   "motorcycle-helmets": ["motorcycle-helmets", "helmets"],
   "helmets": ["motorcycle-helmets", "helmets"],
-  "full-face-helmets": ["full-face-helmets", "full-face-helmet", "full-face", "premium-full-face-helmets"],
+  "full-face-helmets": ["full-face-helmets", "full-face-helmet", "full-face"],
   "modular-helmets": ["modular-helmets-flip-up-helmets", "modular-flip-up", "modular-helmet"],
   "modular-helmets-flip-up-helmets": ["modular-helmets", "modular-flip-up", "modular-helmet"],
   "off-road-helmets": ["off-road-helmets-motocross-helmet", "motocross-helmet", "off-road-helmet", "motocross-helmets"],
@@ -34,15 +34,14 @@ export const CATEGORY_ALIAS_MAP: Record<string, string[]> = {
   "balaclava": ["balaclava", "balaclavas", "face-mask", "head-mask", "motorcycle-balaclavas", "motorcycle-balaclava"],
   "bluetooth-intercoms": ["bluetooth-intercoms", "communicators", "communicator", "intercom", "bluetooth", "motorcycle-intercoms"],
   "communicators": ["bluetooth-intercoms", "communicators", "communicator", "intercom", "bluetooth", "motorcycle-intercoms"],
-  "helmet-cleaners": ["helmet-cleaner", "motorcycle-care", "cleaner"],
+  "helmet-cleaners": ["helmet-cleaners", "helmet-cleaner", "cleaner"],
 
   // ── Riding Jackets & Suits ──
-  "riding-jacket": ["riding-jackets-bike-jackets", "riding-jackets-motorcycle-jackets", "riding-jackets", "motorcycle-jackets", "rynox-riding-jacket"],
-  "riding-jackets": ["riding-jackets-bike-jackets", "riding-jackets-motorcycle-jackets", "riding-jacket", "motorcycle-jackets", "rynox-riding-jacket"],
-  "riding-jackets-bike-jackets": ["riding-jackets", "riding-jacket", "riding-jackets-motorcycle-jackets", "motorcycle-jackets"],
-  "riding-jackets-motorcycle-jackets": ["riding-jackets", "riding-jacket", "riding-jackets-bike-jackets", "motorcycle-jackets"],
-  "motorcycle-riding-jackets": ["riding-jackets", "riding-jacket", "riding-jackets-bike-jackets", "riding-jackets-motorcycle-jackets", "motorcycle-jackets"],
-  "protectors-armour": ["protectors-armour", "protectors", "armour", "armor"],
+  "riding-jacket": ["riding-jackets-bike-jackets", "riding-jackets", "motorcycle-jackets"],
+  "riding-jackets": ["riding-jackets-bike-jackets", "riding-jacket", "motorcycle-jackets"],
+  "riding-jackets-bike-jackets": ["riding-jackets", "riding-jacket", "motorcycle-jackets"],
+  "motorcycle-riding-jackets": ["riding-jackets", "riding-jacket", "riding-jackets-bike-jackets", "motorcycle-jackets"],
+  "protectors-armour": ["protectors-armour", "armour", "armor"],
   "racing-suits": ["racing-suits", "racing-suit"],
   "women-riding-gear": ["women-riding-gear", "riding-gear-for-women"],
   "riding-gear-for-women": ["riding-gear-for-women", "women-riding-gear"],
@@ -55,13 +54,13 @@ export const CATEGORY_ALIAS_MAP: Record<string, string[]> = {
   "motorcycle-rain-gear-for-bikers": ["monsoon-gear-for-riders", "monsoon-gear", "rain-gear", "rain-wear"],
 
   // ── Riding Pants ──
-  "riding-pants": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants", "touring-pants", "touring-pant"],
-  "riding-pant": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants", "touring-pants", "touring-pant"],
-  "motorcycle-riding-pants": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants", "touring-pants", "touring-pant"],
-  "biker-pants": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants", "touring-pants", "touring-pant"],
+  "riding-pants": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants"],
+  "riding-pant": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants"],
+  "motorcycle-riding-pants": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants"],
+  "biker-pants": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants"],
   "riding-jeans": ["riding-jeans", "motorcycle-riding-jeans", "riding-jean"],
   "motorcycle-riding-jeans": ["motorcycle-riding-jeans", "riding-jeans", "riding-jean"],
-  "touring-pants": ["touring-pants", "touring-pant", "riding-pants"],
+  "touring-pants": ["touring-pants", "touring-pant"],
   "knee-guards": ["knee-guards-for-bikers", "knee-guard", "knee-guards"],
   "knee-guards-for-bikers": ["knee-guards", "knee-guard"],
   "knee-guards-bikers": ["knee-guards-for-bikers", "knee-guards", "knee-guard", "knee-guards-bikers"],
@@ -72,9 +71,8 @@ export const CATEGORY_ALIAS_MAP: Record<string, string[]> = {
   "riding-gloves-biker-gloves": ["riding-gloves", "motorcycle-riding-gloves", "gloves", "biker-gloves"],
   "bike-gloves": ["riding-gloves", "riding-gloves-biker-gloves", "motorcycle-riding-gloves", "gloves", "biker-gloves"],
   "biker-gloves": ["riding-gloves", "riding-gloves-biker-gloves", "motorcycle-riding-gloves", "gloves", "biker-gloves"],
-  "full-gauntlet-gloves": ["full-gauntlet-gloves", "premium-full-gauntlet-riding-gloves"],
-  "full-gauntlet-riding-gloves": ["full-gauntlet-gloves", "premium-full-gauntlet-riding-gloves"],
-  "premium-full-gauntlet-riding-gloves": ["full-gauntlet-gloves"],
+  "full-gauntlet-gloves": ["full-gauntlet-gloves", "full-gauntlet-riding-gloves"],
+  "full-gauntlet-riding-gloves": ["full-gauntlet-gloves", "full-gauntlet-riding-gloves"],
   "semi-gauntlet-gloves": ["semi-gauntlet-bike-riding-gloves", "semi-gauntlet"],
   "semi-gauntlet-bike-riding-gloves": ["semi-gauntlet-gloves", "semi-gauntlet"],
   "short-motorbike-gloves": ["short-cuff-biker-gloves", "short-cuff-biker-glove"],
@@ -83,12 +81,12 @@ export const CATEGORY_ALIAS_MAP: Record<string, string[]> = {
   "short-biking-gloves": ["short-motorbike-gloves", "short-cuff-biker-gloves", "short-cuff-biker-glove"],
 
   // ── Riding Boots ──
-  "riding-boots": ["motorcycle-riding-boots", "premium-riding-boots", "short-biking-boots", "sports-riding-shoes"],
-  "motorcycle-riding-boots": ["motorcycle-riding-boots", "premium-riding-boots", "riding-boots"],
+  "riding-boots": ["motorcycle-riding-boots", "riding-boots"],
+  "motorcycle-riding-boots": ["motorcycle-riding-boots", "riding-boots"],
   "short-biking-boots": ["short-city-riding-biking-boots", "short-biking-boots", "short-biking-boot", "short-riding-boots-city-riding-shoes"],
   "short-city-riding-biking-boots": ["short-biking-boots", "short-biking-boot", "short-riding-boots-city-riding-shoes"],
-  "short-riding-boots-city-riding-shoes": ["short-biking-boots", "short-city-riding-biking-boots", "short-biking-boot", "sports-riding-shoes"],
-  "sports-riding-shoes": ["sport-riding-shoes", "sports-riding-shoes", "sport-riding-shoe", "sports-riding-shoe", "short-riding-boots-city-riding-shoes"],
+  "short-riding-boots-city-riding-shoes": ["short-biking-boots", "short-city-riding-biking-boots", "short-biking-boot"],
+  "sports-riding-shoes": ["sport-riding-shoes", "sports-riding-shoes", "sport-riding-shoe", "sports-riding-shoe"],
   "sport-riding-shoes": ["sports-riding-shoes", "sport-riding-shoes", "sport-riding-shoe"],
   "off-road-boots": ["off-road-riding-boots-motocross-boots", "off-road-riding-boots", "motocross-boots", "adventure-off-road-riding-boots"],
   "off-road-riding-boots": ["off-road-boots", "off-road-riding-boots", "motocross-boots", "adventure-off-road-riding-boots"],
@@ -101,14 +99,14 @@ export const CATEGORY_ALIAS_MAP: Record<string, string[]> = {
   "bike-luggage": ["motorcycle-bags-bike-luggage", "luggage", "bike-luggage", "motorcycle-bags", "luggage-bags"],
   "motorcycle-bags": ["motorcycle-bags-bike-luggage", "luggage", "bike-luggage", "motorcycle-bags", "luggage-bags"],
   "luggage-bags": ["motorcycle-bags-bike-luggage", "luggage", "bike-luggage", "motorcycle-bags", "luggage-bags"],
-  "tank-bags": ["tank-bags-for-bike", "rynox-tank-bags", "tank-bags"],
-  "tank-bags-bikes": ["tank-bags-for-bike", "tank-bags", "rynox-tank-bags", "tank-bags-bikes"],
-  "tank-bags-for-bike": ["tank-bags", "rynox-tank-bags"],
-  "saddle-bags": ["saddle-bags-for-bikes-panniers", "saddle-bags-bikes", "rynox-saddle-bags", "saddle-bags"],
-  "saddle-bags-bikes": ["saddle-bags-for-bikes-panniers", "saddle-bags", "rynox-saddle-bags"],
-  "saddle-bags-for-bikes-panniers": ["saddle-bags", "saddle-bags-bikes", "rynox-saddle-bags"],
-  "motorcycle-tail-bags": ["motorcycle-tail-bags", "rynox-tail-bags", "tail-bags"],
-  "tail-bags": ["motorcycle-tail-bags", "rynox-tail-bags"],
+  "tank-bags": ["tank-bags-for-bike", "tank-bags"],
+  "tank-bags-bikes": ["tank-bags-for-bike", "tank-bags", "tank-bags-bikes"],
+  "tank-bags-for-bike": ["tank-bags", "tank-bags-bikes"],
+  "saddle-bags": ["saddle-bags-for-bikes-panniers", "saddle-bags-bikes", "saddle-bags"],
+  "saddle-bags-bikes": ["saddle-bags-for-bikes-panniers", "saddle-bags", "saddle-bags-bikes"],
+  "saddle-bags-for-bikes-panniers": ["saddle-bags", "saddle-bags-bikes"],
+  "motorcycle-tail-bags": ["motorcycle-tail-bags", "tail-bags"],
+  "tail-bags": ["motorcycle-tail-bags", "tail-bags"],
   "top-box": ["top-box", "top-case", "bike-top-box", "bike-top-boxes-aluminium-top-box", "bike-top-box-cases"],
   "bike-top-box": ["top-box", "top-boxes", "bike-top-box", "bike-top-boxes-aluminium-top-box", "bike-top-box-cases", "top-case"],
   "bike-top-boxes-aluminium-top-box": ["bike-top-box", "top-box", "top-boxes", "bike-top-box-cases"],
@@ -135,9 +133,9 @@ export const CATEGORY_ALIAS_MAP: Record<string, string[]> = {
   "motorcycle-accessories-online": ["motorcycle-accessories-bike-accessories", "motorcycle-accessories-online", "bike-accessories"],
   "motorcycle-accessories-bike-accessories": ["motorcycle-accessories-online", "motorcycle-accessories-bike-accessories", "bike-accessories"],
   "bike-accessories": ["motorcycle-accessories-bike-accessories", "motorcycle-accessories-online", "bike-accessories"],
-  "bike-auxiliary-lights-filters-flashers": ["bike-auxiliary-lights-filters-flashers", "bike-auxiliary-lights"],
-  "auxiliary-lights": ["bike-auxiliary-lights", "bike-auxiliary-light", "bike-auxiliary-lights-filters-flashers"],
-  "bike-auxiliary-lights": ["auxiliary-lights", "bike-auxiliary-lights", "bike-auxiliary-lights-filters-flashers"],
+  "bike-auxiliary-lights-filters-flashers": ["bike-auxiliary-lights-filters-flashers"],
+  "auxiliary-lights": ["bike-auxiliary-lights", "bike-auxiliary-light", "auxiliary-lights"],
+  "bike-auxiliary-lights": ["auxiliary-lights", "bike-auxiliary-lights", "bike-auxiliary-light"],
   "auxiliary-light-filter": ["auxiliary-light-filters", "auxiliary-light-filter"],
   "auxiliary-light-filters": ["auxiliary-light-filter", "auxiliary-light-filters"],
   "clamps-and-mounts-for-lights": ["bike-auxiliary-light-clamps-and-mounts", "bike-auxiliary-light-clamps-and-mount"],
@@ -157,13 +155,13 @@ export const CATEGORY_ALIAS_MAP: Record<string, string[]> = {
   "motorcycle-care": ["chain-care", "motorcycle-care"],
 
   // ── Gadgets ──
-  "gadgets": ["gadgets", "bike-phone-holders", "bike-phone-holders-mobile-holder-for-bike", "communicators", "bluetooth-intercoms"],
+  "gadgets": ["gadgets"],
   "bike-phone-holders": ["bike-phone-holders-mobile-holder-for-bike", "mobile-holder-for-bike", "bike-phone-holders"],
   "bike-phone-holders-mobile-holder-for-bike": ["bike-phone-holders", "mobile-holder-for-bike"],
 
   // ── Spares ──
-  "spares": ["bike-spare-parts-online", "performance-parts", "spares", "bike-spares"],
-  "bike-spares": ["bike-spare-parts-online", "performance-parts", "spares", "bike-spares"],
+  "spares": ["bike-spare-parts-online", "spares", "bike-spares"],
+  "bike-spares": ["bike-spare-parts-online", "spares", "bike-spares"],
   "bike-spare-parts-online": ["spares", "bike-spare-parts-online", "bike-spares"],
   "chain-sprocket-kits": ["chain-sprocket-kits", "chain-sprocket-kit"],
   "iridium-spark-plugs": ["iridium-spark-plug", "iridium-spark-plugs"],
@@ -316,7 +314,15 @@ export function buildSearchSlugs(cleanSlug: string): string[] {
     cleanSlug === "motorcycle-riding-pants" ||
     cleanSlug === "biker-pants"
   ) {
-    searchSlugs.push("motorcycle-riding-jeans", "riding-jeans", "riding-jean", "touring-pants", "touring-pant");
+    searchSlugs.push(
+      "motorcycle-riding-jeans",
+      "riding-jeans",
+      "riding-jean",
+      "touring-pants",
+      "touring-pant",
+      "premium-riding-pants",
+      "sports-pants"
+    );
   }
 
   if (
@@ -330,11 +336,86 @@ export function buildSearchSlugs(cleanSlug: string): string[] {
   }
 
   if (
+    cleanSlug === "full-face-helmets" ||
+    cleanSlug === "full-face-helmet" ||
+    cleanSlug === "full-face"
+  ) {
+    searchSlugs.push("premium-full-face-helmets");
+  }
+
+  if (
+    cleanSlug === "full-gauntlet-gloves" ||
+    cleanSlug === "full-gauntlet-riding-gloves"
+  ) {
+    searchSlugs.push("premium-full-gauntlet-riding-gloves");
+  }
+
+  if (
+    cleanSlug === "riding-jackets" ||
+    cleanSlug === "riding-jacket" ||
+    cleanSlug === "riding-jackets-bike-jackets" ||
+    cleanSlug === "motorcycle-jackets" ||
+    cleanSlug === "motorcycle-riding-jackets"
+  ) {
+    searchSlugs.push(
+      "riding-jackets-motorcycle-jackets",
+      "rynox-riding-jacket",
+      "touring-jackets",
+      "ls2-riding-jackets",
+      "premium-mesh-riding-jackets"
+    );
+  }
+
+  if (
+    cleanSlug === "tank-bags" ||
+    cleanSlug === "tank-bags-bikes" ||
+    cleanSlug === "tank-bags-for-bike"
+  ) {
+    searchSlugs.push("rynox-tank-bags");
+  }
+
+  if (
+    cleanSlug === "saddle-bags" ||
+    cleanSlug === "saddle-bags-bikes" ||
+    cleanSlug === "saddle-bags-for-bikes-panniers"
+  ) {
+    searchSlugs.push("rynox-saddle-bags");
+  }
+
+  if (
+    cleanSlug === "motorcycle-tail-bags" ||
+    cleanSlug === "tail-bags"
+  ) {
+    searchSlugs.push("rynox-tail-bags");
+  }
+
+  if (cleanSlug === "gadgets") {
+    searchSlugs.push(
+      "bike-phone-holders",
+      "bike-phone-holders-mobile-holder-for-bike",
+      "communicators",
+      "bluetooth-intercoms"
+    );
+  }
+
+  if (cleanSlug === "bike-auxiliary-lights-filters-flashers") {
+    searchSlugs.push("bike-auxiliary-lights", "auxiliary-lights", "auxiliary-light");
+  }
+
+  if (
+    cleanSlug === "spares" ||
+    cleanSlug === "bike-spares" ||
+    cleanSlug === "bike-spare-parts-online"
+  ) {
+    searchSlugs.push("performance-parts");
+  }
+
+  if (
     cleanSlug === "motorcycle-riding-boots" ||
     cleanSlug === "riding-boots" ||
     cleanSlug === "riding-boot"
   ) {
-    searchSlugs.push(...CATEGORY_DOMAIN_GROUPS.FOOTWEAR);
+    searchSlugs.push(...CATEGORY_DOMAIN_GROUPS.FOOTWEAR, "premium-riding-boots", "touring-boots");
   }
 
   if (
@@ -345,11 +426,24 @@ export function buildSearchSlugs(cleanSlug: string): string[] {
     cleanSlug === "gloves" ||
     cleanSlug === "biker-gloves"
   ) {
-    searchSlugs.push(...CATEGORY_DOMAIN_GROUPS.GLOVES);
+    searchSlugs.push(
+      ...CATEGORY_DOMAIN_GROUPS.GLOVES,
+      "touring-gloves",
+      "rynox-gloves",
+      "royal-enfield-gloves",
+      "premium-short-gloves"
+    );
+  }
+
+  if (
+    cleanSlug === "short-motorbike-gloves" ||
+    cleanSlug === "short-cuff-biker-gloves"
+  ) {
+    searchSlugs.push("premium-short-gloves");
   }
 
   if (cleanSlug === "motorcycle-helmets" || cleanSlug === "helmets") {
-    searchSlugs.push(...CATEGORY_DOMAIN_GROUPS.HELMETS);
+    searchSlugs.push(...CATEGORY_DOMAIN_GROUPS.HELMETS, "premium-full-face-helmets");
   }
 
   if (cleanSlug === "riding-gear") {
@@ -357,11 +451,24 @@ export function buildSearchSlugs(cleanSlug: string): string[] {
       "riding-jackets",
       "riding-jackets-bike-jackets",
       "riding-jackets-motorcycle-jackets",
+      "rynox-riding-jacket",
+      "touring-jackets",
+      "ls2-riding-jackets",
+      "premium-mesh-riding-jackets",
       "racing-suits",
       "riding-pants",
       "touring-pants",
+      "premium-riding-pants",
+      "sports-pants",
       "motorcycle-riding-jeans",
       "riding-jeans",
+      "premium-riding-boots",
+      "touring-boots",
+      "premium-full-gauntlet-riding-gloves",
+      "touring-gloves",
+      "rynox-gloves",
+      "royal-enfield-gloves",
+      "premium-short-gloves",
       ...CATEGORY_DOMAIN_GROUPS.FOOTWEAR,
       ...CATEGORY_DOMAIN_GROUPS.GLOVES,
       ...CATEGORY_DOMAIN_GROUPS.DISCIPLINE
@@ -383,7 +490,13 @@ export function resolveSearchTermCategorySlugs(term: string): string[] {
   if (/^(helmet|helmets|headgear)$/i.test(clean)) {
     matchedSlugs.push("motorcycle-helmets", "helmets", ...CATEGORY_DOMAIN_GROUPS.HELMETS);
   } else if (/^(jacket|jackets|suit|suits)$/i.test(clean)) {
-    matchedSlugs.push("riding-jackets", "riding-jacket", ...(CATEGORY_ALIAS_MAP["riding-jackets"] || []));
+    matchedSlugs.push(
+      "riding-jackets",
+      "riding-jacket",
+      "riding-jackets-motorcycle-jackets",
+      "rynox-riding-jacket",
+      ...(CATEGORY_ALIAS_MAP["riding-jackets"] || [])
+    );
   } else if (/^(pant|pants|trouser|trousers|jeans?)$/i.test(clean)) {
     matchedSlugs.push("riding-pants", "riding-pant", "motorcycle-riding-pants", "touring-pants", "motorcycle-riding-jeans", "riding-jeans");
   } else if (/^(boot|boots|shoes?|footwear)$/i.test(clean)) {
@@ -814,19 +927,33 @@ export const LEAF_TO_PARENT_MAP: Record<string, string> = {
 
   // Riding Gear
   "riding-jackets": "riding-gear",
+  "riding-jackets-motorcycle-jackets": "riding-gear",
+  "rynox-riding-jacket": "riding-gear",
+  "touring-jackets": "riding-gear",
+  "ls2-riding-jackets": "riding-gear",
+  "premium-mesh-riding-jackets": "riding-gear",
   "protectors-armour": "riding-gear",
   "riding-pants": "riding-gear",
   "motorcycle-riding-jeans": "riding-gear",
   "touring-pants": "riding-gear",
+  "premium-riding-pants": "riding-gear",
+  "sports-pants": "riding-gear",
   "knee-guards-bikers": "riding-gear",
   "riding-gloves": "riding-gear",
   "full-gauntlet-gloves": "riding-gear",
+  "premium-full-gauntlet-riding-gloves": "riding-gear",
   "semi-gauntlet-gloves": "riding-gear",
   "short-motorbike-gloves": "riding-gear",
+  "premium-short-gloves": "riding-gear",
+  "touring-gloves": "riding-gear",
+  "rynox-gloves": "riding-gear",
+  "royal-enfield-gloves": "riding-gear",
   "motorcycle-riding-boots": "riding-gear",
   "short-biking-boots": "riding-gear",
   "sports-riding-shoes": "riding-gear",
   "off-road-riding-boots": "riding-gear",
+  "touring-boots": "riding-gear",
+  "premium-riding-boots": "riding-gear",
   "off-road-motocross-riding-gear": "riding-gear",
   "touring-gear": "riding-gear",
   "monsoon-gear": "riding-gear",
@@ -834,8 +961,11 @@ export const LEAF_TO_PARENT_MAP: Record<string, string> = {
 
   // Luggage
   "tank-bags-bikes": "motorcycle-bags-bike-luggage",
+  "rynox-tank-bags": "motorcycle-bags-bike-luggage",
   "saddle-bags-bikes": "motorcycle-bags-bike-luggage",
+  "rynox-saddle-bags": "motorcycle-bags-bike-luggage",
   "motorcycle-tail-bags": "motorcycle-bags-bike-luggage",
+  "rynox-tail-bags": "motorcycle-bags-bike-luggage",
   "bike-top-box": "motorcycle-bags-bike-luggage",
   "crash-bar-bags": "motorcycle-bags-bike-luggage",
   "thigh-bags": "motorcycle-bags-bike-luggage",
@@ -844,6 +974,7 @@ export const LEAF_TO_PARENT_MAP: Record<string, string> = {
   "motorcycle-other-luggage": "motorcycle-bags-bike-luggage",
 
   // Accessories
+  "protectors": "motorcycle-accessories-online",
   "bike-auxiliary-lights-filters-flashers": "motorcycle-accessories-online",
   "bike-auxiliary-lights": "motorcycle-accessories-online",
   "auxiliary-light-filters": "motorcycle-accessories-online",

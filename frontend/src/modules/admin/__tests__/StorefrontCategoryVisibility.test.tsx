@@ -141,4 +141,46 @@ describe("Storefront Category Visibility Preview & Instant Hide Override", () =>
       expect.stringContaining("Touring Gear")
     );
   });
+
+  it("tracks riding-gear, riding-pants, and touring-pants distinctly so hiding riding-pants does not hide touring-pants", () => {
+    const pantsTree = [
+      {
+        _id: "id-rg",
+        name: "Riding Gear",
+        slug: "riding-gear",
+        includeInMenu: true,
+        children: [
+          {
+            _id: "id-rp",
+            name: "Riding Pants",
+            slug: "riding-pants",
+            includeInMenu: true,
+            children: [
+              {
+                _id: "id-tp",
+                name: "Touring Pants",
+                slug: "touring-pants",
+                includeInMenu: true,
+                children: [],
+              },
+            ],
+          },
+        ],
+      },
+    ];
+
+    const entries = computeStorefrontCategoryVisibility({
+      productName: "Solace Ion Air Mesh Riding Pants Black",
+      categoryId: "riding-gear",
+      categorySlugs: ["riding-gear", "riding-pants", "touring-pants"],
+      hiddenCategorySlugs: ["riding-pants"],
+      dbCategories: pantsTree,
+    });
+
+    const bySlug = new Map(entries.map((e) => [e.slug, e]));
+    expect(bySlug.get("riding-gear")?.status).toBe("visible");
+    expect(bySlug.get("riding-pants")?.status).toBe("hidden_by_admin");
+    expect(bySlug.get("touring-pants")?.status).toBe("visible");
+    expect(bySlug.get("touring-pants")?.source).toBe("additional");
+  });
 });

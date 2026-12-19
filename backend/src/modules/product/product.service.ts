@@ -2257,9 +2257,6 @@ export class ProductService {
       ...(categoryIds.length > 0 ? { categoryIds } : {}),
       ...(categoryId ? { categoryId } : {}),
     };
-    if (data.hiddenCategorySlugs !== undefined) {
-      data.hiddenCategorySlugs = await this.resolveHiddenCategorySlugs(data.hiddenCategorySlugs);
-    }
 
     let product;
     try {
@@ -2340,21 +2337,29 @@ export class ProductService {
     categoryLookupSucceeded: boolean;
   }> {
     const isHexId = (val: string) => /^[0-9a-fA-F]{24}$/.test(val);
+    const normalizeEntry = (val: string) => {
+      const trimmed = val.trim();
+      if (!trimmed) return "";
+      if (isHexId(trimmed)) return trimmed;
+      return trimmed.replace(/\.html$/i, "").replace(/^\/+/, "").toLowerCase().trim();
+    };
     const seedSlugs = new Set<string>(
       Array.isArray(data.categorySlugs)
         ? data.categorySlugs
             .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
-            .map((s) => s.trim())
+            .map(normalizeEntry)
+            .filter(Boolean)
         : []
     );
 
     const rawCategoryId = typeof data.categoryId === "string" ? data.categoryId.trim() : "";
-    if (rawCategoryId && !isHexId(rawCategoryId)) {
-      seedSlugs.add(rawCategoryId);
+    const normalizedPrimary = rawCategoryId ? normalizeEntry(rawCategoryId) : "";
+    if (normalizedPrimary && !isHexId(normalizedPrimary)) {
+      seedSlugs.add(normalizedPrimary);
     }
 
     // Legacy Magento CSV imports pass magentoCategories without admin-chosen categorySlugs/categoryId.
-    const hasExplicitAdminSelection = seedSlugs.size > 0 || Boolean(rawCategoryId);
+    const hasExplicitAdminSelection = seedSlugs.size > 0 || Boolean(normalizedPrimary);
     if (!hasExplicitAdminSelection && data.magentoCategories) {
       const canonicalSlugs = resolveCanonicalCategorySlugs({
         name: data.name,
@@ -2362,11 +2367,13 @@ export class ProductService {
         categorySlugs: [],
       });
       for (const slug of canonicalSlugs) {
-        if (slug) seedSlugs.add(slug);
+        const cleanSlug = typeof slug === "string" ? normalizeEntry(slug) : "";
+        if (cleanSlug) seedSlugs.add(cleanSlug);
       }
     }
 
-    let resolvedCategoryId = data.categoryId;
+    let resolvedCategoryId =
+      normalizedPrimary && !isHexId(normalizedPrimary) ? normalizedPrimary : data.categoryId;
     const resolvedCategoryIds = new Set<string>();
 
     const hexIds = new Set<string>();
@@ -2404,17 +2411,27 @@ export class ProductService {
           resolvedCategoryId = String((matchedCats[0] as any)._id);
         }
 
+        const rawCategoryIdLower = rawCategoryId.toLowerCase();
         for (const catDoc of matchedCats as Array<{ _id?: unknown; slug?: string }>) {
           const curId = catDoc._id ? String(catDoc._id) : "";
-          const catSlug = typeof catDoc.slug === "string" ? catDoc.slug.trim() : "";
+          const curIdLower = curId.toLowerCase();
+          const catSlug =
+            typeof catDoc.slug === "string" ? catDoc.slug.trim().toLowerCase() : "";
           if (curId) resolvedCategoryIds.add(curId);
           if (!catSlug) continue;
 
           // Replace raw ObjectIds with that exact category's own slug (without adding parents).
-          if (curId && seedSlugs.has(curId)) {
-            seedSlugs.delete(curId);
-            seedSlugs.add(catSlug);
-          } else if (curId && rawCategoryId === curId && seedSlugs.size === 0) {
+          let replacedSeedId = false;
+          for (const existing of Array.from(seedSlugs)) {
+            if (isHexId(existing) && existing.toLowerCase() === curIdLower) {
+              seedSlugs.delete(existing);
+              replacedSeedId = true;
+            }
+          }
+          if (
+            replacedSeedId ||
+            (curId && isHexId(rawCategoryId) && curIdLower === rawCategoryIdLower)
+          ) {
             seedSlugs.add(catSlug);
           }
         }

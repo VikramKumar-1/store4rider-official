@@ -101,35 +101,35 @@ export const CATEGORY_SLUG_ALIASES: Record<string, string[]> = {
   "helmet-visors": ["helmet-accessories", "helmet-accessories-helmet-visors", "helmet-visors", "visors", "visor"],
   "balaclava": ["balaclava", "balaclavas", "face-mask", "head-mask"],
   "bluetooth-intercoms": ["bluetooth-intercoms", "communicators", "communicator", "intercom", "bluetooth", "motorcycle-intercoms"],
-  "helmet-cleaners": ["helmet-cleaners", "helmet-cleaner", "motorcycle-care", "cleaner"],
+  "helmet-cleaners": ["helmet-cleaners", "helmet-cleaner", "cleaner"],
 
   // Riding Gear
   "riding-gear": ["riding-gear"],
   "riding-gloves": ["riding-gloves", "riding-gloves-biker-gloves", "motorcycle-riding-gloves", "gloves", "biker-gloves"],
   "gloves": ["riding-gloves", "riding-gloves-biker-gloves", "motorcycle-riding-gloves", "gloves", "biker-gloves"],
   "motorcycle-riding-gloves": ["riding-gloves", "riding-gloves-biker-gloves", "motorcycle-riding-gloves", "gloves", "biker-gloves"],
-  "full-gauntlet-gloves": ["full-gauntlet-gloves", "premium-full-gauntlet-riding-gloves"],
+  "full-gauntlet-gloves": ["full-gauntlet-gloves", "full-gauntlet-riding-gloves"],
   "semi-gauntlet-gloves": ["semi-gauntlet-gloves", "semi-gauntlet-bike-riding-gloves", "semi-gauntlet"],
   "short-motorbike-gloves": ["short-motorbike-gloves", "short-cuff-biker-gloves", "short-cuff-biker-glove"],
-  "riding-jackets": ["riding-jackets", "riding-jacket", "riding-jackets-bike-jackets", "riding-jackets-motorcycle-jackets", "motorcycle-jackets"],
-  "jackets": ["riding-jackets", "riding-jacket", "riding-jackets-bike-jackets", "riding-jackets-motorcycle-jackets", "motorcycle-jackets"],
-  "riding-jacket": ["riding-jackets", "riding-jacket", "riding-jackets-bike-jackets", "riding-jackets-motorcycle-jackets", "motorcycle-jackets"],
-  "protectors-armour": ["protectors-armour", "protectors", "armour", "armor"],
-  "riding-pants": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants", "touring-pants", "touring-pant"],
-  "pants": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants", "touring-pants", "touring-pant"],
-  "biker-pants": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants", "touring-pants", "touring-pant"],
-  "riding-pant": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants", "touring-pants", "touring-pant"],
-  "motorcycle-riding-pants": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants", "touring-pants", "touring-pant"],
+  "riding-jackets": ["riding-jackets", "riding-jacket", "riding-jackets-bike-jackets", "motorcycle-jackets"],
+  "jackets": ["riding-jackets", "riding-jacket", "riding-jackets-bike-jackets", "motorcycle-jackets"],
+  "riding-jacket": ["riding-jackets", "riding-jacket", "riding-jackets-bike-jackets", "motorcycle-jackets"],
+  "protectors-armour": ["protectors-armour", "armour", "armor"],
+  "riding-pants": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants"],
+  "pants": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants"],
+  "biker-pants": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants"],
+  "riding-pant": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants"],
+  "motorcycle-riding-pants": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants"],
   "motorcycle-riding-jeans": ["motorcycle-riding-jeans", "riding-jeans", "riding-jean"],
   "touring-pants": ["touring-pants", "touring-pant"],
   "touring-pant": ["touring-pants", "touring-pant"],
   "knee-guards-bikers": ["knee-guards-bikers", "knee-guards-for-bikers", "knee-guard", "knee-guards"],
   "motorcycle-riding-boots": ["motorcycle-riding-boots", "riding-boots"],
-  "boots": ["motorcycle-riding-boots", "riding-boots", "short-biking-boots"],
-  "riding-boots": ["motorcycle-riding-boots", "riding-boots", "short-biking-boots"],
+  "boots": ["motorcycle-riding-boots", "riding-boots"],
+  "riding-boots": ["motorcycle-riding-boots", "riding-boots"],
   "short-biking-boots": ["short-biking-boots", "short-riding-boots-city-riding-shoes", "short-city-riding-biking-boots", "short-biking-boot"],
-  "short-riding-boots-city-riding-shoes": ["short-biking-boots", "short-city-riding-biking-boots", "short-biking-boot", "sports-riding-shoes"],
-  "sports-riding-shoes": ["sports-riding-shoes", "sport-riding-shoes", "sport-riding-shoe", "sports-riding-shoe", "short-riding-boots-city-riding-shoes"],
+  "short-riding-boots-city-riding-shoes": ["short-biking-boots", "short-city-riding-biking-boots", "short-biking-boot"],
+  "sports-riding-shoes": ["sports-riding-shoes", "sport-riding-shoes", "sport-riding-shoe", "sports-riding-shoe"],
   "off-road-riding-boots": ["off-road-riding-boots", "off-road-boots", "adventure-off-road-riding-boots", "off-road-riding-boots-motocross-boots", "motocross-boots"],
   "adventure-off-road-riding-boots": ["off-road-riding-boots", "off-road-boots", "off-road-riding-boots-motocross-boots", "motocross-boots"],
   "touring-gear": ["touring-gear", "touring-gears", "motorcycle-touring-gear", "motorcycle-touring-gears"],
@@ -769,7 +769,8 @@ export function getStoreNavbarCategoryTree(dbCategories: any[] = []): IStoreCate
       nodes: IStoreCategoryNode[],
       dbCat: any,
       dbSlug: string,
-      targetSectionGroup: string
+      targetSectionGroup: string,
+      allowAliasMatch = true
     ): boolean => {
       const rawPid = String(dbCat.parentId || "").trim();
       const pId = rawPid.toLowerCase();
@@ -778,42 +779,49 @@ export function getStoreNavbarCategoryTree(dbCategories: any[] = []): IStoreCate
       const parentDbDoc = dbById.get(rawPid) || dbById.get(pId) || dbBySlug.get(pId);
       const parentDbSlug = parentDbDoc?.slug ? String(parentDbDoc.slug).toLowerCase().trim() : "";
 
-      for (const node of nodes) {
-        const nodeId = String(node._id || "").toLowerCase();
-        const nodeKey = String(node.id || "").toLowerCase();
-        const nodeSlug = String(node.slug || "").toLowerCase().trim();
+      const attachToMatchingNode = (list: IStoreCategoryNode[], useAlias: boolean): boolean => {
+        for (const node of list) {
+          const nodeId = String(node._id || "").toLowerCase();
+          const nodeKey = String(node.id || "").toLowerCase();
+          const nodeSlug = String(node.slug || "").toLowerCase().trim();
 
-        const matchesNode =
-          nodeId === pId ||
-          nodeKey === pId ||
-          nodeSlug === pId ||
-          (parentDbSlug !== "" && (nodeSlug === parentDbSlug || areCategorySlugsEquivalent(nodeSlug, parentDbSlug))) ||
-          areCategorySlugsEquivalent(nodeSlug, pId);
+          const matchesNode = useAlias
+            ? (parentDbSlug !== "" && areCategorySlugsEquivalent(nodeSlug, parentDbSlug)) ||
+              areCategorySlugsEquivalent(nodeSlug, pId)
+            : nodeId === pId ||
+              nodeKey === pId ||
+              nodeSlug === pId ||
+              (parentDbSlug !== "" && nodeSlug === parentDbSlug);
 
-        if (matchesNode) {
-          node.children = node.children || [];
-          node.children.push(
-            mergeDbProps(
-              {
-                id: dbSlug,
-                name: dbCat.name,
-                slug: dbSlug,
-                linkUrl: `/${node.slug}/${dbSlug}`,
-                parentId: node._id || node.id,
-                groupName: targetSectionGroup || dbCat.menuGroup || undefined,
-                children: [],
-                isCustom: true,
-              },
-              dbCat
-            )
-          );
-          return true;
+          if (matchesNode) {
+            node.children = node.children || [];
+            node.children.push(
+              mergeDbProps(
+                {
+                  id: dbSlug,
+                  name: dbCat.name,
+                  slug: dbSlug,
+                  linkUrl: `/${node.slug}/${dbSlug}`,
+                  parentId: node._id || node.id,
+                  groupName: targetSectionGroup || dbCat.menuGroup || undefined,
+                  children: [],
+                  isCustom: true,
+                },
+                dbCat
+              )
+            );
+            return true;
+          }
+          if (node.children && node.children.length > 0) {
+            if (attachToMatchingNode(node.children, useAlias)) return true;
+          }
         }
-        if (node.children && node.children.length > 0) {
-          if (attachToParent(node.children, dbCat, dbSlug, targetSectionGroup)) return true;
-        }
-      }
-      return false;
+        return false;
+      };
+
+      // Pass 1: exact ID/slug match across the entire tree so no alias can steal a child node
+      if (attachToMatchingNode(nodes, false)) return true;
+      return allowAliasMatch ? attachToMatchingNode(nodes, true) : false;
     };
 
     // Multi-pass attachment ensures child categories whose parents are themselves

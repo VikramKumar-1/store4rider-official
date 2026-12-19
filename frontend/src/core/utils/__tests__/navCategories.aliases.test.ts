@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   CATEGORY_SLUG_ALIASES,
+  areCategorySlugsEquivalent,
   isKnownCategorySlug,
   isCanonicalCategoryPath,
   getStoreNavbarCategoryTree,
@@ -25,7 +26,13 @@ describe("navCategories Riding Pants & Luggage Aliases", () => {
     expect(CATEGORY_SLUG_ALIASES["luggage"]).toContain("motorcycle-bags-bike-luggage");
     expect(CATEGORY_SLUG_ALIASES["bike-luggage"]).toContain("motorcycle-bags-bike-luggage");
     expect(CATEGORY_SLUG_ALIASES["motorcycle-bags"]).toContain("motorcycle-bags-bike-luggage");
-    expect(CATEGORY_SLUG_ALIASES["riding-pants"]).toContain("touring-pants");
+    expect(areCategorySlugsEquivalent("riding-pants", "touring-pants")).toBe(false);
+    expect(areCategorySlugsEquivalent("motorcycle-riding-boots", "short-biking-boots")).toBe(false);
+    expect(areCategorySlugsEquivalent("short-biking-boots", "sports-riding-shoes")).toBe(false);
+    expect(areCategorySlugsEquivalent("protectors-armour", "protectors")).toBe(false);
+    expect(areCategorySlugsEquivalent("helmet-cleaners", "chain-care")).toBe(false);
+    expect(areCategorySlugsEquivalent("riding-jackets", "riding-jackets-motorcycle-jackets")).toBe(false);
+    expect(areCategorySlugsEquivalent("full-gauntlet-gloves", "premium-full-gauntlet-riding-gloves")).toBe(false);
   });
 
   it("treats canonical homepage showcase paths as valid canonical category routes", () => {
@@ -44,6 +51,7 @@ describe("navCategories Riding Pants & Luggage Aliases", () => {
     const ridingPants = ridingGear?.children?.find((child) => child.slug === "riding-pants");
     expect(ridingPants).toBeDefined();
     expect(ridingPants?.children?.some((c) => c.slug === "motorcycle-riding-jeans")).toBe(true);
+    expect(ridingPants?.children?.some((c) => c.slug === "touring-pants")).toBe(true);
 
     expect(luggage).toBeDefined();
     expect(luggage?.children?.some((c) => c.slug === "tank-bags-bikes")).toBe(true);

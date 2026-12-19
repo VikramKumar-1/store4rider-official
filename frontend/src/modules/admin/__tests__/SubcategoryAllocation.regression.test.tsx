@@ -327,4 +327,123 @@ describe("Subcategory Allocation, Parent Preservation & Deep Picker Regression S
       screen.getByText(/LS2 FF800 Storm II Helmets \(Touring Range\)/i)
     ).toBeDefined();
   });
+
+  it("preserves touring-pants when switching Primary category away from riding-pants", () => {
+    const pantsTree = [
+      {
+        _id: "cat-rg",
+        name: "Riding Gear",
+        slug: "riding-gear",
+        includeInMenu: true,
+        children: [
+          {
+            _id: "cat-rp",
+            name: "Riding Pants",
+            slug: "riding-pants",
+            parentId: "cat-rg",
+            includeInMenu: true,
+            children: [
+              {
+                _id: "cat-tp",
+                name: "Touring Pants",
+                slug: "touring-pants",
+                parentId: "cat-rp",
+                includeInMenu: true,
+                children: [],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        _id: "cat-touring",
+        name: "Touring Gear",
+        slug: "touring-gear",
+        includeInMenu: true,
+        children: [],
+      },
+    ];
+    mockCategoryTree.splice(0, mockCategoryTree.length, ...pantsTree);
+
+    let currentCategoryId = "riding-pants";
+    let currentCategorySlugs = ["riding-gear", "riding-pants", "touring-pants"];
+    const setCategoryId = vi.fn((val: string) => {
+      currentCategoryId = val;
+    });
+    const setCategorySlugs = vi.fn((updater: any) => {
+      currentCategorySlugs =
+        typeof updater === "function" ? updater(currentCategorySlugs) : updater;
+    });
+
+    useProductFormContextMock.mockImplementation(() => ({
+      existingProduct: null,
+      name: "Solace Ion Air Mesh Riding Pants Black",
+      setName: vi.fn(),
+      sku: "SOL-IONAIR-BLK",
+      setSku: vi.fn(),
+      slug: "solace-ion-air-mesh-riding-pants-black",
+      setSlug: vi.fn(),
+      brand: "Solace",
+      setBrand: vi.fn(),
+      brands: [],
+      setIsAddBrandOpen: vi.fn(),
+      setNewBrandName: vi.fn(),
+      setNewBrandSlug: vi.fn(),
+      setNewBrandLogo: vi.fn(),
+      setNewBrandShowInMenu: vi.fn(),
+      setNewBrandMenuGroup: vi.fn(),
+      categoryId: currentCategoryId,
+      setCategoryId,
+      categorySlugs: currentCategorySlugs,
+      setCategorySlugs,
+      applyCategoryBlueprint: vi.fn(),
+      activeBlueprint: null,
+      categoryTree: pantsTree,
+      attributeSetCode: "Riding Pants",
+      setAttributeSetCode: vi.fn(),
+      productType: "configurable",
+      setProductType: vi.fn(),
+      status: "draft",
+      setStatus: vi.fn(),
+      visibility: "Catalog, Search",
+      setVisibility: vi.fn(),
+      weight: 1.2,
+      setWeight: vi.fn(),
+      weightUnit: "kg",
+      setWeightUnit: vi.fn(),
+      length: "",
+      setLength: vi.fn(),
+      breadth: "",
+      setBreadth: vi.fn(),
+      height: "",
+      setHeight: vi.fn(),
+      dimensionUnit: "cm",
+      setDimensionUnit: vi.fn(),
+      countryOfManufacture: "India",
+      setCountryOfManufacture: vi.fn(),
+      isFeatured: false,
+      setIsFeatured: vi.fn(),
+      isBestSeller: false,
+      setIsBestSeller: vi.fn(),
+      showFeaturedBadge: false,
+      setShowFeaturedBadge: vi.fn(),
+      isFreeShipping: true,
+      setIsFreeShipping: vi.fn(),
+      shippingFee: "",
+      hasAttemptedSubmit: false,
+      hiddenCategorySlugs: [],
+      setHiddenCategorySlugs: vi.fn(),
+      updateHiddenCategorySlugs: vi.fn(),
+      isSavingCategoryVisibility: false,
+    }));
+
+    render(<ProductBasicTab />);
+    fireEvent.click(screen.getByRole("button", { name: /Riding Pants/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Touring Gear$/i }));
+
+    expect(setCategoryId).toHaveBeenCalledWith("touring-gear");
+    expect(currentCategorySlugs).toContain("touring-gear");
+    expect(currentCategorySlugs).toContain("touring-pants");
+    expect(currentCategorySlugs).not.toContain("riding-pants");
+  });
 });
