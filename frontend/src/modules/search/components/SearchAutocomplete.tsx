@@ -2,8 +2,8 @@
 
 import React, { useState, useEffect, useRef, useTransition } from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
-import Image from "next/image";
 import Link from "next/link";
+import CdnImage from "@/components/ui/CdnImage";
 import { 
   MagnifyingGlassIcon, 
   XMarkIcon, 
@@ -19,6 +19,7 @@ import {
   ScopedSuggestion,
 } from "@/core/hooks/useSearch";
 import { resolveActiveSpecialPrice } from "@store4riders/shared-utils";
+import { normalizeExternalImageUrl } from "@/core/utils/mediaUrlHelper";
 
 function normalizeRoutePath(slugOrUrl: string): string {
   const trimmed = (slugOrUrl || "").trim();
@@ -40,7 +41,11 @@ function getProductPricing(product: SearchSuggestProduct) {
   const special = resolveActiveSpecialPrice(product as any) ?? base;
   const hasDiscount = special < base;
   const discountPercent = hasDiscount ? Math.round(((base - special) / base) * 100) : 0;
-  const thumbnail = product.thumbnail || product.image || "";
+  const rawThumbnail = product.thumbnail || product.image || "";
+  const thumbnail =
+    rawThumbnail && rawThumbnail !== "/no-image.svg"
+      ? normalizeExternalImageUrl(rawThumbnail)
+      : "";
   return { base, special, hasDiscount, discountPercent, thumbnail };
 }
 
@@ -188,6 +193,11 @@ const SuggestionProductCard: React.FC<{
   isMobile?: boolean;
 }> = ({ product, onSelect, isActive = false, isMobile = false }) => {
   const { base, special, hasDiscount, discountPercent, thumbnail } = getProductPricing(product);
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [thumbnail]);
 
   return (
     <Link
@@ -206,14 +216,16 @@ const SuggestionProductCard: React.FC<{
           isMobile ? "w-14 h-14 border-slate-200/80" : "w-12 h-12 border-slate-200/70"
         } rounded-lg overflow-hidden bg-slate-50 border shrink-0 p-1 flex items-center justify-center`}
       >
-        {thumbnail ? (
-          <Image
+        {thumbnail && !imgError ? (
+          <CdnImage
             src={thumbnail}
             alt={product.name}
             fill
             sizes={isMobile ? "56px" : "48px"}
             className="object-contain p-0.5"
             unoptimized={typeof thumbnail === "string" && thumbnail.startsWith("http")}
+            referrerPolicy="no-referrer"
+            onError={() => setImgError(true)}
           />
         ) : (
           <ShoppingBagIcon className={`${isMobile ? "w-5 h-5" : "w-4 h-4"} text-slate-300`} />

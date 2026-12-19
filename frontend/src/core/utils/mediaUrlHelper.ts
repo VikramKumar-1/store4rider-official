@@ -1,4 +1,4 @@
-import { normalizeColorCompareKey } from "@store4riders/shared-utils";
+import { normalizeColorCompareKey, normalizeLegacyMediaUrl } from "@store4riders/shared-utils";
 
 export interface VideoEmbedInfo {
   type: "youtube" | "vimeo" | "video" | "iframe";
@@ -20,6 +20,7 @@ export function normalizeExternalImageUrl(rawUrl?: string | null): string {
   if (!rawUrl || typeof rawUrl !== "string") return "";
   let url = rawUrl.trim().replace(/^["']|["']$/g, "");
   if (!url) return "";
+  url = normalizeLegacyMediaUrl(url);
 
   // 1. Google Images redirect: extract actual imgurl parameter
   if (url.includes("google.") && url.includes("/imgres")) {
@@ -1130,11 +1131,11 @@ export function resolveMagentoMediaUrls(html: string): string {
     /src=(["'])(https?:\/\/(?:store4riders\.s3[^\/]*\.amazonaws\.com|store4riders-media\.s3[^\/]*\.amazonaws\.com|d2zuvpvc0pfkya\.cloudfront\.net)\/[^"'>]+)\1/gi,
     (_match, quote, fullUrl) => {
       try {
-        const urlObj = new URL(fullUrl);
+        const urlObj = new URL(normalizeLegacyMediaUrl(fullUrl));
         const encodedPath = encodeMediaPathSegments(urlObj.pathname.replace(/^\/+/, ""));
         return `src=${quote}${urlObj.origin}/${encodedPath}${urlObj.search}${quote}`;
       } catch {
-        return `src=${quote}${encodeURI(fullUrl)}${quote}`;
+        return `src=${quote}${encodeURI(normalizeLegacyMediaUrl(fullUrl))}${quote}`;
       }
     }
   );

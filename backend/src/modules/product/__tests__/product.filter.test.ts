@@ -295,5 +295,45 @@ describe('Product Filter & Query Validation Suite', () => {
       expect(priceCond.$or[1].$or).toBeDefined();
       expect(priceCond.$or[2].variants.$elemMatch.stock).toEqual({ $gt: 0 });
     });
+
+    it('should honor hiddenCategorySlugs overrides on price-SEO category pages for both manual and dynamic matches', () => {
+      const req = createMockReq('http://localhost/api/products?category=helmets-between-rs-5000-6000');
+      const result = ProductValidator.validateListQuery(req);
+      const andConditions = (result.filters as any).$and as any[];
+
+      const priceSeoOr = andConditions.find(
+        (cond: any) =>
+          Array.isArray(cond.$or) &&
+          cond.$or.some((sub: any) => sub.categorySlugs === 'helmets-between-rs-5000-6000')
+      );
+      expect(priceSeoOr).toBeDefined();
+
+      const hiddenCond = andConditions.find((cond: any) => cond.hiddenCategorySlugs?.$nin);
+      expect(hiddenCond).toBeDefined();
+      expect(hiddenCond.hiddenCategorySlugs.$nin).toContain('helmets-between-rs-5000-6000');
+      expect(hiddenCond.hiddenCategorySlugs.$nin).not.toContain('motorcycle-helmets');
+
+      // Multi-category OR query wraps the price-SEO branch in $and with hiddenCategorySlugs
+      const multiReq = createMockReq('http://localhost/api/products?category=helmets-between-rs-5000-6000,riding-pants');
+      const multiRes = ProductValidator.validateListQuery(multiReq);
+      const multiOr = (multiRes.filters as any).$and.find(
+        (cond: any) =>
+          Array.isArray(cond.$or) &&
+          cond.$or.some((b: any) => Array.isArray(b.$and) && b.$and.some((p: any) => p.hiddenCategorySlugs?.$nin))
+      );
+      expect(multiOr).toBeDefined();
+      const seoBranch = multiOr.$or.find(
+        (b: any) =>
+          Array.isArray(b.$and) &&
+          b.$and.some((part: any) => part.hiddenCategorySlugs?.$nin?.includes('helmets-between-rs-5000-6000'))
+      );
+      expect(seoBranch).toBeDefined();
+
+      // Admin query (scope=admin) does not apply storefront hiddenCategorySlugs filter
+      const adminReq = createMockReq('http://localhost/api/products?category=helmets-between-rs-5000-6000&scope=admin');
+      const adminRes = ProductValidator.validateListQuery(adminReq);
+      const adminHidden = (adminRes.filters as any).$and.find((cond: any) => cond.hiddenCategorySlugs?.$nin);
+      expect(adminHidden).toBeUndefined();
+    });
   });
 });

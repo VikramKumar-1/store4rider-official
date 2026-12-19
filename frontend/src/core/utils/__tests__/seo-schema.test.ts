@@ -208,6 +208,75 @@ describe("SEO Schema Utilities", () => {
       expect(byProp["product:sale_price:currency"]).toBe("INR");
       expect(byProp["og:price:amount"]).toBe("5999.00");
     });
+
+    it("should emit variant retailer_item_id and parent item_group_id for configurable products", () => {
+      const tags = buildProductOpenGraphTags({
+        name: "Axor Diva Womens Riding Jacket",
+        slug: "axor-diva-womens-riding-jacket",
+        sku: "ADWRJ",
+        brand: "Axor Helmets",
+        basePrice: 5912,
+        variants: [
+          { sku: "ADWRJ-M-Black/Red", price: 5912, stock: 0, status: "enabled" },
+          { sku: "ADWRJ-S-Black/Red", price: 5912, stock: 4, status: "enabled" },
+        ],
+      });
+
+      const byProp = Object.fromEntries(tags.map((t) => [t.property, t.content]));
+      expect(byProp["og:type"]).toBe("product");
+      expect(byProp["product:retailer_item_id"]).toBe("ADWRJ-S-Black/Red");
+      expect(byProp["product:item_group_id"]).toBe("ADWRJ");
+    });
+
+    it("should match OpenGraph price and availability to the primary in-stock variant row", () => {
+      const tags = buildProductOpenGraphTags({
+        name: "Multi-Priced Riding Boots",
+        slug: "multi-priced-riding-boots",
+        sku: "BOOT-PARENT",
+        brand: { name: "Forma Boots" },
+        basePrice: 0,
+        stockStatus: 1,
+        variants: [
+          { sku: "BOOT-41", price: 18000, stock: 0, status: "enabled" },
+          { sku: "BOOT-42", price: 22000, specialPrice: 19999, stock: 3, status: "enabled" },
+        ],
+      });
+
+      const byProp = Object.fromEntries(tags.map((t) => [t.property, t.content]));
+      expect(byProp["product:brand"]).toBe("Forma Boots");
+      expect(byProp["product:retailer_item_id"]).toBe("BOOT-42");
+      expect(byProp["product:item_group_id"]).toBe("BOOT-PARENT");
+      expect(byProp["product:availability"]).toBe("in stock");
+      expect(byProp["product:price:amount"]).toBe("22000.00");
+      expect(byProp["product:sale_price:amount"]).toBe("19999.00");
+      expect(byProp["og:price:amount"]).toBe("19999.00");
+    });
+
+    it("should normalize legacy ap-south-1 S3 image URLs in product schema and social metadata", () => {
+      const legacyImg =
+        "https://store4riders-media.s3.ap-south-1.amazonaws.com/catalog/product/f/o/forma-adventure-boots---high-_2__6.jpg";
+      const expectedImg =
+        "https://store4riders.s3.ap-south-2.amazonaws.com/catalog/product/f/o/forma-adventure-boots---high-_2__6.jpg";
+
+      const schema = buildProductSchema({
+        name: "Forma Adventure Dry Boots - High",
+        slug: "forma-adventure-dry-boots-high",
+        sku: "FARBH",
+        basePrice: 26000,
+        stockStatus: 1,
+        images: [{ url: legacyImg }],
+      });
+      const social = buildSocialMetadata({
+        title: "Forma Adventure Dry Boots - High",
+        description: "Waterproof boots",
+        imageUrl: legacyImg,
+        type: "product",
+      });
+
+      expect(schema!.image).toEqual([expectedImg]);
+      expect(social.openGraph.images[0].url).toBe(expectedImg);
+      expect(social.twitter.images[0]).toBe(expectedImg);
+    });
   });
 
   describe("buildFAQSchema", () => {

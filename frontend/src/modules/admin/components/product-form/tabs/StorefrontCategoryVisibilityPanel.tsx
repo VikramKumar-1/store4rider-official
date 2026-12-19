@@ -13,6 +13,7 @@ import {
   Loader2,
   CheckCircle2,
 } from "lucide-react";
+import { resolveActiveSpecialPrice } from "@store4riders/shared-utils";
 import { MultiCategorySelect } from "@/components/ui/ModernCategorySelect";
 import { areCategorySlugsEquivalent } from "@/core/utils/navCategories";
 import { useProductFormContext } from "../ProductFormContext";
@@ -36,7 +37,23 @@ export function StorefrontCategoryVisibilityPanel() {
     categoryTree,
     status,
     visibility,
+    basePrice,
+    specialPrice,
+    specialPriceFromDate,
+    specialPriceToDate,
   } = useProductFormContext();
+
+  const effectivePrice = useMemo(() => {
+    const parsedBase = Number(basePrice);
+    const activeSpecial = resolveActiveSpecialPrice({
+      basePrice: Number.isFinite(parsedBase) ? parsedBase : undefined,
+      specialPrice: specialPrice === "" ? undefined : Number(specialPrice),
+      specialPriceFromDate: specialPriceFromDate || undefined,
+      specialPriceToDate: specialPriceToDate || undefined,
+    });
+    if (activeSpecial !== undefined) return activeSpecial;
+    return Number.isFinite(parsedBase) && parsedBase > 0 ? parsedBase : null;
+  }, [basePrice, specialPrice, specialPriceFromDate, specialPriceToDate]);
 
   const entries = useMemo(
     () =>
@@ -46,8 +63,9 @@ export function StorefrontCategoryVisibilityPanel() {
         categorySlugs,
         hiddenCategorySlugs,
         dbCategories: categoryTree,
+        effectivePrice,
       }),
-    [name, categoryId, categorySlugs, hiddenCategorySlugs, categoryTree]
+    [name, categoryId, categorySlugs, hiddenCategorySlugs, categoryTree, effectivePrice]
   );
 
   const visibleEntries = useMemo(
@@ -151,7 +169,9 @@ export function StorefrontCategoryVisibilityPanel() {
                 ? "Primary"
                 : entry.source === "additional"
                   ? "Tagged"
-                  : "Via Parent"}
+                  : entry.source === "price_rule"
+                    ? "Via Price Rule"
+                    : "Via Parent"}
             </span>
           </div>
 
@@ -176,7 +196,9 @@ export function StorefrontCategoryVisibilityPanel() {
                 ? "Customers cannot see this product here"
                 : isGuardBlocked
                   ? "System rule prevents leak here automatically"
-                  : "Customers can see this product here"}
+                  : entry.source === "price_rule"
+                    ? entry.reason
+                    : "Customers can see this product here"}
             </span>
           </div>
         </div>

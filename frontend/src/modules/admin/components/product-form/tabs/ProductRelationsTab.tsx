@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import Image from "next/image";
 import {
   Share2,
   Plus,
@@ -18,7 +17,7 @@ import {
   RelationType,
 } from "../modals/AddRelatedProductsModal";
 import { useProductsBySkus, IBackendProduct } from "@/core/hooks/useProducts";
-import { normalizeExternalImageUrl } from "@/core/utils/mediaUrlHelper";
+import { AdminProductThumbnail } from "../../AdminProductThumbnail";
 import { toast } from "sonner";
 
 export function ProductRelationsTab() {
@@ -247,8 +246,6 @@ export function ProductRelationsTab() {
               <tbody className="divide-y divide-slate-100 bg-white">
                 {productsList.map((product, idx) => {
                   const rawSku = alreadySkus[idx];
-                  const rawThumbnail = product.images?.[0]?.url || product.variants?.find((v: any) => v.imageUrl || v.images?.[0]?.url)?.imageUrl || (product as any).imageUrl;
-                  const thumbnail = rawThumbnail ? normalizeExternalImageUrl(rawThumbnail) : "";
                   const isProductDisabled =
                     product.status === "draft" ||
                     product.status === "archived" ||
@@ -260,21 +257,11 @@ export function ProductRelationsTab() {
 
                       <td className="px-3 py-2">
                         <div className="relative w-9 h-9 bg-slate-100 rounded border border-slate-200 overflow-hidden flex-shrink-0">
-                          {thumbnail ? (
-                            <Image
-                              src={thumbnail}
-                              alt={product.name}
-                              fill
-                              unoptimized
-                              referrerPolicy="no-referrer"
-                              sizes="36px"
-                              className="object-contain"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center text-slate-300">
-                              <Box size={14} />
-                            </div>
-                          )}
+                          <AdminProductThumbnail
+                            product={product}
+                            sizes="36px"
+                            iconSize={14}
+                          />
                         </div>
                       </td>
 

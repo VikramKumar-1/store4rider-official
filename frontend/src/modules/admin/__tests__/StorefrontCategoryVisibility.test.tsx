@@ -183,4 +183,98 @@ describe("Storefront Category Visibility Preview & Instant Hide Override", () =>
     expect(bySlug.get("touring-pants")?.status).toBe("visible");
     expect(bySlug.get("touring-pants")?.source).toBe("additional");
   });
+
+  it("shows matching dynamic price-range SEO categories in Admin visibility preview and allows hiding them independently", () => {
+    const helmetTree = [
+      {
+        _id: "id-helmets",
+        name: "Motorcycle Helmets",
+        slug: "motorcycle-helmets",
+        includeInMenu: true,
+        children: [
+          {
+            _id: "id-ff",
+            name: "Full Face Helmets",
+            slug: "full-face-helmets",
+            includeInMenu: true,
+            children: [
+              {
+                _id: "id-typhoon",
+                name: "SMK Typhoon Full Face Touring Helmets",
+                slug: "smk-typhoon-full-face-touring-helmets",
+                includeInMenu: false,
+                children: [],
+              },
+              {
+                _id: "id-5000-6000",
+                name: "Helmets Between Rs.5000-6000",
+                slug: "helmets-between-rs-5000-6000",
+                includeInMenu: false,
+                children: [],
+              },
+              {
+                _id: "id-6000-10000",
+                name: "Helmets Between Rs.6000-10000",
+                slug: "helmets-between-rs-6000-10000",
+                includeInMenu: false,
+                children: [],
+              },
+            ],
+          },
+        ],
+      },
+    ];
+
+    const dynamicEntries = computeStorefrontCategoryVisibility({
+      productName: "SMK Typhoon Sparko Matt Helmet",
+      categoryId: "motorcycle-helmets",
+      categorySlugs: ["motorcycle-helmets", "full-face-helmets", "smk-typhoon-full-face-touring-helmets"],
+      hiddenCategorySlugs: ["helmets-between-rs-5000-6000"],
+      dbCategories: helmetTree,
+      effectivePrice: 5500,
+    });
+    const bySlug = new Map(dynamicEntries.map((e) => [e.slug, e]));
+    expect(bySlug.get("motorcycle-helmets")?.status).toBe("visible");
+    expect(bySlug.get("full-face-helmets")?.status).toBe("visible");
+    expect(bySlug.get("helmets-between-rs-5000-6000")?.source).toBe("price_rule");
+    expect(bySlug.get("helmets-between-rs-5000-6000")?.status).toBe("hidden_by_admin");
+    expect(bySlug.get("helmets-between-rs-6000-10000")).toBeUndefined();
+
+    // Manual assignment keeps source="additional" even if price changes outside the range
+    const manualEntries = computeStorefrontCategoryVisibility({
+      productName: "Axor X Altor Apex Smart Bluetooth Helmet",
+      categoryId: "motorcycle-helmets",
+      categorySlugs: ["motorcycle-helmets", "full-face-helmets", "helmets-between-rs-5000-6000"],
+      hiddenCategorySlugs: [],
+      dbCategories: helmetTree,
+      effectivePrice: 7910,
+    });
+    const manualBySlug = new Map(manualEntries.map((e) => [e.slug, e]));
+    expect(manualBySlug.get("helmets-between-rs-5000-6000")?.source).toBe("additional");
+    expect(manualBySlug.get("helmets-between-rs-6000-10000")?.source).toBe("price_rule");
+
+    // Panel renders Via Price Rule badge + price reason
+    useProductFormContextMock.mockReturnValue({
+      mode: "edit",
+      name: "SMK Typhoon RD1 Matt Helmet",
+      categoryId: "motorcycle-helmets",
+      categorySlugs: ["motorcycle-helmets", "full-face-helmets", "smk-typhoon-full-face-touring-helmets"],
+      hiddenCategorySlugs: [],
+      setHiddenCategorySlugs: vi.fn(),
+      updateHiddenCategorySlugs: vi.fn(),
+      isSavingCategoryVisibility: false,
+      categoryTree: helmetTree,
+      status: "published",
+      visibility: "Catalog, Search",
+      basePrice: 5500,
+      specialPrice: "",
+      specialPriceFromDate: "",
+      specialPriceToDate: "",
+    });
+    render(<StorefrontCategoryVisibilityPanel />);
+    fireEvent.click(screen.getByRole("button", { name: /Storefront Category Visibility/i }));
+    expect(screen.getByText(/Via Price Rule/i)).toBeDefined();
+    expect(screen.getByText(/Helmets Between Rs\.5000-6000/i)).toBeDefined();
+    expect(screen.getByText(/Included dynamically via price range rule/i)).toBeDefined();
+  });
 });

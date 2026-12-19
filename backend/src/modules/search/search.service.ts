@@ -289,15 +289,45 @@ export class SearchService {
       });
       const effectivePrice = activeSpecialPrice ?? resolvedBasePrice;
 
-      let imgUrl = p.thumbnail || p.image || "";
-      if (!imgUrl && p.images && Array.isArray(p.images) && p.images.length > 0) {
-        const first = p.images[0];
-        imgUrl = typeof first === "string" ? first : (first?.url || "");
+      const pickValidImg = (raw: unknown): string => {
+        if (typeof raw !== "string") return "";
+        const trimmed = raw.trim();
+        if (!trimmed || trimmed === "/no-image.svg") return "";
+        return trimmed;
+      };
+
+      let imgUrl = pickValidImg(p.thumbnail) || pickValidImg(p.image);
+      if (!imgUrl && Array.isArray(p.images) && p.images.length > 0) {
+        for (const img of p.images) {
+          const candidate = pickValidImg(typeof img === "string" ? img : img?.url);
+          if (candidate) {
+            imgUrl = candidate;
+            break;
+          }
+        }
       }
       if (!imgUrl && p.colorImages && typeof p.colorImages === "object") {
-        const colorVals = Object.values(p.colorImages);
-        if (colorVals.length > 0 && typeof colorVals[0] === "string") {
-          imgUrl = colorVals[0] as string;
+        const colorVals =
+          p.colorImages instanceof Map
+            ? Array.from(p.colorImages.values())
+            : Object.values(p.colorImages);
+        for (const val of colorVals) {
+          const candidate = pickValidImg(val);
+          if (candidate) {
+            imgUrl = candidate;
+            break;
+          }
+        }
+      }
+      if (!imgUrl && Array.isArray(p.variants) && p.variants.length > 0) {
+        for (const v of p.variants) {
+          const candidate =
+            pickValidImg(v?.imageUrl) ||
+            pickValidImg(Array.isArray(v?.images) ? (typeof v.images[0] === "string" ? v.images[0] : v.images[0]?.url) : undefined);
+          if (candidate) {
+            imgUrl = candidate;
+            break;
+          }
         }
       }
 

@@ -148,4 +148,39 @@ describe("SearchAutocomplete", () => {
 
     expect(screen.getByText("SKU: AX-1-BLK-L")).toBeTruthy();
   });
+
+  it("rewrites legacy S3 catalog thumbnail to CloudFront WebP and falls back cleanly on error", () => {
+    mockSuggestData = {
+      ...mockSuggestData,
+      products: [
+        {
+          ...mockSuggestData.products[0],
+          thumbnail: "https://store4riders.s3.ap-south-2.amazonaws.com/catalog/product/n/g/ngk.jpg",
+        },
+      ],
+    };
+
+    const { container } = render(<SearchAutocomplete isLight />);
+    const input = screen.getByPlaceholderText("Search catalog...");
+    fireEvent.change(input, { target: { value: "ngk" } });
+
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+
+    const getImg = () => container.querySelector("img");
+    expect(getImg()?.getAttribute("src")).toBe(
+      "https://d2zuvpvc0pfkya.cloudfront.net/catalog/product/n/g/ngk.webp"
+    );
+
+    // First error falls back to original S3 URL via CdnImage
+    fireEvent.error(getImg()!);
+    expect(getImg()?.getAttribute("src")).toBe(
+      "https://store4riders.s3.ap-south-2.amazonaws.com/catalog/product/n/g/ngk.jpg"
+    );
+
+    // Second error falls back to placeholder icon instead of broken image
+    fireEvent.error(getImg()!);
+    expect(getImg()).toBeNull();
+  });
 });

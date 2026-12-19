@@ -1,8 +1,68 @@
 import { buildSelectCategoryOptions, CategoryOption } from "@/components/ui/ModernCategorySelect";
 import { areCategorySlugsEquivalent, getEquivalentCategorySlugs } from "@/core/utils/navCategories";
 
-export type CategoryVisibilitySource = "primary" | "additional" | "parent";
+export type CategoryVisibilitySource = "primary" | "additional" | "parent" | "price_rule";
 export type CategoryVisibilityStatus = "visible" | "hidden_by_admin" | "auto_blocked";
+
+interface ParsedPriceSeoRule {
+  parentSlug: string;
+  minPrice?: number;
+  maxPrice?: number;
+}
+
+function parsePriceSeoSlug(slug?: string): ParsedPriceSeoRule | null {
+  if (!slug) return null;
+  const clean = slug.toLowerCase().trim();
+  if (!clean) return null;
+
+  let rawParent = "";
+  let minPrice: number | undefined;
+  let maxPrice: number | undefined;
+
+  const betweenMatch = clean.match(/^(.+?)-between-(?:rs-?)?(\d+)-(\d+)$/);
+  if (betweenMatch) {
+    rawParent = betweenMatch[1];
+    minPrice = Number(betweenMatch[2]);
+    maxPrice = Number(betweenMatch[3]);
+  } else {
+    const belowMatch = clean.match(/^(.+?)-(?:below|under)-(?:rs-?)?(\d+)$/);
+    if (belowMatch) {
+      rawParent = belowMatch[1];
+      maxPrice = Number(belowMatch[2]);
+    } else {
+      const aboveMatch = clean.match(/^(.+?)-above-(?:rs-?)?(\d+)$/);
+      if (aboveMatch) {
+        rawParent = aboveMatch[1];
+        minPrice = Number(aboveMatch[2]);
+      }
+    }
+  }
+
+  if (!rawParent) return null;
+  let parentSlug = rawParent
+    .replace(/^(?:best|budget|mid-range|top|cheap|affordable|premium)-/, "")
+    .trim();
+  if (parentSlug === "bike-riding-jackets" || parentSlug === "bike-jackets") {
+    parentSlug = "riding-jackets";
+  }
+  if (!parentSlug) return null;
+
+  return {
+    parentSlug,
+    ...(minPrice !== undefined && Number.isFinite(minPrice) ? { minPrice } : {}),
+    ...(maxPrice !== undefined && Number.isFinite(maxPrice) ? { maxPrice } : {}),
+  };
+}
+
+function formatPriceSeoRangeLabel(rule: ParsedPriceSeoRule): string {
+  const fmt = (n: number) => `₹${n.toLocaleString("en-IN")}`;
+  if (rule.minPrice !== undefined && rule.maxPrice !== undefined) {
+    return `${fmt(rule.minPrice)}–${fmt(rule.maxPrice)}`;
+  }
+  if (rule.maxPrice !== undefined) return `under ${fmt(rule.maxPrice)}`;
+  if (rule.minPrice !== undefined) return `above ${fmt(rule.minPrice)}`;
+  return "price range";
+}
 
 export interface StorefrontCategoryVisibilityEntry {
   slug: string;
@@ -312,12 +372,14 @@ export function computeStorefrontCategoryVisibility({
   categorySlugs,
   hiddenCategorySlugs,
   dbCategories,
+  effectivePrice,
 }: {
   productName: string;
   categoryId: string;
   categorySlugs: string[];
   hiddenCategorySlugs: string[];
   dbCategories: any[];
+  effectivePrice?: number | null;
 }): StorefrontCategoryVisibilityEntry[] {
   const options = buildSelectCategoryOptions(dbCategories);
   const byId = new Map<string, CategoryOption>();
@@ -361,9 +423,10 @@ export function computeStorefrontCategoryVisibility({
 
     const existing = entriesBySlug.get(slug);
     const rank: Record<CategoryVisibilitySource, number> = {
-      primary: 3,
-      additional: 2,
-      parent: 1,
+      primary: 4,
+      additional: 3,
+      parent: 2,
+      price_rule: 1,
     };
     if (existing && rank[existing.source] >= rank[source]) {
       return;
@@ -405,6 +468,54 @@ export function computeStorefrontCategoryVisibility({
     registerRawSlug(rule.parentSlug, "parent");
   }
 
+  // Detect dynamic price-range SEO categories from live DB options matching this product's price & parent
+  const priceRuleReasons = new Map<string, string>();
+  const numericPrice =
+    typeof effectivePrice === "number" && Number.isFinite(effectivePrice) && effectivePrice > 0
+      ? effectivePrice
+      : null;
+  if (numericPrice !== null) {
+    const reachableParents = new Set<string>(assignedSlugsNormalized);
+    for (const slug of entriesBySlug.keys()) {
+      reachableParents.add(slug);
+    }
+
+    for (const opt of options) {
+      const optSlug = opt.slug.toLowerCase().trim();
+      const rule = parsePriceSeoSlug(optSlug);
+      if (!rule) continue;
+
+      const withinMin = rule.minPrice === undefined || numericPrice >= rule.minPrice;
+      const withinMax = rule.maxPrice === undefined || numericPrice <= rule.maxPrice;
+      if (!withinMin || !withinMax) continue;
+
+      const matchesParent =
+        reachableParents.has(rule.parentSlug) ||
+        Array.from(reachableParents).some((s) => areCategorySlugsEquivalent(s, rule.parentSlug));
+      if (!matchesParent) continue;
+      if (isAutoBlockedOnCategory(rule.parentSlug, productName || "", assignedSlugsNormalized)) {
+        continue;
+      }
+
+      if (!entriesBySlug.has(optSlug)) {
+        entriesBySlug.set(optSlug, {
+          slug: optSlug,
+          name: opt.name || optSlug,
+          linkUrl: opt.linkUrl || `/${optSlug}`,
+          source: "price_rule",
+          status: "visible",
+          reason: "",
+        });
+      }
+      if (!priceRuleReasons.has(optSlug)) {
+        priceRuleReasons.set(
+          optSlug,
+          `Included dynamically via price range rule (${formatPriceSeoRangeLabel(rule)})`
+        );
+      }
+    }
+  }
+
   // Evaluate final storefront status per reachable category page
   const result: StorefrontCategoryVisibilityEntry[] = [];
   for (const entry of entriesBySlug.values()) {
@@ -421,7 +532,9 @@ export function computeStorefrontCategoryVisibility({
         ? "Primary category assignment"
         : entry.source === "additional"
           ? "Attached in Additional Categories"
-          : "Included automatically via parent category expansion";
+          : entry.source === "price_rule"
+            ? priceRuleReasons.get(entry.slug) || "Included dynamically via price range rule"
+            : "Included automatically via parent category expansion";
 
     if (hidden) {
       status = "hidden_by_admin";
@@ -448,6 +561,7 @@ export function computeStorefrontCategoryVisibility({
     primary: 0,
     additional: 1,
     parent: 2,
+    price_rule: 3,
   };
 
   result.sort(

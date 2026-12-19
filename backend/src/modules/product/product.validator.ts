@@ -253,13 +253,15 @@ export class ProductValidator {
         }
         const parentCond = buildCatLeafCondition(priceSeo.parentSlug, priceSeo.parentSlug);
         const priceCond = buildPriceRangeFilterCondition(priceSeo.minPrice, priceSeo.maxPrice, isAdmin);
-        return {
+        const priceSeoOr = {
           $or: [
             { categorySlugs: cleanSlug },
             { categoryId: cleanSlug },
             { $and: [parentCond, priceCond] },
           ],
         };
+        const priceSeoHiddenCond = isAdmin ? null : buildHiddenCategoryCondition(cleanSlug);
+        return priceSeoHiddenCond ? { $and: [priceSeoOr, priceSeoHiddenCond] } : priceSeoOr;
       };
 
       if (rawSlugs.length === 1) {
@@ -272,13 +274,18 @@ export class ProductValidator {
           seoPrioritySlug = cleanSlug;
           const parentCond = buildCatLeafCondition(priceSeo.parentSlug, priceSeo.parentSlug);
           const priceCond = buildPriceRangeFilterCondition(priceSeo.minPrice, priceSeo.maxPrice, isAdmin);
-          andConditions.push({
+          const priceSeoOr = {
             $or: [
               { categorySlugs: cleanSlug },
               { categoryId: cleanSlug },
               { $and: [parentCond, priceCond] },
             ],
-          });
+          };
+          const priceSeoHiddenCond = isAdmin ? null : buildHiddenCategoryCondition(cleanSlug);
+          andConditions.push(priceSeoOr);
+          if (priceSeoHiddenCond) {
+            andConditions.push(priceSeoHiddenCond);
+          }
         } else {
           const searchSlugs = buildSearchSlugs(cleanSlug);
           const isHexId = /^[0-9a-fA-F]{24}$/.test(rawSlugs[0]);

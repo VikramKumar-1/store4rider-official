@@ -35,6 +35,20 @@ describe("Google Merchant Feed & Product Taxonomy", () => {
           catMap
         )
       ).toBe("Apparel & Accessories > Clothing > Outerwear > Coats & Jackets");
+
+      // 4. Strips accidental leading numeric ID prefix and normalizes ">" spacing
+      expect(
+        resolveGoogleProductCategory(
+          {
+            googleProductCategory:
+              "2110>Vehicles & Parts>Vehicle Parts & Accessories>Motorcycle Protective Gear>Motorcycle Helmets",
+            name: "Helmet",
+          },
+          catMap
+        )
+      ).toBe(
+        "Vehicles & Parts > Vehicle Parts & Accessories > Motorcycle Protective Gear > Motorcycle Helmets"
+      );
     });
   });
 
@@ -254,6 +268,59 @@ describe("Google Merchant Feed & Product Taxonomy", () => {
       expect(lines[2]).toContain(",out of stock,new,5500.00 INR,4950.00 INR,");
       expect(lines[3]).toContain("MOTUL-C2,,Motul C2 Chain Lube,");
       expect(lines[3]).toContain(",in stock,new,250.00 INR,,");
+    });
+
+    it("rewrites legacy ap-south-1 S3 image URLs to active ap-south-2 S3 URLs in feeds", async () => {
+      vi.spyOn(CategoryModel, "find").mockReturnValue({
+        select: () => ({
+          lean: () => ({
+            exec: vi.fn().mockResolvedValue([]),
+          }),
+        }),
+      } as any);
+
+      vi.spyOn(ProductModel, "find").mockReturnValue({
+        select: () => ({
+          lean: () => ({
+            exec: vi.fn().mockResolvedValue([
+              {
+                _id: "p_forma",
+                name: "Forma Adventure Dry Boots - High",
+                slug: "forma-adventure-dry-boots-high",
+                sku: "FARBH",
+                brand: "Forma Boots",
+                basePrice: 26000,
+                stockStatus: 1,
+                images: [
+                  {
+                    url: "https://store4riders-media.s3.ap-south-1.amazonaws.com/catalog/product/f/o/forma-adventure-boots---high-_2__6.jpg",
+                  },
+                ],
+                variants: [
+                  {
+                    sku: "L-FOR-BT-ADVH-BK-38",
+                    price: 26000,
+                    stock: 2,
+                    status: "enabled",
+                    imageUrl:
+                      "https://store4riders-media.s3.ap-south-1.amazonaws.com/catalog/product/f/o/forma-adventure-boots---high-_1__5_1.jpg",
+                    attributes: { color: "Black" },
+                  },
+                ],
+              },
+            ]),
+          }),
+        }),
+      } as any);
+
+      const csv = await FeedService.generateFacebookCatalogCsv("https://www.store4riders.com");
+      expect(csv).not.toContain("store4riders-media.s3.ap-south-1.amazonaws.com");
+      expect(csv).toContain(
+        "https://store4riders.s3.ap-south-2.amazonaws.com/catalog/product/f/o/forma-adventure-boots---high-_1__5_1.jpg"
+      );
+      expect(csv).toContain(
+        "https://store4riders.s3.ap-south-2.amazonaws.com/catalog/product/f/o/forma-adventure-boots---high-_2__6.jpg"
+      );
     });
   });
 

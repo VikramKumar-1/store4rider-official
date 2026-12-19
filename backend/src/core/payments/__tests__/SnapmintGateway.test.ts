@@ -76,6 +76,12 @@ describe("SnapmintGateway — Checkout 3.0 S2S Integration", () => {
       expect(body.orderValue).toBe("45000");
       expect(body.mobile).toBe("9876543210");
       expect(body.full_name).toBe("Vikram Kumar");
+      expect(body.address).toBe("123 Riders Lane");
+      expect(body.city).toBe("Bengaluru");
+      expect(body.state).toBe("Karnataka");
+      expect(body.zip).toBe("560001");
+      expect(body.shippingAddress.address_line_1).toBe("123 Riders Lane");
+      expect(body.billingAddress.pincode).toBe("560001");
       expect(body.products).toHaveLength(1);
       expect(body.products[0].sku).toBe("HLMT-AGV-K6");
       expect(body.merchantConfirmationUrl).toContain("/webhook/snapmint/success");

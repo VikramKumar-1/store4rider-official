@@ -2,10 +2,10 @@ import { ProductModel } from "../product/product.model";
 import { CategoryModel } from "../category/category.model";
 import { getCache, setCache } from "../../core/cache/redis";
 import { isProductInStock } from "../../core/search/meilisearch";
-import { resolveActiveSpecialPrice } from "@store4riders/shared-utils";
+import { resolveActiveSpecialPrice, normalizeLegacyMediaUrl } from "@store4riders/shared-utils";
 
-const FEED_CACHE_KEY = "google_merchant_feed_v1";
-const FACEBOOK_FEED_CACHE_KEY = "facebook_catalog_feed_v1";
+const FEED_CACHE_KEY = "google_merchant_feed_v2";
+const FACEBOOK_FEED_CACHE_KEY = "facebook_catalog_feed_v2";
 const FEED_CACHE_TTL_SECONDS = 1800; // 30 minutes
 
 const DEFAULT_GOOGLE_TAXONOMY_RULES: Array<{ match: RegExp; category: string }> = [
@@ -77,12 +77,19 @@ export function stripHtmlToText(input?: string | null): string {
     .trim();
 }
 
+export function normalizeGoogleProductCategory(raw: string): string {
+  const trimmed = raw.trim();
+  if (/^\d+$/.test(trimmed)) return trimmed;
+  const withoutIdPrefix = trimmed.replace(/^\d+\s*(?:>|[-–—:])\s*/, "");
+  return withoutIdPrefix.replace(/\s*>\s*/g, " > ").trim();
+}
+
 export function resolveGoogleProductCategory(
   product: any,
   categoryMap: Map<string, any>
 ): string {
   if (typeof product?.googleProductCategory === "string" && product.googleProductCategory.trim()) {
-    return product.googleProductCategory.trim();
+    return normalizeGoogleProductCategory(product.googleProductCategory);
   }
 
   const candidateKeys: string[] = [];
@@ -96,7 +103,7 @@ export function resolveGoogleProductCategory(
   for (const key of candidateKeys) {
     const cat = categoryMap.get(key);
     if (cat?.googleProductCategory && String(cat.googleProductCategory).trim()) {
-      return String(cat.googleProductCategory).trim();
+      return normalizeGoogleProductCategory(String(cat.googleProductCategory));
     }
   }
 
@@ -207,7 +214,11 @@ export class FeedService {
       const productUrl = `${baseUrl}/${String(product.slug).replace(/^\/+/, "")}`;
       const rawDesc = stripHtmlToText(product.shortDescription || product.description || product.name);
       const description = rawDesc.slice(0, 4900) || product.name;
-      const brand = (product.brand || "Store4Riders").trim();
+      const rawBrand =
+        typeof product.brand === "object" && product.brand !== null
+          ? product.brand.name
+          : product.brand;
+      const brand = String(rawBrand || "Store4Riders").trim();
       const googleProductCategory = resolveGoogleProductCategory(product, categoryMap);
       const isApparel = isApparelCategory(googleProductCategory);
       const hasExplicitGender = typeof product.gender === "string" && product.gender.trim().length > 0;
@@ -216,7 +227,11 @@ export class FeedService {
       const productGtin = String(product.gtin || product.ean || product.upc || "").trim() || undefined;
 
       const productImages = Array.isArray(product.images)
-        ? product.images.map((img: any) => (typeof img === "string" ? img : img?.url)).filter(Boolean)
+        ? product.images
+            .map((img: any) =>
+              normalizeLegacyMediaUrl(typeof img === "string" ? img : img?.url)
+            )
+            .filter(Boolean)
         : [];
       const primaryImage = productImages[0] || "";
       if (!primaryImage) continue;
@@ -260,7 +275,7 @@ export class FeedService {
           const inStock = product.allowBackorders === true || Number(variant.stock) > 0;
           const color = getAttrValue(variant.attributes, ["color", "colour"]);
           const size = getAttrValue(variant.attributes, ["size"]);
-          const variantImage = variant.imageUrl || primaryImage;
+          const variantImage = normalizeLegacyMediaUrl(variant.imageUrl) || primaryImage;
           const variantTitleParts = [product.name, color, size].filter(Boolean);
 
           items.push({

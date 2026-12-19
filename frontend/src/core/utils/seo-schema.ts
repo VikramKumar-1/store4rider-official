@@ -4,7 +4,7 @@
  * Adheres to Google Search Central & Schema.org specifications (2024-2026).
  */
 
-import { resolveActiveSpecialPrice } from "@store4riders/shared-utils";
+import { resolveActiveSpecialPrice, normalizeLegacyMediaUrl } from "@store4riders/shared-utils";
 
 export interface SchemaBreadcrumbItem {
   name: string;
@@ -311,18 +311,20 @@ export function buildProductSchema(
   const normalizedSiteUrl = siteUrl.replace(/\/+$/, "");
   const productUrl = `${normalizedSiteUrl}/${product.slug}`;
 
-  // Image extraction
+  // Image extraction (rewriting decommissioned legacy S3 bucket URLs to active origin)
   const images: string[] = [];
   if (Array.isArray(product.images)) {
     product.images.forEach((img: any) => {
-      const url = typeof img === "string" ? img : img?.url;
-      if (url && typeof url === "string" && !images.includes(url)) {
+      const rawUrl = typeof img === "string" ? img : img?.url;
+      const url = normalizeLegacyMediaUrl(rawUrl);
+      if (url && !images.includes(url)) {
         images.push(url);
       }
     });
   }
   if (images.length === 0 && product.image) {
-    images.push(product.image);
+    const normalizedImage = normalizeLegacyMediaUrl(product.image);
+    if (normalizedImage) images.push(normalizedImage);
   }
 
   const sku = product.sku || product._id || product.slug;
@@ -335,6 +337,12 @@ export function buildProductSchema(
     .split("T")[0];
 
   const productReturnPolicy = buildMerchantReturnPolicy(normalizedSiteUrl, shippingOpts?.returnWindowDays);
+
+  const rawBrand =
+    typeof product.brand === "object" && product.brand !== null
+      ? product.brand.name
+      : product.brand;
+  const brandName = String(rawBrand || "Store4Riders").trim();
 
   const productSchema: Record<string, any> = {
     "@context": "https://schema.org",
@@ -349,7 +357,7 @@ export function buildProductSchema(
     mpn: product.hsnCode || sku,
     brand: {
       "@type": "Brand",
-      name: product.brand || "Store4Riders",
+      name: brandName,
     },
     offers: {
       "@type": "Offer",
@@ -467,7 +475,9 @@ export function buildCollectionSchema(params: {
             "@type": "Product",
             name: p.name,
             url: pUrl,
-            ...(p.images?.[0]?.url ? { image: p.images[0].url } : {}),
+            ...(p.images?.[0]?.url
+              ? { image: normalizeLegacyMediaUrl(p.images[0].url) }
+              : {}),
             offers: {
               "@type": "Offer",
               priceCurrency: "INR",
@@ -560,7 +570,7 @@ export function buildSocialMetadata(params: {
   imageAlt?: string;
   type?: "website" | "article" | "product";
 }) {
-  const image = (params.imageUrl || "").trim() || DEFAULT_OG_IMAGE;
+  const image = normalizeLegacyMediaUrl(params.imageUrl) || DEFAULT_OG_IMAGE;
   const alt = (params.imageAlt || params.title || "Store4Riders").trim();
 
   const og: Record<string, any> = {
@@ -598,10 +608,62 @@ export function buildProductOpenGraphTags(
 ): Array<{ property: string; content: string }> {
   if (!product) return [];
 
-  const { basePrice, specialPrice, effectivePrice, isInStock } =
-    resolveProductSeoPricingAndStock(product);
-  const sku = String(product.sku || product._id || product.slug || "").trim();
-  const brand = String(product.brand || "Store4Riders").trim();
+  const resolved = resolveProductSeoPricingAndStock(product);
+  const parentSku = String(product.sku || product._id || product.slug || "").trim();
+  const variants = Array.isArray(product.variants) ? product.variants : [];
+  const enabledVariants = variants.filter(
+    (v: any) =>
+      v &&
+      v.sku &&
+      (v.status !== "disabled" || Number(v.stock) > 0 || product.allowBackorders === true)
+  );
+  const primaryVariant =
+    enabledVariants.find((v: any) => Number(v.stock) > 0) || enabledVariants[0];
+  const retailerItemId = primaryVariant?.sku
+    ? String(primaryVariant.sku).trim()
+    : parentSku;
+
+  // Align OpenGraph price & availability with the exact primaryVariant row emitted in facebook.csv
+  let basePrice = resolved.basePrice;
+  let specialPrice = resolved.specialPrice;
+  let effectivePrice = resolved.effectivePrice;
+  let isInStock = resolved.isInStock;
+
+  if (primaryVariant) {
+    const variantBase = Number(primaryVariant.price) || Number(product.basePrice) || 0;
+    if (variantBase > 0) {
+      const parentDates = {
+        specialPriceFromDate: product?.specialPriceFromDate,
+        specialPriceToDate: product?.specialPriceToDate,
+      };
+      const variantSpecial = resolveActiveSpecialPrice(
+        {
+          basePrice: variantBase,
+          specialPrice: primaryVariant.specialPrice,
+          specialPriceFromDate: primaryVariant.specialPriceFromDate,
+          specialPriceToDate: primaryVariant.specialPriceToDate,
+        },
+        undefined,
+        parentDates
+      );
+      const rootSpecial = resolveActiveSpecialPrice({
+        basePrice: variantBase,
+        specialPrice: product?.specialPrice,
+        ...parentDates,
+      });
+      const activeSpecial = variantSpecial ?? rootSpecial ?? null;
+      basePrice = Number(variantBase.toFixed(2));
+      specialPrice = activeSpecial ? Number(activeSpecial.toFixed(2)) : null;
+      effectivePrice = specialPrice && specialPrice > 0 ? specialPrice : basePrice;
+    }
+    isInStock = product?.allowBackorders === true || Number(primaryVariant.stock) > 0;
+  }
+
+  const rawBrand =
+    typeof product.brand === "object" && product.brand !== null
+      ? product.brand.name
+      : product.brand;
+  const brand = String(rawBrand || "Store4Riders").trim();
   const tags: Array<{ property: string; content: string }> = [
     { property: "og:type", content: "product" },
     { property: "product:brand", content: brand },
@@ -609,8 +671,11 @@ export function buildProductOpenGraphTags(
     { property: "product:condition", content: "new" },
   ];
 
-  if (sku) {
-    tags.push({ property: "product:retailer_item_id", content: sku });
+  if (retailerItemId) {
+    tags.push({ property: "product:retailer_item_id", content: retailerItemId });
+  }
+  if (enabledVariants.length > 0 && parentSku && parentSku !== retailerItemId) {
+    tags.push({ property: "product:item_group_id", content: parentSku });
   }
 
   if (effectivePrice > 0) {

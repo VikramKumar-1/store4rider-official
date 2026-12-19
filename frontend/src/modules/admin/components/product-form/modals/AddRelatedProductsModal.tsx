@@ -1,10 +1,10 @@
 "use client";
 
 import React, { useState, useId } from "react";
-import Image from "next/image";
 import { X, Filter, ChevronLeft, ChevronRight, Box, Check, RefreshCw } from "lucide-react";
 import { useAdminProducts, IBackendProduct } from "@/core/hooks/useProducts";
 import { SearchableSelect } from "@/components/ui/SearchableSelect";
+import { AdminProductThumbnail } from "../../AdminProductThumbnail";
 
 export type RelationType = "related" | "upsell" | "crosssell";
 
@@ -482,7 +482,6 @@ export function AddRelatedProductsModal({
                   const isCurrent = product.sku === currentProductSku;
                   const isAlreadyLinked = alreadyLinkedSkus.includes(product.sku);
                   const isSelected = selectedMap.has(product.sku) || isAlreadyLinked;
-                  const thumbnail = product.images?.[0]?.url;
                   const displayId =
                     (product as any).attributes?.entity_id ||
                     (product as any).attributes?.id ||
@@ -521,19 +520,11 @@ export function AddRelatedProductsModal({
 
                       <td className="px-3 py-2.5">
                         <div className="relative w-10 h-10 bg-slate-100 rounded border border-slate-200 overflow-hidden flex-shrink-0">
-                          {thumbnail ? (
-                            <Image
-                              src={thumbnail}
-                              alt={product.name}
-                              fill
-                              sizes="40px"
-                              className="object-contain"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center text-slate-300">
-                              <Box size={16} />
-                            </div>
-                          )}
+                          <AdminProductThumbnail
+                            product={product}
+                            sizes="40px"
+                            iconSize={16}
+                          />
                         </div>
                       </td>
 

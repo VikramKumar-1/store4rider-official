@@ -45,6 +45,8 @@ Thumbs.db
 
 # Product Catalog, CSV, Excel & Tabular Data Files
 *.csv
+!frontend/app/feed/facebook.csv/
+!frontend/app/feed/facebook.csv/route.ts
 *.tsv
 *.xlsx
 *.xls

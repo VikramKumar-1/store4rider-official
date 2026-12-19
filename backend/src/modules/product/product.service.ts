@@ -1316,13 +1316,15 @@ export class ProductService {
         }
         const parentCond = buildLeafAggCondition(priceSeo.parentSlug);
         const priceCond = buildPriceRangeFilterCondition(priceSeo.minPrice, priceSeo.maxPrice, false);
-        return {
+        const priceSeoOr = {
           $or: [
             { categorySlugs: cleanSlug },
             { categoryId: cleanSlug },
             { $and: [parentCond, priceCond] },
           ],
         };
+        const priceSeoHiddenCond = buildHiddenCategoryCondition(cleanSlug);
+        return priceSeoHiddenCond ? { $and: [priceSeoOr, priceSeoHiddenCond] } : priceSeoOr;
       };
       if (rawSlugs.length === 1) {
         let cleanSlug = rawSlugs[0].toLowerCase().trim();
@@ -1333,13 +1335,18 @@ export class ProductService {
         if (priceSeo) {
           const parentCond = buildLeafAggCondition(priceSeo.parentSlug);
           const priceCond = buildPriceRangeFilterCondition(priceSeo.minPrice, priceSeo.maxPrice, false);
-          baseFilters.$and.push({
+          const priceSeoOr = {
             $or: [
               { categorySlugs: cleanSlug },
               { categoryId: cleanSlug },
               { $and: [parentCond, priceCond] },
             ],
-          });
+          };
+          const priceSeoHiddenCond = buildHiddenCategoryCondition(cleanSlug);
+          baseFilters.$and.push(priceSeoOr);
+          if (priceSeoHiddenCond) {
+            baseFilters.$and.push(priceSeoHiddenCond);
+          }
         } else {
           const searchSlugs = buildSearchSlugs(cleanSlug);
           const categoryMatchCondition = { categorySlugs: { $in: searchSlugs } };

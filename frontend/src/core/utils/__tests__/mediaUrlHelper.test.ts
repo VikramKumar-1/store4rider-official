@@ -713,4 +713,17 @@ describe("mediaUrlHelper - Enterprise Gallery & Color Swapping", () => {
       expect(loadedSrcs).toEqual([rawUrl]);
     });
   });
+
+  describe("legacy S3 bucket normalization", () => {
+    it("rewrites 403-returning store4riders-media ap-south-1 URLs to active ap-south-2 S3 URLs", () => {
+      const legacyUrl =
+        "https://store4riders-media.s3.ap-south-1.amazonaws.com/catalog/product/f/o/forma-adventure-boots---high-_2__6.jpg";
+      const thumb = getProductThumbnailUrl({
+        images: [{ url: legacyUrl }],
+      });
+      expect(thumb).toBe(
+        "https://store4riders.s3.ap-south-2.amazonaws.com/catalog/product/f/o/forma-adventure-boots---high-_2__6.jpg"
+      );
+    });
+  });
 });

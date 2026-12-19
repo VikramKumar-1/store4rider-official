@@ -41,6 +41,8 @@ export default function robots(): MetadataRoute.Robots {
         // Explicitly allow Meta / Instagram / Facebook product scrapers and link previewers
         userAgent: [
           "facebookexternalhit",
+          "meta-externalagent",
+          "meta-externalfetcher",
           "Facebot",
           "Instagram",
         ],

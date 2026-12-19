@@ -4,7 +4,7 @@ import { notFound, permanentRedirect } from "next/navigation";
 import { redirectIfMatchedOrNotFound } from "@/core/utils/urlRedirects";
 import { ProductsPageModule } from "@/modules/catalog/components/ProductsPageModule";
 import { ProductDetailPageModule } from "@/modules/product-detail/components/ProductDetailPageModule";
-import { resolveActiveSpecialPrice } from "@store4riders/shared-utils";
+import { resolveActiveSpecialPrice, resolveProductSpecificationsFromTree, normalizeLegacyMediaUrl } from "@store4riders/shared-utils";
 import { PolicyPageLayout } from "@/components/layout/PolicyPageLayout";
 import ProductsLoading from "../products/loading";
 import ProductDetailLoading from "../products/[slug]/loading";
@@ -26,7 +26,6 @@ import {
   isKnownCategorySlug,
   findCategoryNodeInTree,
 } from "@/core/utils/navCategories";
-import { resolveProductSpecificationsFromTree } from "@store4riders/shared-utils";
 import { cleanRichContent, extractDescriptionAndFaqs } from "@/core/utils/cleanRichContent";
 import { getCachedServerCategoryTree } from "@/core/utils/serverCategoryTreeCache";
 import { getProductThumbnailUrl } from "@/core/utils/mediaUrlHelper";
@@ -274,12 +273,9 @@ function buildProductMetadata(product: any, candidateSlug: string): Metadata {
     : ["riding gear", "motorcycle", "store4riders", product.name];
   const resolvedThumb = getProductThumbnailUrl(product);
   const imageUrl =
-    product.images?.[0]?.url ||
-    (resolvedThumb && resolvedThumb !== "/no-image.svg" ? resolvedThumb : "");
+    (resolvedThumb && resolvedThumb !== "/no-image.svg" ? resolvedThumb : "") ||
+    normalizeLegacyMediaUrl(product.images?.[0]?.url);
   const canonicalPath = `/${candidateSlug.toLowerCase().trim()}`;
-
-  const productOgTags = buildProductOpenGraphTags(product);
-  const otherMeta = Object.fromEntries(productOgTags.map((t) => [t.property, t.content]));
 
   return {
     title: {
@@ -299,7 +295,6 @@ function buildProductMetadata(product: any, candidateSlug: string): Metadata {
       imageAlt: product.name,
       type: "product",
     }),
-    other: otherMeta,
   };
 }
 
@@ -357,27 +352,17 @@ function buildPolicyMetadata(policyPage: any, candidateSlug: string): Metadata {
   };
 }
 
-async function renderProductPage(
-  rawProduct: any,
-  candidateSlug: string,
-  slugArray: string[],
-  resolvedSearchParams: Record<string, string | string[] | undefined>
-) {
-  // If accessed via a multi-segment path (e.g. /riding-gear/gloves/furygan-jet-d3o-riding-gloves),
-  // permanently redirect (HTTP 301) to the canonical root-level product URL: /furygan-jet-d3o-riding-gloves
-  if (slugArray.length > 1) {
-    const qsParams = new URLSearchParams();
-    for (const [key, val] of Object.entries(resolvedSearchParams)) {
-      if (Array.isArray(val)) {
-        val.forEach((v) => qsParams.append(key, v));
-      } else if (typeof val === "string") {
-        qsParams.append(key, val);
-      }
-    }
-    const qs = qsParams.toString() ? `?${qsParams.toString()}` : "";
-    permanentRedirect(`/${candidateSlug}${qs}`);
-  }
-
+async function ProductPageBody({
+  rawProduct,
+  candidateSlug,
+  initialColorQuery,
+  initialSizeQuery,
+}: {
+  rawProduct: any;
+  candidateSlug: string;
+  initialColorQuery?: string;
+  initialSizeQuery?: string;
+}) {
   let product = rawProduct;
   const hasBackendTemplate = Array.isArray(product?.categorySpecTemplate) && product.categorySpecTemplate.length > 0;
   const hasBackendSpecs = Array.isArray(product?.specifications);
@@ -449,18 +434,9 @@ async function renderProductPage(
       }}
     />
   );
-  const rawColor = resolvedSearchParams?.color;
-  const initialColorQuery = Array.isArray(rawColor) ? rawColor[0] : rawColor;
-  const rawSize = resolvedSearchParams?.size;
-  const initialSizeQuery = Array.isArray(rawSize) ? rawSize[0] : rawSize;
-
-  const productOgTags = buildProductOpenGraphTags(product);
 
   return (
     <>
-      {productOgTags.map((tag) => (
-        <meta key={tag.property} property={tag.property} content={tag.content} />
-      ))}
       {productSchema && (
         <script
           type="application/ld+json"
@@ -477,13 +453,56 @@ async function renderProductPage(
           dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
         />
       )}
+      <ProductDetailPageModule
+        initialProduct={product}
+        initialKitProducts={initialKitProducts}
+        initialUpsellProducts={initialUpsellProducts}
+        serverFullDescription={serverFullDescription}
+        slug={candidateSlug}
+        initialColorQuery={initialColorQuery}
+        initialSizeQuery={initialSizeQuery}
+      />
+    </>
+  );
+}
+
+async function renderProductPage(
+  rawProduct: any,
+  candidateSlug: string,
+  slugArray: string[],
+  resolvedSearchParams: Record<string, string | string[] | undefined>
+) {
+  // If accessed via a multi-segment path (e.g. /riding-gear/gloves/furygan-jet-d3o-riding-gloves),
+  // permanently redirect (HTTP 301) to the canonical root-level product URL: /furygan-jet-d3o-riding-gloves
+  if (slugArray.length > 1) {
+    const qsParams = new URLSearchParams();
+    for (const [key, val] of Object.entries(resolvedSearchParams)) {
+      if (Array.isArray(val)) {
+        val.forEach((v) => qsParams.append(key, v));
+      } else if (typeof val === "string") {
+        qsParams.append(key, val);
+      }
+    }
+    const qs = qsParams.toString() ? `?${qsParams.toString()}` : "";
+    permanentRedirect(`/${candidateSlug}${qs}`);
+  }
+
+  const rawColor = resolvedSearchParams?.color;
+  const initialColorQuery = Array.isArray(rawColor) ? rawColor[0] : rawColor;
+  const rawSize = resolvedSearchParams?.size;
+  const initialSizeQuery = Array.isArray(rawSize) ? rawSize[0] : rawSize;
+
+  const productOgTags = buildProductOpenGraphTags(rawProduct);
+
+  return (
+    <>
+      {productOgTags.map((tag) => (
+        <meta key={tag.property} property={tag.property} content={tag.content} />
+      ))}
       <Suspense fallback={<ProductDetailLoading />}>
-        <ProductDetailPageModule
-          initialProduct={product}
-          initialKitProducts={initialKitProducts}
-          initialUpsellProducts={initialUpsellProducts}
-          serverFullDescription={serverFullDescription}
-          slug={candidateSlug}
+        <ProductPageBody
+          rawProduct={rawProduct}
+          candidateSlug={candidateSlug}
           initialColorQuery={initialColorQuery}
           initialSizeQuery={initialSizeQuery}
         />

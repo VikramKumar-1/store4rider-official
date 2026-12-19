@@ -5,6 +5,9 @@ const nextConfig = {
   output: 'standalone',    // Essential for lean Docker and VPS deployments
   poweredByHeader: false,  // Do not reveal X-Powered-By: Next.js header
   productionBrowserSourceMaps: false, // Never expose readable TypeScript/JSX source maps in production
+  // Ensure Meta, Instagram, Google, and link-preview crawlers always receive blocking <head> metadata
+  htmlLimitedBots:
+    /[\w-]+-Google|Google-[\w-]+|Chrome-Lighthouse|Slurp|DuckDuckBot|baiduspider|yandex|sogou|bitlybot|tumblr|vkShare|quora link preview|redditbot|ia_archiver|Bingbot|BingPreview|applebot|facebookexternalhit|facebookcatalog|meta-externalagent|meta-externalfetcher|Facebot|Instagram|Twitterbot|LinkedInBot|Slackbot|Discordbot|WhatsApp|SkypeUriPreview|Yeti|googleweblight/i,
   async redirects() {
     return [
       {

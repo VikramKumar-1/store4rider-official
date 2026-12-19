@@ -67,6 +67,12 @@ export class SnapmintGateway implements PaymentGateway {
     const firstName = (shipping?.fullName?.split(" ")[0] || "Valued").trim();
     const lastName = (shipping?.fullName?.split(" ").slice(1).join(" ") || "Customer").trim();
     const email = ((order as any).userEmail || order.guestEmail || "").trim();
+    const addressLine1 = ((shipping as any)?.addressLine1 || shipping?.street || "").trim();
+    const addressLine2 = ((shipping as any)?.addressLine2 || "").trim();
+    const fullAddress = [addressLine1, addressLine2].filter(Boolean).join(", ");
+    const city = (shipping?.city || "").trim();
+    const state = (shipping?.state || "").trim();
+    const zip = (shipping?.pincode || "").replace(/\D/g, "").slice(0, 6);
 
     // Mobile number is mandatory for Snapmint credit scoring & OTP verification
     const rawPhone = (shipping?.phone || (order as any).phone || "").replace(/\D/g, "");
@@ -102,6 +108,36 @@ export class SnapmintGateway implements PaymentGateway {
       last_name: lastName,
       full_name: `${firstName} ${lastName}`.trim(),
       email: email || undefined,
+      ...(fullAddress ? { address: fullAddress } : {}),
+      ...(city ? { city } : {}),
+      ...(state ? { state } : {}),
+      ...(zip ? { zip, pincode: zip } : {}),
+      ...(fullAddress || city || state || zip
+        ? {
+            shippingAddress: {
+              full_name: `${firstName} ${lastName}`.trim(),
+              address_line_1: addressLine1,
+              ...(addressLine2 ? { address_line_2: addressLine2 } : {}),
+              city,
+              state,
+              zip,
+              pincode: zip,
+              country: shipping?.country || "India",
+              phone: phoneNumber,
+            },
+            billingAddress: {
+              full_name: `${firstName} ${lastName}`.trim(),
+              address_line_1: addressLine1,
+              ...(addressLine2 ? { address_line_2: addressLine2 } : {}),
+              city,
+              state,
+              zip,
+              pincode: zip,
+              country: shipping?.country || "India",
+              phone: phoneNumber,
+            },
+          }
+        : {}),
       ip: (order as any).clientIp || "0.0.0.0",
       deviceType: "online",
       merchantConfirmationUrl: `${cleanApiBase}/api/v1/orders/webhook/snapmint/success`,

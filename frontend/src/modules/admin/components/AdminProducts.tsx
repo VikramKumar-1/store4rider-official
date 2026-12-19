@@ -2,7 +2,6 @@
 
 import { useState, useEffect, useMemo } from "react";
 import { useSearchParams } from "next/navigation";
-import Image from "next/image";
 import {
   Plus,
   Upload,
@@ -39,47 +38,7 @@ import {
 } from "@/core/utils/navCategories";
 import { toast } from "sonner";
 import Link from "next/link";
-import {
-  getProductThumbnailUrl,
-  normalizeExternalImageUrl,
-  toCatalogCdnWebpUrl,
-} from "@/core/utils/mediaUrlHelper";
-
-function AdminProductThumbnail({ product }: { product: any }) {
-  const rawThumb = product.images?.[0]?.url || getProductThumbnailUrl(product, undefined, "");
-  const normalizedUrl = normalizeExternalImageUrl(rawThumb);
-  const cdnUrl = toCatalogCdnWebpUrl(normalizedUrl) || normalizedUrl;
-  const [src, setSrc] = useState(cdnUrl);
-
-  useEffect(() => {
-    setSrc(cdnUrl);
-  }, [cdnUrl]);
-
-  if (!src) {
-    return (
-      <div className="w-full h-full flex items-center justify-center text-slate-300">
-        <Box size={18} />
-      </div>
-    );
-  }
-
-  return (
-    <Image
-      src={src}
-      alt={product.name}
-      fill
-      sizes="40px"
-      className="object-contain"
-      onError={() => {
-        if (normalizedUrl && src !== normalizedUrl) {
-          setSrc(normalizedUrl);
-        } else {
-          setSrc("");
-        }
-      }}
-    />
-  );
-}
+import { AdminProductThumbnail } from "./AdminProductThumbnail";
 
 const ATTRIBUTE_SETS = [
   "All Attribute Sets",

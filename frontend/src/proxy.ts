@@ -9,6 +9,7 @@ import {
 const REDIRECT_SKIP_PREFIXES = [
   "/admin",
   "/api",
+  "/feed",
   "/revalidate-storefront",
   "/ard.json",
   "/.well-known",
@@ -286,5 +287,5 @@ export async function proxy(request: NextRequest) {
 export const middleware = proxy;
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|icons/|api/|revalidate-storefront|ard\\.json|\\.well-known/|sitemap\\.xml|robots\\.txt|manifest\\.webmanifest|manifest\\.json).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icons/|api/|feed/|revalidate-storefront|ard\\.json|\\.well-known/|sitemap\\.xml|robots\\.txt|manifest\\.webmanifest|manifest\\.json).*)"],
 };
