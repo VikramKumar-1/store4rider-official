@@ -119,14 +119,21 @@ async function main() {
     }
     const products = (await query.exec()) as any[];
 
+    const activeCatIds = new Set(
+      dbCategories
+        .filter((c) => !c.isDeleted && c._id)
+        .map((c) => String(c._id).trim())
+    );
     const addedCountsBySlug = new Map<string, number>();
     const skippedConflictCounts = new Map<string, number>();
     const skippedDeletedCounts = new Map<string, number>();
     const stalePriceSlugProducts: Array<{ sku: string; priceSlugs: string[] }> = [];
+    const deadCategoryIdFixes: Array<{ sku: string; oldCategoryId: string; newCategoryId: string }> = [];
     const changes: Array<{
       product: any;
       nextCategorySlugs: string[];
       nextCategoryIds: string[];
+      nextCategoryId?: string;
       addedLeafSlugs: string[];
     }> = [];
     const conflictSamples: Array<{ sku: string; name: string; existingSlugs: string[]; skippedSlugs: string[] }> = [];
@@ -173,16 +180,31 @@ async function main() {
         });
       }
 
+      const rawPrimaryId = typeof p.categoryId === "string" ? p.categoryId.trim() : "";
+      const isDeadPrimaryHexId =
+        /^[0-9a-f]{24}$/i.test(rawPrimaryId) &&
+        !activeCatIds.has(rawPrimaryId) &&
+        resolved.categorySlugs.length > 0;
+      const nextCategoryId = isDeadPrimaryHexId ? resolved.categorySlugs[0] : undefined;
+      if (isDeadPrimaryHexId && nextCategoryId) {
+        deadCategoryIdFixes.push({
+          sku: p.sku,
+          oldCategoryId: rawPrimaryId,
+          newCategoryId: nextCategoryId,
+        });
+      }
+
       const slugsChanged = resolved.addedLeafSlugs.length > 0;
       const idsChanged =
         mergedIds.length !== existingIds.length ||
         mergedIds.some((id) => !existingIds.includes(id));
 
-      if (slugsChanged || idsChanged) {
+      if (slugsChanged || idsChanged || isDeadPrimaryHexId) {
         changes.push({
           product: p,
           nextCategorySlugs: resolved.categorySlugs,
           nextCategoryIds: mergedIds,
+          ...(nextCategoryId !== undefined ? { nextCategoryId } : {}),
           addedLeafSlugs: resolved.addedLeafSlugs,
         });
       }
@@ -204,6 +226,8 @@ async function main() {
       ),
       stalePriceSlugProductCount: stalePriceSlugProducts.length,
       stalePriceSlugSamples: stalePriceSlugProducts.slice(0, 20),
+      deadCategoryIdFixCount: deadCategoryIdFixes.length,
+      deadCategoryIdFixes,
       conflictSamples,
       updateSamples: changes
         .filter((c) => c.addedLeafSlugs.length > 0)
@@ -260,6 +284,7 @@ async function main() {
             $set: {
               categorySlugs: c.nextCategorySlugs,
               categoryIds: c.nextCategoryIds,
+              ...(c.nextCategoryId !== undefined ? { categoryId: c.nextCategoryId } : {}),
             },
           },
         },

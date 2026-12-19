@@ -467,7 +467,9 @@ export const NAVBAR_TO_DB_SLUG_MAP: Record<string, string> = {
   "riding-jean": "riding-jeans",
   "riding-jeans": "riding-jeans",
   "motorcycle-riding-jeans": "riding-jeans",
+  "riding-pants": "riding-pants",
   "touring-pant": "touring-pants",
+  "touring-pants": "touring-pants",
   "knee-guard": "knee-guards",
   "knee-guards-for-bikers": "knee-guards",
   "knee-guards-bikers": "knee-guards",
@@ -966,8 +968,10 @@ export function resolveCanonicalCategorySlugs(product: {
     if (!seg) return null;
     const clean = seg.toLowerCase().trim().replace(/\s+/g, ' ');
     const slug = clean.replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    const spacedFromHyphen = clean.replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
     return MAGENTO_PATH_TO_NAVBAR_SLUG[clean] ||
       MAGENTO_PATH_TO_NAVBAR_SLUG[slug] ||
+      MAGENTO_PATH_TO_NAVBAR_SLUG[spacedFromHyphen] ||
       (NAVBAR_TO_DB_SLUG_MAP[clean] ? clean : null) ||
       (NAVBAR_TO_DB_SLUG_MAP[slug] ? slug : null);
   };

@@ -913,4 +913,35 @@ describe("DB-Backed Category Resolution, Bluetooth Helmets & Price-SEO Aliases",
     expect(updateMock.mock.calls[1][1].categorySlugs).toEqual(["temporary-unmapped-slug"]);
     expect(updateMock.mock.calls[1][1].categoryIds).toEqual([]);
   });
+
+  it("resolves hyphenated slug-format magentoCategories (e.g. RTMP riding-pants,riding-gear) in both full and backfill modes", async () => {
+    const { resolveCategoriesWithDb } = await import("../product.category-constants");
+    const CAT_PANTS_ID = "6aa000000000000000000120";
+    const CAT_TOURING_PANTS_ID = "6aa000000000000000000121";
+    const cats = [
+      ...mockDbCats,
+      { _id: CAT_PANTS_ID, name: "Riding Pants", slug: "riding-pants", parentId: CAT_RG_ID },
+      { _id: CAT_TOURING_PANTS_ID, name: "Touring Pants", slug: "touring-pants", parentId: CAT_PANTS_ID },
+    ];
+
+    const rtmpBackfill = resolveCategoriesWithDb({
+      name: "Raida Tourer Motorcycle Pants",
+      magentoCategories: "riding-pants,riding-gear",
+      existingCategorySlugs: ["riding-gear"],
+      dbCategories: cats,
+      requireParentAlreadyPresent: true,
+    });
+    expect(rtmpBackfill.addedLeafSlugs).toContain("riding-pants");
+    expect(rtmpBackfill.categorySlugs).toContain("riding-pants");
+    expect(rtmpBackfill.categoryIds).toContain(CAT_PANTS_ID);
+
+    const touringPantsFull = resolveCategoriesWithDb({
+      name: "Raida Tourer Motorcycle Pants",
+      magentoCategories: "touring-pants,riding-gear",
+      dbCategories: cats,
+    });
+    expect(touringPantsFull.categorySlugs).toContain("touring-pants");
+    expect(touringPantsFull.categorySlugs).toContain("riding-pants");
+    expect(touringPantsFull.categoryIds).toContain(CAT_TOURING_PANTS_ID);
+  });
 });
