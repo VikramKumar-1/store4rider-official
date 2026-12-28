@@ -47,6 +47,7 @@ export function ProductSpecsTab() {
     activeTemplate,
     currentSpecDefinition,
     categoryCustomSpecDef,
+    isCustomCategoryTemplateActive,
     selectedCategoryNode,
     getAttr,
     setAttr,
@@ -363,15 +364,15 @@ export function ProductSpecsTab() {
               )}
             </div>
             <SearchableSelect
-              value={attributeSetCode || activeTemplate}
-              onChange={(val) => setAttributeSetCode(val)}
+              value={isCustomCategoryTemplateActive ? "CategoryCustom" : attributeSetCode || activeTemplate}
+              onChange={(val) => setAttributeSetCode(val, { manual: val !== "CategoryCustom" })}
               ariaLabel="Specification Category Template"
               buttonClassName="!px-3 !py-2 !border-slate-300 !text-xs !font-medium !text-slate-800"
               options={[
                 ...(categoryCustomSpecDef
                   ? [
                       {
-                        label: `${selectedCategoryNode?.name || "Category"} (Custom Category Template)`,
+                        label: `${categoryCustomSpecDef.ownerName || selectedCategoryNode?.name || "Category"} (Custom Category Template)`,
                         value: "CategoryCustom",
                         badge: "Custom",
                         badgeColor: "bg-emerald-50 text-emerald-700",
@@ -389,9 +390,9 @@ export function ProductSpecsTab() {
                 { label: "General / Other Specifications", value: "Default" },
               ]}
             />
-            {categoryCustomSpecDef && (attributeSetCode === "CategoryCustom" || !attributeSetCode) ? (
+            {categoryCustomSpecDef && (isCustomCategoryTemplateActive || attributeSetCode === "CategoryCustom" || !attributeSetCode) ? (
               <p className="text-[10px] text-emerald-600 font-medium mt-1">
-                ✓ Using custom template defined in Categories Manager ({categoryCustomSpecDef.fields?.length || 0} specs)
+                ✓ Using custom template defined in Categories Manager ({categoryCustomSpecDef.ownerName || selectedCategoryNode?.name || "Category"} · {categoryCustomSpecDef.fields?.length || 0} specs)
               </p>
             ) : (
               <p className="text-[10px] text-slate-400 mt-1">Auto-detected from store category or choose preset</p>

@@ -24,6 +24,10 @@ import {
   ProductFormProps, ProductFormTab, ProductImage, ProductVariant, 
   CustomAttribute, ProductFaq 
 } from "./product-form/product-form.types";
+import {
+  findProductCategoryChainInTree,
+  normalizeLookupKey,
+} from "@store4riders/shared-utils";
 import { 
   CATEGORY_SPEC_DEFINITIONS, detectAttributeSetFromCategory, getCategoryBlueprint, normalizeAttributeSetCode
 } from "./product-form/product-specs.constants";
@@ -158,7 +162,14 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
   const [videoUrl, setVideoUrl] = useState("");
 
   // Specs & Attributes
-  const [attributeSetCode, setAttributeSetCode] = useState<string>("");
+  const [attributeSetCode, setAttributeSetCodeState] = useState<string>("");
+  const [hasManualTemplateOverride, setHasManualTemplateOverride] = useState<boolean>(false);
+  const setAttributeSetCode = (val: string, options?: { manual?: boolean }) => {
+    setAttributeSetCodeState(val);
+    if (options?.manual !== undefined) {
+      setHasManualTemplateOverride(options.manual);
+    }
+  };
   const [gender, setGender] = useState("");
   const [customAttributes, setCustomAttributes] = useState<CustomAttribute[]>([]);
 
@@ -219,13 +230,21 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
   };
 
   const getAttr = (key: string): string => {
-    const found = customAttributes.find((a) => a.key.toLowerCase() === key.toLowerCase());
-    return found ? found.value : "";
+    const exact = customAttributes.find((a) => a.key.toLowerCase() === key.toLowerCase());
+    if (exact) return exact.value;
+    const normTarget = normalizeLookupKey(key);
+    if (!normTarget) return "";
+    const normalized = customAttributes.find((a) => normalizeLookupKey(a.key) === normTarget);
+    return normalized ? normalized.value : "";
   };
 
   const setAttr = (key: string, value: string) => {
+    const normTarget = normalizeLookupKey(key);
     setCustomAttributes((prev) => {
-      const idx = prev.findIndex((a) => a.key.toLowerCase() === key.toLowerCase());
+      let idx = prev.findIndex((a) => a.key.toLowerCase() === key.toLowerCase());
+      if (idx === -1 && normTarget) {
+        idx = prev.findIndex((a) => normalizeLookupKey(a.key) === normTarget);
+      }
       if (idx !== -1) {
         if (!value.trim()) {
           return prev.filter((_, i) => i !== idx);
@@ -279,22 +298,57 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
     return ancestors;
   }, [selectedCategoryNode, categoryTree]);
 
+  const productCategoryChain = useMemo(() => {
+    if (!categoryTree.length) return [];
+    const effectiveSlugs =
+      categorySlugs.length > 0
+        ? categorySlugs
+        : categoryId
+        ? [categoryId]
+        : [];
+    return findProductCategoryChainInTree(categoryTree, {
+      categoryId,
+      categorySlugs: effectiveSlugs,
+      categoryIds:
+        effectiveSlugs.length === 0 && Array.isArray((existingProduct as any)?.categoryIds)
+          ? (existingProduct as any).categoryIds
+          : undefined,
+      magentoCategories: existingProduct?.magentoCategories,
+    });
+  }, [categoryId, categorySlugs, categoryTree, existingProduct]);
+
   const categoryCustomSpecDef = useMemo(() => {
-    const customOwner =
-      selectedCategoryNode?.specDefinitions?.length > 0
-        ? selectedCategoryNode
-        : selectedCategoryAncestors.find((a) => Array.isArray(a?.specDefinitions) && a.specDefinitions.length > 0) ||
-          null;
+    // Prefer deepest leaf / multi-category match from productCategoryChain before parent fallbacks
+    const chainWithPrimary = [
+      ...productCategoryChain,
+      ...(selectedCategoryNode ? [selectedCategoryNode] : []),
+      ...selectedCategoryAncestors,
+    ];
+    const customOwner = chainWithPrimary.find(
+      (node) => Array.isArray(node?.specDefinitions) && node.specDefinitions.length > 0
+    );
     if (!customOwner) return null;
     return {
       title: `${customOwner.name} Specifications & Attributes`,
       subtitle: `Category specifications defined in Categories Manager`,
       icon: "sliders" as const,
+      ownerName: customOwner.name,
       fields: customOwner.specDefinitions,
     };
-  }, [selectedCategoryNode, selectedCategoryAncestors]);
+  }, [selectedCategoryNode, selectedCategoryAncestors, productCategoryChain]);
+
+  const isCustomCategoryTemplateActive = Boolean(
+    categoryCustomSpecDef &&
+      (!hasManualTemplateOverride ||
+        !attributeSetCode ||
+        attributeSetCode === "Default" ||
+        attributeSetCode === "CategoryCustom")
+  );
 
   const activeTemplate = useMemo(() => {
+    if (isCustomCategoryTemplateActive) {
+      return "CategoryCustom";
+    }
     if (attributeSetCode && attributeSetCode !== "Default" && attributeSetCode !== "CategoryCustom") {
       return normalizeAttributeSetCode(attributeSetCode);
     }
@@ -302,7 +356,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
       return "CategoryCustom";
     }
     return detectAttributeSetFromCategory(categoryId, categoryTree);
-  }, [attributeSetCode, categoryId, categoryTree, categoryCustomSpecDef]);
+  }, [isCustomCategoryTemplateActive, attributeSetCode, categoryId, categoryTree, categoryCustomSpecDef]);
 
   const activeBlueprint = useMemo(() => {
     return getCategoryBlueprint(categoryId, categoryTree);
@@ -311,20 +365,15 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
   const applyCategoryBlueprint = (catIdOrSlug: string) => {
     if (!catIdOrSlug) return;
     const blueprint = getCategoryBlueprint(catIdOrSlug, categoryTree);
-    const findNode = (nodes: any[]): any => {
-      for (const n of nodes) {
-        if (n._id === catIdOrSlug || n.id === catIdOrSlug || n.slug === catIdOrSlug) return n;
-        if (n.children?.length) {
-          const found = findNode(n.children);
-          if (found) return found;
-        }
-      }
-      return null;
-    };
-    const targetNode = findNode(categoryTree);
-    const hasCustomTemplate = Boolean(targetNode?.specDefinitions?.length > 0);
+    const chain = findProductCategoryChainInTree(categoryTree, {
+      categoryId: catIdOrSlug,
+      categorySlugs: [catIdOrSlug],
+    });
+    const hasCustomTemplate = chain.some(
+      (n) => Array.isArray(n?.specDefinitions) && n.specDefinitions.length > 0
+    );
     if (blueprint) {
-      setAttributeSetCode(hasCustomTemplate ? "CategoryCustom" : blueprint.attributeSet);
+      setAttributeSetCode(hasCustomTemplate ? "CategoryCustom" : blueprint.attributeSet, { manual: false });
       setHsnCode(blueprint.defaultHsn);
       setTaxClassName(blueprint.defaultTaxClass);
       setIsCustomTaxRate(false);
@@ -334,12 +383,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
   };
 
   const currentSpecDefinition = useMemo(() => {
-    if (
-      categoryCustomSpecDef &&
-      (!attributeSetCode ||
-        attributeSetCode === "Default" ||
-        attributeSetCode === "CategoryCustom")
-    ) {
+    if (isCustomCategoryTemplateActive && categoryCustomSpecDef) {
       if (activeBlueprint.attributeSet === "Spares, Accessories, Exhausts") {
         const hasModelField = categoryCustomSpecDef.fields.some((f: any) =>
           ["motorcycle_model", "bike_compatibility", "compatible_models", "bike_model"].includes(
@@ -361,17 +405,26 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
       return categoryCustomSpecDef;
     }
     return CATEGORY_SPEC_DEFINITIONS[activeTemplate] || categoryCustomSpecDef || CATEGORY_SPEC_DEFINITIONS.Default;
-  }, [attributeSetCode, categoryCustomSpecDef, activeTemplate, activeBlueprint.attributeSet]);
+  }, [isCustomCategoryTemplateActive, categoryCustomSpecDef, activeTemplate, activeBlueprint.attributeSet]);
 
   const activeCategoryFieldKeys = useMemo(() => {
     if (!currentSpecDefinition) return [];
-    return currentSpecDefinition.fields.map((f: any) => f.key.toLowerCase());
+    const keys = new Set<string>();
+    for (const f of currentSpecDefinition.fields) {
+      const lower = String(f.key || "").toLowerCase();
+      if (lower) keys.add(lower);
+      const norm = normalizeLookupKey(String(f.key || ""));
+      if (norm) keys.add(norm);
+    }
+    return Array.from(keys);
   }, [currentSpecDefinition]);
 
   const additionalCustomAttributes = useMemo(() => {
-    return customAttributes.filter(
-      (a) => !activeCategoryFieldKeys.includes(a.key.trim().toLowerCase())
-    );
+    return customAttributes.filter((a) => {
+      const lower = a.key.trim().toLowerCase();
+      const norm = normalizeLookupKey(a.key);
+      return !activeCategoryFieldKeys.includes(lower) && (!norm || !activeCategoryFieldKeys.includes(norm));
+    });
   }, [customAttributes, activeCategoryFieldKeys]);
 
   // Populate data on edit mode (once per loaded product ID so instant inline saves never discard unsaved form fields)
@@ -483,8 +536,9 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
       if (existingProduct.gender) {
         setGender(existingProduct.gender);
       }
+      setHasManualTemplateOverride(false);
       if (existingProduct.attributeSetCode) {
-        setAttributeSetCode(existingProduct.attributeSetCode);
+        setAttributeSetCodeState(existingProduct.attributeSetCode);
       }
 
       // Attributes
@@ -515,7 +569,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
             return;
           }
 
-          if (k === "attribute_set_code") setAttributeSetCode(strV);
+          if (k === "attribute_set_code") setAttributeSetCodeState(strV);
           else if (k === "gender") setGender(strV);
           else if (k === "weight_unit") setWeightUnit(v as any);
           else if (k === "ship_cost") setShippingFee(Number(v) || "");
@@ -1570,6 +1624,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
     activeTemplate,
     currentSpecDefinition,
     categoryCustomSpecDef,
+    isCustomCategoryTemplateActive,
     selectedCategoryNode,
     gender,
     setGender,

@@ -570,4 +570,30 @@ describe("OrderController.cancelOrder", () => {
 
     extractSpy.mockRestore();
   });
+
+  it("returns 200 OK JSON (not 303 redirect) for bare POST JSON Snapmint S2S webhook", async () => {
+    vi.mocked(OrderService.handleWebhook).mockResolvedValue({
+      success: true,
+      orderNumber: "OD-S4R-SNAP-1",
+      orderId: "ord_snap_1",
+      eventName: "payment.captured",
+      message: "Webhook processed",
+    } as any);
+
+    const req = new NextRequest("https://www.store4riders.com/api/v1/orders/webhook/snapmint", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        status: "success",
+        order_id: "OD-S4R-SNAP-1",
+        snapmint_id: 2392821,
+        order_value: 6062,
+      }),
+    });
+
+    const res = await OrderController.webhook(req, ["webhook", "snapmint"]);
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.success).toBe(true);
+  });
 });

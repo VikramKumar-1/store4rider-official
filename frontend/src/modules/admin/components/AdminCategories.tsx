@@ -104,6 +104,7 @@ export const AdminCategories = () => {
   const [showAddSpecRow, setShowAddSpecRow] = useState(false);
   const [newSpecLabel, setNewSpecLabel] = useState("");
   const [newSpecKey, setNewSpecKey] = useState("");
+  const [isSpecKeyManual, setIsSpecKeyManual] = useState(false);
   const [newSpecPlaceholder, setNewSpecPlaceholder] = useState("");
   const [newSpecPresets, setNewSpecPresets] = useState("");
   const [chipInputMap, setChipInputMap] = useState<Record<number, string>>({});
@@ -502,12 +503,14 @@ export const AdminCategories = () => {
       return;
     }
     const autoKey =
-      newSpecKey.trim() ||
-      newSpecLabel
-        .trim()
+      (newSpecKey.trim() || newSpecLabel.trim())
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, "_")
         .replace(/^_+|_+$/g, "");
+    if (!autoKey) {
+      toast.error("Please enter a valid specification name or attribute key");
+      return;
+    }
     const presetsArray = newSpecPresets
       .split(/[,|\n]+/)
       .map((s) => s.trim())
@@ -525,6 +528,7 @@ export const AdminCategories = () => {
 
     setNewSpecLabel("");
     setNewSpecKey("");
+    setIsSpecKeyManual(false);
     setNewSpecPlaceholder("");
     setNewSpecPresets("");
     setShowAddSpecRow(false);
@@ -563,6 +567,7 @@ export const AdminCategories = () => {
     setShowAddSpecRow(false);
     setNewSpecLabel("");
     setNewSpecKey("");
+    setIsSpecKeyManual(false);
     setNewSpecPlaceholder("");
     setNewSpecPresets("");
     setChipInputMap({});
@@ -1538,9 +1543,15 @@ export const AdminCategories = () => {
                       type="text"
                       value={newSpecLabel}
                       onChange={(e) => {
-                        setNewSpecLabel(e.target.value);
-                        if (!newSpecKey) {
-                          setNewSpecKey(e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, "_"));
+                        const val = e.target.value;
+                        setNewSpecLabel(val);
+                        if (!isSpecKeyManual) {
+                          setNewSpecKey(
+                            val
+                              .toLowerCase()
+                              .replace(/[^a-z0-9]+/g, "_")
+                              .replace(/^_+|_+$/g, "")
+                          );
                         }
                       }}
                       placeholder="e.g. Water Resistance / Shell Material"
@@ -1552,7 +1563,10 @@ export const AdminCategories = () => {
                     <input
                       type="text"
                       value={newSpecKey}
-                      onChange={(e) => setNewSpecKey(e.target.value)}
+                      onChange={(e) => {
+                        setIsSpecKeyManual(e.target.value.trim().length > 0);
+                        setNewSpecKey(e.target.value);
+                      }}
                       placeholder="e.g. water_resistance"
                       className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs bg-white font-mono focus:outline-none focus:ring-2 focus:ring-brand"
                     />

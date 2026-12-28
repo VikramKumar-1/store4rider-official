@@ -76,6 +76,7 @@ describe("SnapmintGateway — Checkout 3.0 S2S Integration", () => {
       expect(body.orderValue).toBe("45000");
       expect(body.mobile).toBe("9876543210");
       expect(body.firstName).toBe("Vikram");
+      expect(body.middleName).toBe("");
       expect(body.lastName).toBe("Kumar");
       expect(body.shippingAddress).toEqual({
         addressLine1: "123 Riders Lane",
@@ -105,6 +106,21 @@ describe("SnapmintGateway — Checkout 3.0 S2S Integration", () => {
 
       await expect(gateway.createOrder(invalidOrder, 45000)).rejects.toThrow(
         "A valid 10-digit Indian mobile number is mandatory"
+      );
+    });
+
+    it("should reject checkout if shipping address or 6-digit PIN code is missing", async () => {
+      const missingAddressOrder = {
+        ...mockOrder,
+        shippingAddress: {
+          ...mockOrder.shippingAddress,
+          street: "",
+          pincode: "56001",
+        },
+      };
+
+      await expect(gateway.createOrder(missingAddressOrder, 45000)).rejects.toThrow(
+        /Complete shipping address/
       );
     });
 
@@ -423,11 +439,34 @@ describe("SnapmintGateway — Checkout 3.0 S2S Integration", () => {
       fetchSpy.mockRestore();
     });
 
-    it("should handle refund rejection from gateway", async () => {
+    it("should fail initiateRefund when HTTP 200 returns refund_status rejected", async () => {
+      const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue({
+        ok: true,
+        text: async () =>
+          JSON.stringify({
+            status: "success",
+            refund_status: "rejected",
+            message: "Refund rejected by Snapmint",
+          }),
+      } as any);
+
+      const mockPayment: any = {
+        amount: 45000,
+        gatewayOrderId: "ORD-2026-0001",
+      };
+
+      const result = await gateway.initiateRefund(mockPayment, 15000);
+      expect(result.success).toBe(false);
+      expect(result.message).toBe("Refund rejected by Snapmint");
+      fetchSpy.mockRestore();
+    });
+
+    it("should handle refund rejection from gateway and include Snapmint error code", async () => {
       const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue({
         ok: false,
         json: async () => ({
           success: false,
+          code: "SNM0011",
           message: "Transaction already refunded",
         }),
       } as any);
@@ -439,7 +478,7 @@ describe("SnapmintGateway — Checkout 3.0 S2S Integration", () => {
 
       const result = await gateway.initiateRefund(mockPayment);
       expect(result.success).toBe(false);
-      expect(result.message).toBe("Transaction already refunded");
+      expect(result.message).toBe("Transaction already refunded [SNM0011]");
 
       fetchSpy.mockRestore();
     });

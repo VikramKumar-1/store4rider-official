@@ -689,6 +689,7 @@ const ATTRIBUTE_SET_KEYWORD_TABLE: Array<{ template: string; keywords: string[] 
       "part",
       "spare",
       "exhaust",
+      "sprocket",
       "radiator",
       "guard",
       "light",
@@ -699,6 +700,10 @@ const ATTRIBUTE_SET_KEYWORD_TABLE: Array<{ template: string; keywords: string[] 
       "cover",
       "seat",
       "tag",
+      "spark",
+      "air-filter",
+      "air filter",
+      "clutch",
     ],
   },
 ];
@@ -736,6 +741,8 @@ export function detectAttributeSetFromCategory(catIdOrSlug: string, categories: 
 }
 
 export interface CategoryTemplateCandidate {
+  _id?: string;
+  parentId?: string;
   name?: string;
   slug?: string;
   attributeSetCode?: string;
@@ -817,11 +824,17 @@ export function resolveCategorySpecDefinitions(
       const catCode = normalizeAttributeSetCode(
         cat.attributeSetCode || detectAttributeSetFromCategory(`${cat.slug || ""} ${cat.name || ""}`.trim())
       );
-      if (
-        cat !== primary &&
-        detectedPrimary !== "Default" &&
-        catCode === "Default"
-      ) {
+      const isAncestorOfPrimary = Boolean(
+        primary &&
+          cat !== primary &&
+          ((primary.parentId &&
+            ((cat._id && String(cat._id) === String(primary.parentId)) ||
+              (cat.slug && String(cat.slug).toLowerCase() === String(primary.parentId).toLowerCase()))) ||
+            (!primary.parentId && !cat.parentId && !cat._id && !primary._id))
+      );
+      // Prevent a generic Default template on a parent category from overriding a more specific child blueprint.
+      // Never skip explicit custom specDefinitions configured on a child/secondary leaf category.
+      if (isAncestorOfPrimary && detectedPrimary !== "Default" && catCode === "Default") {
         continue;
       }
       return fields;
@@ -865,6 +878,7 @@ export function resolveCategorySpecDefinitions(
 
 export interface ProductTreeHintInput extends ProductSpecExtractionContext {
   categoryId?: string;
+  categoryIds?: string[];
   categorySlugs?: string[];
   categorySlug?: string;
   subCategorySlug?: string;
@@ -928,6 +942,9 @@ export function findProductCategoryChainInTree(
   pushCandidate(leafSubSlug);
   if (Array.isArray(product.categorySlugs)) {
     for (const s of product.categorySlugs) pushCandidate(s);
+  }
+  if (Array.isArray(product.categoryIds)) {
+    for (const cid of product.categoryIds) pushCandidate(cid);
   }
   pushCandidate(product.categorySlug);
   if (product.magentoCategories) {

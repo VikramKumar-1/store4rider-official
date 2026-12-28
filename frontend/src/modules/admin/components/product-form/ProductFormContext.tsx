@@ -142,10 +142,11 @@ export interface ProductFormContextType {
 
   // Specs
   attributeSetCode: string;
-  setAttributeSetCode: (v: string) => void;
+  setAttributeSetCode: (v: string, options?: { manual?: boolean }) => void;
   activeTemplate: string;
   currentSpecDefinition: any;
   categoryCustomSpecDef?: any;
+  isCustomCategoryTemplateActive?: boolean;
   selectedCategoryNode?: any;
   gender: string;
   setGender: (v: string) => void;

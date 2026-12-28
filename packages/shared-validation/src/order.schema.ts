@@ -17,6 +17,8 @@ export const createOrderSchema = z.object({
         return true;
       }, "Please enter a valid 10-digit Indian mobile number (dummy or repeating numbers like 7777777777 are not accepted)"),
     street: z.string().min(1, "Street is required"),
+    addressLine1: z.string().optional(),
+    addressLine2: z.string().optional(),
     city: z.string().min(1, "City is required"),
     state: z.string().min(1, "State is required"),
     pincode: z.string().min(1, "Pincode is required"),

@@ -6,17 +6,23 @@ import { AppError } from "../errors/AppError";
 import { logger } from "../utils/logger";
 
 /**
- * Snapmint Checkout 3.0 — Server-to-Server Integration
+ * Snapmint Cardless EMI — Server-to-Server Integration (Document Version 20250722)
  *
  * Flow:
- *   1. Backend POSTs JSON to `apis.snapmint.com/api/pub/carts` (prod)
- *      or `sandboxapi.snapmint.com/api/pub/carts` (sandbox).
- *   2. Snapmint returns `{ url, status, redirect_url }`.
- *   3. Frontend redirects the user to `url` (pay.snapmint.com checkout page).
- *   4. After payment, Snapmint redirects user to merchantConfirmationUrl / merchantFailureUrl.
+ *   1. Backend POSTs JSON to `https://pay.snapmint.com/api/pub/carts` (live)
+ *      or `https://pay.sandbox.snapmint.com/api/pub/carts` (sandbox).
+ *      Accessible only from merchant's whitelisted server IP.
+ *   2. Snapmint returns `{ url }`.
+ *   3. Frontend redirects the user to `url`.
+ *   4. After payment, Snapmint redirects user to merchantConfirmationUrl / merchantFailureUrl
+ *      and posts S2S webhook (with SHA-512 `checksum_hash`) to the configured webhook URL.
  *
- * Auth: `merchantPassword` field (= Merchant Token). No checksum_hash needed.
- * Min order value: ₹10,000 (Snapmint minimum for cardless EMI).
+ * Post-authorization APIs (`Authorization: Bearer <token>`):
+ *   - Order Status: GET /v1/merchants/orders/order_status?order_id=...
+ *   - Refund: POST /v1/merchants/orders/refund_order
+ *   - Refund Status: GET /v1/merchants/orders/refund_status
+ *   - Visibility: POST /v1/merchants/orders/check_visibility?mobile=...
+ *   - Plans: GET /v2/public/merchant_plans (sandbox) | /v1/public/merchant_plans (live)
  */
 export class SnapmintGateway implements PaymentGateway {
 
@@ -67,15 +73,31 @@ export class SnapmintGateway implements PaymentGateway {
 
     const shipping = order.shippingAddress;
 
-    const firstName = (shipping?.fullName?.split(" ")[0] || "Valued").trim();
-    const lastName = (shipping?.fullName?.split(" ").slice(1).join(" ") || "Customer").trim();
+    const nameParts = (shipping?.fullName || "").trim().split(/\s+/).filter(Boolean);
+    const firstName = nameParts[0] || "Valued";
+    const middleName = nameParts.length >= 3 ? nameParts.slice(1, -1).join(" ") : "";
+    const lastName = nameParts.length >= 2 ? nameParts[nameParts.length - 1]! : "Customer";
     const email = ((order as any).userEmail || order.guestEmail || "").trim();
+    const billing = (order as any).billingAddress || shipping;
     const addressLine1 = ((shipping as any)?.addressLine1 || shipping?.street || "").trim();
     const addressLine2 = ((shipping as any)?.addressLine2 || "").trim();
-    const fullAddress = [addressLine1, addressLine2].filter(Boolean).join(", ");
     const city = (shipping?.city || "").trim();
     const state = (shipping?.state || "").trim();
     const zip = (shipping?.pincode || "").replace(/\D/g, "").slice(0, 6);
+
+    if (!addressLine1 || !city || !state || zip.length !== 6) {
+      throw new AppError(
+        "Complete shipping address (street address, city, state, and 6-digit PIN code) is mandatory for Snapmint Cardless EMI.",
+        400
+      );
+    }
+
+    const billingLine1 = ((billing as any)?.addressLine1 || billing?.street || addressLine1).trim();
+    const billingLine2 = ((billing as any)?.addressLine2 || "").trim();
+    const billingCity = (billing?.city || city).trim();
+    const billingState = (billing?.state || state).trim();
+    const billingZipRaw = (billing?.pincode || zip).replace(/\D/g, "").slice(0, 6);
+    const billingZip = billingZipRaw.length === 6 ? Number(billingZipRaw) : Number(zip);
 
     // Mobile number is mandatory for Snapmint credit scoring & OTP verification
     const rawPhone = (shipping?.phone || (order as any).phone || "").replace(/\D/g, "");
@@ -95,31 +117,38 @@ export class SnapmintGateway implements PaymentGateway {
     }
 
     // Prepare line items for Snapmint risk underwriting (v20250722: unitPrice & quantity are numbers)
-    const products = (order.items || []).map((item) => ({
-      sku: item.sku || "SKU",
-      name: (item.name || "Product").slice(0, 100),
-      quantity: Number(item.quantity || 1),
-      unitPrice: Number(item.unitPrice || (item as any).price || 0),
-      itemUrl: `${cleanApiBase}/products/${(item as any).slug || item.sku || "product"}`,
-      imageUrl: (item as any).image || "",
-    }));
+    const products = (order.items || []).map((item) => {
+      const imageUrl = String((item as any).image || "").trim();
+      return {
+        sku: item.sku || "SKU",
+        name: (item.name || "Product").slice(0, 100),
+        quantity: Number(item.quantity || 1),
+        unitPrice: Number(item.unitPrice || (item as any).price || 0),
+        itemUrl: `${cleanApiBase}/products/${(item as any).slug || item.sku || "product"}`,
+        ...(imageUrl ? { imageUrl } : {}),
+      };
+    });
 
     if (products.length === 0) {
       throw new AppError("At least one product is required for Snapmint checkout.", 400);
     }
 
     const numericMid = Number(mid);
-    const parsedZip = zip.length === 6 ? Number(zip) : undefined;
-    const addressPayload =
-      addressLine1 || city || state || parsedZip
-        ? {
-            addressLine1: addressLine1 || city || "India",
-            ...(addressLine2 ? { addressLine2 } : {}),
-            ...(parsedZip && Number.isFinite(parsedZip) ? { zip: parsedZip } : {}),
-            city: city || state || "India",
-            state: state || city || "India",
-          }
-        : undefined;
+    const parsedZip = Number(zip);
+    const shippingAddressPayload = {
+      addressLine1,
+      ...(addressLine2 ? { addressLine2 } : {}),
+      zip: parsedZip,
+      city,
+      state,
+    };
+    const billingAddressPayload = {
+      addressLine1: billingLine1,
+      ...(billingLine2 ? { addressLine2: billingLine2 } : {}),
+      zip: billingZip,
+      city: billingCity,
+      state: billingState,
+    };
 
     const firstIpToken = String((order as any).clientIp || "").split(",")[0]?.trim() || "";
     const normalizedIp = firstIpToken.replace(/^::ffff:/i, "");
@@ -133,9 +162,11 @@ export class SnapmintGateway implements PaymentGateway {
       orderValue: String(Math.round(amount)),
       mobile: phoneNumber,
       firstName,
+      middleName,
       lastName,
       email: email || undefined,
-      ...(addressPayload ? { billingAddress: addressPayload, shippingAddress: addressPayload } : {}),
+      billingAddress: billingAddressPayload,
+      shippingAddress: shippingAddressPayload,
       ip: clientIp,
       merchantConfirmationUrl: `${cleanApiBase}/api/v1/orders/webhook/snapmint/success`,
       merchantFailureUrl: `${cleanApiBase}/api/v1/orders/webhook/snapmint/failure`,
@@ -314,6 +345,8 @@ export class SnapmintGateway implements PaymentGateway {
         if (expectedBuf.length !== receivedBuf.length || !crypto.timingSafeEqual(expectedBuf, receivedBuf)) {
           logger.error("Snapmint webhook checksum mismatch", {
             orderId: parsed.order_id || parsed.merchantOrderId,
+            hasToken: Boolean(merchantToken),
+            hasMerchantKey: Boolean(merchantKey),
           });
           throw new AppError("Invalid Snapmint webhook checksum", 401);
         }
@@ -522,7 +555,12 @@ export class SnapmintGateway implements PaymentGateway {
       }
 
       const normalizedStatus = String(result.status || "").toLowerCase();
-      if (response.ok && (result.success || normalizedStatus === "refunded" || normalizedStatus === "success")) {
+      const normalizedRefundStatus = String(result.refund_status || "").toLowerCase();
+      if (
+        response.ok &&
+        normalizedRefundStatus !== "rejected" &&
+        (result.success || normalizedStatus === "refunded" || normalizedStatus === "success")
+      ) {
         return {
           success: true,
           refundId: result.refund_id !== undefined ? String(result.refund_id) : merchantRefundId,
@@ -530,10 +568,11 @@ export class SnapmintGateway implements PaymentGateway {
         };
       }
 
-      logger.error("Snapmint refund rejected by gateway", { result });
+      logger.error("Snapmint refund rejected by gateway", { result, orderId, refundAmount });
+      const errCodeSuffix = result.code ? ` [${result.code}]` : "";
       return {
         success: false,
-        message: result.message || result.error || "Snapmint refund declined",
+        message: `${result.message || result.error || "Snapmint refund declined"}${errCodeSuffix}`,
       };
     } catch (error: any) {
       logger.error("Snapmint refund network error", { error: error.message });

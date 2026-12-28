@@ -52,6 +52,9 @@ export type SpecConcept =
   | "voltage"
   | "color_temperature"
   | "pad_compound"
+  | "front_sprocket_teeth"
+  | "rear_sprocket_teeth"
+  | "chain_links"
   | "warranty"
   | "country_of_origin"
   | "gender"
@@ -180,6 +183,20 @@ const ATTRIBUTES_BY_CONCEPT: Record<SpecConcept, string[]> = {
   voltage: ["voltage", "operating_voltage", "input_voltage"],
   color_temperature: ["color_temperature", "colour_temperature", "kelvin", "beam_color"],
   pad_compound: ["pad_compound", "brake_pad_compound", "compound", "friction_material"],
+  front_sprocket_teeth: ["front_sprocket_teeth", "front_sprocket", "front_teeth", "front_sprocket_size", "engine_sprocket_teeth", "pinion_teeth"],
+  rear_sprocket_teeth: ["rear_sprocket_teeth", "rear_sprocket", "rear_teeth", "rear_sprocket_size", "wheel_sprocket_teeth"],
+  chain_links: [
+    "chain_links",
+    "chain_link",
+    "number_of_links",
+    "number_of_chain_links",
+    "no_of_chain_links",
+    "total_chain_links",
+    "link_count",
+    "links",
+    "chain_size_links",
+    "chain_length",
+  ],
   warranty: ["warranty", "warranty_period", "manufacturer_warranty"],
   country_of_origin: ["country_of_origin", "country_of_manufacture", "made_in", "origin"],
   gender: ["gender", "rider_fit", "fit", "target_gender"],
@@ -277,6 +294,26 @@ export function inferSpecConcept(key: string, label?: string): SpecConcept | nul
     return "color_temperature";
   }
   if (combined.includes("pad compound") || combined.includes("friction")) return "pad_compound";
+  if (
+    (combined.includes("front") && (combined.includes("sprocket") || combined.includes("teeth") || combined.includes("tooth"))) ||
+    combined.includes("engine sprocket") ||
+    combined.includes("pinion teeth")
+  ) {
+    return "front_sprocket_teeth";
+  }
+  if (
+    (combined.includes("rear") && (combined.includes("sprocket") || combined.includes("teeth") || combined.includes("tooth"))) ||
+    combined.includes("wheel sprocket")
+  ) {
+    return "rear_sprocket_teeth";
+  }
+  if (
+    (combined.includes("chain") && combined.includes("link")) ||
+    combined.includes("link count") ||
+    combined.includes("number of links")
+  ) {
+    return "chain_links";
+  }
   if (combined.includes("formulation") || combined.includes("chemical")) return "formulation";
   if (combined.includes("application") || combined.includes("dispenser")) return "application_type";
   if (combined.includes("gender") || combined.includes("rider fit")) return "gender";
@@ -558,11 +595,63 @@ function cleanKvText(raw: string): string {
     .trim();
 }
 
-function extractStructuredKeyValues(ctx?: ProductSpecExtractionContext | null): ExtractedKeyValue[] {
+function stripParentheticalUnit(raw: string): string {
+  return raw.replace(/\s*\([^)]{1,18}\)\s*/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function matchesAnyTemplateField(
+  rawKey: string,
+  normKey: string,
+  templateFields: SpecFieldDefinition[]
+): boolean {
+  if (templateFields.length === 0) return false;
+  const strippedNorm = normalizeLookupKey(stripParentheticalUnit(rawKey));
+  const singularNorm = normKey.replace(/s$/, "");
+  const singularStripped = strippedNorm.replace(/s$/, "");
+  const kvTokens = tokenizeSpecName(stripParentheticalUnit(rawKey));
+
+  for (const field of templateFields) {
+    const fNormKey = normalizeLookupKey(field.key || "");
+    const fNormLabel = normalizeLookupKey(field.label || "");
+    const fStrippedLabel = normalizeLookupKey(stripParentheticalUnit(field.label || ""));
+    if (
+      normKey === fNormKey ||
+      normKey === fNormLabel ||
+      normKey === fStrippedLabel ||
+      strippedNorm === fNormKey ||
+      strippedNorm === fNormLabel ||
+      strippedNorm === fStrippedLabel ||
+      (singularNorm && (singularNorm === fNormKey.replace(/s$/, "") || singularNorm === fNormLabel.replace(/s$/, ""))) ||
+      (singularStripped &&
+        (singularStripped === fNormKey.replace(/s$/, "") ||
+          singularStripped === fNormLabel.replace(/s$/, "")))
+    ) {
+      return true;
+    }
+
+    if (kvTokens.size > 0) {
+      const fTokens = tokenizeSpecName(`${field.key || ""} ${stripParentheticalUnit(field.label || "")}`);
+      let overlap = 0;
+      for (const t of kvTokens) {
+        if (fTokens.has(t)) overlap++;
+      }
+      if (overlap >= 2 || (overlap === 1 && kvTokens.size === 1 && fTokens.size <= 2)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function extractStructuredKeyValues(
+  ctx?: ProductSpecExtractionContext | null,
+  templateFields?: SpecFieldDefinition[] | null
+): ExtractedKeyValue[] {
   if (!ctx) return [];
   const rawSources = [ctx.shortDescription || "", ctx.description || ""].filter(Boolean);
   if (rawSources.length === 0) return [];
 
+  const activeTemplateFields = Array.isArray(templateFields) ? templateFields : [];
   const results: ExtractedKeyValue[] = [];
   const seen = new Set<string>();
 
@@ -604,13 +693,43 @@ function extractStructuredKeyValues(ctx?: ProductSpecExtractionContext | null): 
       }
     }
 
-    // 2. HTML <li> / <p> with <strong>Key:</strong> Value or <b>Key:</b> Value
-    const boldKvRe = /<(?:li|p)\b[^>]*>\s*(?:<span\b[^>]*>\s*)?<(?:strong|b)>([^<]{2,55}):\s*<\/(?:strong|b)>\s*(?:<\/span>\s*)?([\s\S]{2,220}?)<\/(?:li|p)>/gi;
+    // 2. HTML <li> / <p> with <strong>Key:</strong> Value or <b>Key:</b> Value (also handles colon outside tag and dash separator)
+    const boldKvRe = /<(?:li|p)\b[^>]*>\s*(?:<span\b[^>]*>\s*)?<(?:strong|b)>([^<]{2,55}?)(?::\s*<\/(?:strong|b)>|<\/(?:strong|b)>\s*(?::|–|-)\s*)(?:<\/span>\s*)?([\s\S]{1,220}?)<\/(?:li|p)>/gi;
     let bm: RegExpExecArray | null;
     while ((bm = boldKvRe.exec(rawHtml)) !== null) {
       const k = cleanKvText(bm[1]);
       const v = cleanKvText(bm[2]);
       pushPair(k, v);
+    }
+
+    // 3. Plain <li>Key: Value</li>, <p>/<br>/<div>-separated lines, and pipe/semicolon-delimited pairs
+    // Matches any known SpecConcept OR any active admin-configured template field key/label.
+    const lineChunks = rawHtml
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/(?:li|p|div|tr)>/gi, "\n")
+      .split("\n");
+    for (const chunk of lineChunks) {
+      const plainLine = cleanKvText(chunk);
+      if (!plainLine || plainLine.length > 240) continue;
+      const subParts = plainLine.includes("|") || plainLine.includes(";")
+        ? plainLine.split(/\s*[|;]\s*/)
+        : [plainLine];
+      for (const part of subParts) {
+        const plain = part.trim();
+        if (!plain || plain.length > 180) continue;
+        const plainKv = plain.match(/^([A-Za-z][A-Za-z0-9\s/&().,-]{1,42}?)\s*:\s*([^:\n]{1,120})$/);
+        if (!plainKv) continue;
+        const k = plainKv[1].trim();
+        const v = plainKv[2].trim();
+        if (/^https?$/i.test(k) || /^(?:note|notes|tip|faq|step|q|a|important|warning)$/i.test(k)) continue;
+        const normK = normalizeLookupKey(k);
+        if (
+          inferSpecConcept(normK, k) ||
+          matchesAnyTemplateField(k, normK, activeTemplateFields)
+        ) {
+          pushPair(k, v);
+        }
+      }
     }
   }
 
@@ -644,6 +763,26 @@ function normalizeMatchedKvValue(
       return `${wMatch[1]} ${wMatch[2].toLowerCase().startsWith("kg") ? "kg" : "g"}`;
     }
   }
+  if (concept === "front_sprocket_teeth" || concept === "rear_sprocket_teeth") {
+    const extracted = extractConceptFromTexts(
+      concept,
+      { primaryText: `${kv.rawKey}: ${val}`, bodyText: "", allText: `${kv.rawKey}: ${val}` },
+      fieldLabel
+    );
+    if (extracted) return extracted;
+    const bareNum = val.match(/^\s*(\d{1,2})\s*T?\s*$/i);
+    if (bareNum) return `${bareNum[1]}T`;
+    return "";
+  }
+  if (concept === "chain_links") {
+    if (/^\s*\d{2,3}\s*$/.test(val)) return val.trim();
+    const extracted = extractConceptFromTexts(
+      concept,
+      { primaryText: `${kv.rawKey}: ${val}`, bodyText: "", allText: `${kv.rawKey}: ${val}` },
+      fieldLabel
+    );
+    if (extracted) return extracted;
+  }
   return val;
 }
 
@@ -665,30 +804,43 @@ function resolveFromStructuredKeyValues(
   if (kvEntries.length === 0) return "";
   const fieldNormKey = normalizeLookupKey(field.key || "");
   const fieldNormLabel = normalizeLookupKey(field.label || "");
+  const fieldStrippedLabel = normalizeLookupKey(stripParentheticalUnit(field.label || ""));
   const conceptAliases = concept ? new Set(ATTRIBUTES_BY_CONCEPT[concept] || []) : null;
-  const fieldTokens = tokenizeSpecName(`${field.key || ""} ${field.label || ""}`);
+  const fieldTokens = tokenizeSpecName(`${field.key || ""} ${stripParentheticalUnit(field.label || "")}`);
 
   let best: { kv: ExtractedKeyValue; score: number } | null = null;
 
   for (const kv of kvEntries) {
     let score = 0;
+    const strippedKvNorm = normalizeLookupKey(stripParentheticalUnit(kv.rawKey));
     const singularKv = kv.normKey.replace(/s$/, "");
+    const singularStrippedKv = strippedKvNorm.replace(/s$/, "");
     const singularKey = fieldNormKey.replace(/s$/, "");
     const singularLabel = fieldNormLabel.replace(/s$/, "");
+    const singularStrippedLabel = fieldStrippedLabel.replace(/s$/, "");
 
     if (
       kv.normKey === fieldNormKey ||
       kv.normKey === fieldNormLabel ||
+      strippedKvNorm === fieldNormKey ||
+      strippedKvNorm === fieldNormLabel ||
+      (fieldStrippedLabel && strippedKvNorm === fieldStrippedLabel) ||
       singularKv === singularKey ||
-      singularKv === singularLabel
+      singularKv === singularLabel ||
+      (singularStrippedKv && (singularStrippedKv === singularKey || singularStrippedKv === singularStrippedLabel))
     ) {
       score = 100;
-    } else if (conceptAliases && (conceptAliases.has(kv.normKey) || conceptAliases.has(singularKv))) {
+    } else if (
+      conceptAliases &&
+      (conceptAliases.has(kv.normKey) ||
+        conceptAliases.has(singularKv) ||
+        conceptAliases.has(strippedKvNorm))
+    ) {
       score = 90;
     } else if (concept && kv.concept === concept) {
       score = 80;
     } else if (fieldTokens.size > 0) {
-      const kvTokens = tokenizeSpecName(kv.rawKey);
+      const kvTokens = tokenizeSpecName(stripParentheticalUnit(kv.rawKey));
       let overlap = 0;
       for (const t of kvTokens) {
         if (fieldTokens.has(t)) overlap++;
@@ -1188,17 +1340,82 @@ function extractConceptFromTexts(
       if (/\buniversal\b/i.test(texts.primaryText) && !/\bfor\s+(?:royal enfield|ktm|bmw|himalayan|triumph|honda|yamaha|bajaj)\b/i.test(texts.primaryText)) {
         return "Universal Motorcycle Fit";
       }
+      const bikeBrandModelRe =
+        /\b(?:meteor|classic|hunter|himalayan|interceptor|continental|scram|guerrilla|bullet|thunderbird|duke|adventure|rc\s*\d+|dominar|pulsar|avenger|platina|ct\s*\d+|discover|apache|ronin|rr\s*310|rtr|speed\s*400|scrambler|triumph|ktm|royal\s*enfield|yamaha|r15|mt[- ]?15|fz\w*|fazer|aerox|honda|cb\d*|cbr\s*\d*|hornet|unicorn|shine|sp\s*125|h'ness|highness|xpulse|karizma|xtreme|glamour|splendor|ninja|versys|v-strom|gixxer|gs\s*\d+|africa\s*twin|tenere|kawasaki|suzuki|bmw|bajaj|tvs|hero|jawa|yezdi|benelli|imperiale|tnt\s*\d*|leoncino|trk|ducati|harley|aprilia|husqvarna|vitpilen|svartpilen|mahindra|mojo)\b/i;
       const titleLine = texts.primaryText.split("\n")[0] || "";
+      const bikeForDelimited = titleLine.match(
+        /\bfor\s+([A-Z0-9][A-Za-z0-9\s,&/+.-]{3,70}?)(?:\s*[-–|]\s*(?:\d{1,2}\s*T|\d{2,3}\s*L|chain|front|rear|kit|sprocket|brass|o[- ]?ring|x[- ]?ring|heavy\s*duty|noise[- ]?free)|\s*\()/i
+      );
+      if (bikeForDelimited && bikeBrandModelRe.test(bikeForDelimited[1])) {
+        return bikeForDelimited[1].trim();
+      }
       const bikeForMatch = titleLine.match(
         /\bfor\s+([A-Z0-9][A-Za-z0-9\s,&/+.-]{3,70}?)(?:\s+[A-Z0-9]+-[A-Z0-9]+)?$/
       );
-      if (
-        bikeForMatch &&
-        /\b(?:meteor|classic|hunter|himalayan|interceptor|continental|scram|guerrilla|duke|adventure|rc\s*\d+|dominar|pulsar|apache|speed\s*400|scrambler|triumph|ktm|royal\s*enfield|yamaha|r15|mt[- ]?15|fz|honda|cb\d*|h'ness|highness|xpulse|karizma|ninja|versys|v-strom|gs\s*\d+|africa\s*twin|tenere|kawasaki|suzuki|bmw|bajaj|tvs|hero|jawa|yezdi)\b/i.test(
-          bikeForMatch[1]
-        )
-      ) {
+      if (bikeForMatch && bikeBrandModelRe.test(bikeForMatch[1])) {
         return bikeForMatch[1].trim();
+      }
+      // Match titles that lead with the motorcycle model (e.g. "Benelli TNT300/302R Rolon X Ring Chain Sprocket Kit - HAXR-285")
+      const leadingBikeMatch = titleLine.match(
+        /^(?:rolon\s+)?([A-Z0-9][A-Za-z0-9\s,&/+().-]{2,60}?)\s+(?:rolon\b|high\s+performance\b|brass\b|x[- ]?ring\b|o[- ]?ring\b|chain\s*(?:\/|\s)?\s*sprocket\b|sprocket\s*kit\b)/i
+      );
+      if (leadingBikeMatch && bikeBrandModelRe.test(leadingBikeMatch[1])) {
+        const cleaned = leadingBikeMatch[1].replace(/\s*[-–,]\s*$/, "").trim();
+        if (cleaned && !isJunkSpecValue(cleaned)) return cleaned;
+      }
+      const descFitMatch = allText.match(
+        /\b(?:compatible\s+with|designed\s+for|suitable\s+for|fits(?:\s+for)?)\s*[:\-]?\s*([A-Z0-9][A-Za-z0-9\s,&/+.()-]{2,80}?)(?=[.\n;]|$)/i
+      );
+      if (descFitMatch && bikeBrandModelRe.test(descFitMatch[1])) {
+        const cleaned = descFitMatch[1].replace(/\s+/g, " ").trim();
+        if (!isJunkSpecValue(cleaned)) return cleaned;
+      }
+      return "";
+    }
+
+    case "front_sprocket_teeth": {
+      const m =
+        allText.match(/\bfront\s+(?:engine\s+)?sprocket\s*(?:\(\s*z\s*\)|teeth|size|tooth)?\s*[:\-–=]\s*(\d{1,2})\s*(?:T\b|teeth\b|tooth\b)?/i) ||
+        allText.match(/\bfront\s+(?:engine\s+)?sprocket(?:\s+teeth|\s+size|\s+tooth)?\s+(\d{1,2})\s*(?:T\b|teeth\b|tooth\b)/i) ||
+        allText.match(/\b(\d{1,2})\s*(?:T|teeth)\s*(?:front|engine)\s*sprocket\b/i) ||
+        allText.match(/\bsprocket\s*teeth\s*[:\-–=]?\s*front\s*[:\-–=]?\s*(\d{1,2})\s*(?:T\b|teeth\b)?/i) ||
+        allText.match(/\b(\d{1,2})\s*T?\s*(?:front)\s*[/|,&]\s*\d{1,2}\s*T?\s*(?:rear)\b/i) ||
+        allText.match(/\bfront\s*[:\-–=]\s*(\d{1,2})(?:\s*(?:T\b|teeth\b)|\s*[,/|])/i) ||
+        allText.match(/\bfront\s+sprocket\b[^.\n]{0,35}?[-–]\s*(\d{1,2})\s*(?:teeth\b|T\b)/i);
+      if (m) {
+        const num = Number(m[1]);
+        if (num >= 8 && num <= 25) return `${num}T`;
+      }
+      return "";
+    }
+
+    case "rear_sprocket_teeth": {
+      const m =
+        allText.match(/\brear\s+(?:wheel\s+)?sprocket\s*(?:\(\s*z\s*\)|teeth|size|tooth)?\s*[:\-–=]\s*(\d{2})\s*(?:T\b|teeth\b|tooth\b)?/i) ||
+        allText.match(/\brear\s+(?:wheel\s+)?sprocket(?:\s+teeth|\s+size|\s+tooth)?\s+(\d{2})\s*(?:T\b|teeth\b|tooth\b)/i) ||
+        allText.match(/\b(\d{2})\s*(?:T|teeth)\s*(?:rear|wheel)\s*sprocket\b/i) ||
+        allText.match(/\bsprocket\s*teeth\s*[:\-–=]?[^.\n]{0,30}?\brear\s*[:\-–=\s]\s*(\d{2})\s*(?:T\b|teeth\b)?/i) ||
+        allText.match(/\b\d{1,2}\s*T?\s*(?:front)\s*[/|,&]\s*(\d{2})\s*T?\s*(?:rear)\b/i) ||
+        allText.match(/\brear\s*[:\-–=\s]\s*(\d{2})\s*(?:T\b|teeth\b)/i) ||
+        allText.match(/\brear\s*[:\-–=]\s*(\d{2})\b/i) ||
+        allText.match(/\brear\s+sprocket\b[^.\n]{0,35}?[-–]\s*(\d{2})\s*(?:teeth\b|T\b)/i);
+      if (m) {
+        const num = Number(m[1]);
+        if (num >= 24 && num <= 75) return `${num}T`;
+      }
+      return "";
+    }
+
+    case "chain_links": {
+      const m =
+        allText.match(/\b(?:no\.?\s*of|number\s+of|total)\s+(?:chain\s+)?links?\s*[:\-–=]\s*(\d{2,3})\b/i) ||
+        allText.match(/\bchain\s*(?:links?|length|size)\s*[:\-–=]\s*(?:(?:420|428|520|525|530|532)[A-Z]{0,3}\s*[-–/xX]\s*)?(\d{2,3})\b/i) ||
+        allText.match(/\bchain\s*(?:links?|length|size)?\s*[:\-–=]?\s*(?:(?:420|428|520|525|530|532)[A-Z]{0,3}\s*[-–/xX]\s*)?(\d{2,3})\s*(?:L\b|links?\b)/i) ||
+        allText.match(/\b(\d{2,3})\s*(?:links?|L)\s*(?:chain|o[- ]?ring|x[- ]?ring|drive\s*chain|brass\s*chain)\b/i) ||
+        allText.match(/\b(?:420|428|520|525|530|532)[A-Z]{0,3}\s*[-–/xX]\s*(\d{2,3})\s*L?\b/i);
+      if (m) {
+        const num = Number(m[1]);
+        if (num >= 60 && num <= 160) return `${num} Links`;
       }
       return "";
     }
@@ -1356,7 +1573,7 @@ export function buildSpecificationsFromTemplate(
     (hasTemplate ? templateFields : []).map((f) => normalizeLookupKey(f.key || "")).filter(Boolean)
   );
   const preparedTexts = productContext ? prepareTexts(productContext) : null;
-  const structuredKVs = extractStructuredKeyValues(productContext);
+  const structuredKVs = extractStructuredKeyValues(productContext, hasTemplate ? templateFields : null);
 
   if (!hasTemplate && customSpecsList.length === 0 && structuredKVs.length === 0) {
     return [];
@@ -1436,8 +1653,15 @@ export function buildSpecificationsFromTemplate(
       continue;
     }
 
-    // Tier 1: Explicit product.attributes lookup (exact key -> synonyms for field key/concept)
-    let resolvedValue = exactAttrLookup.get(lowerKey) ?? normalizedAttrLookup.get(normKey) ?? "";
+    // Tier 1: Explicit product.attributes lookup (exact key -> normalized key -> normalized label -> concept synonyms)
+    const normLabelKey = normalizeLookupKey(label);
+    let resolvedValue =
+      exactAttrLookup.get(lowerKey) ??
+      normalizedAttrLookup.get(normKey) ??
+      (normLabelKey && !templateKeys.has(normLabelKey)
+        ? normalizedAttrLookup.get(normLabelKey)
+        : undefined) ??
+      "";
 
     if (!resolvedValue && concept) {
       const synonyms = ATTRIBUTES_BY_CONCEPT[concept] || [];

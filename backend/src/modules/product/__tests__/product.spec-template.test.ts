@@ -235,4 +235,66 @@ describe("ProductService.getProductBySlug — Category Specifications & Attribut
       },
     ]);
   });
+
+  it("resolves chain-sprocket-kits custom template via categoryIds when parent bike-spares is primary", async () => {
+    const cskObjectId = "64f000000000000000000002";
+    const sparesObjectId = "64f000000000000000000001";
+
+    findBySlugMock.mockResolvedValue({
+      _id: "prod_rolon_csk",
+      name: "Rolon Chain Sprocket Kit for Yamaha R15 V3",
+      slug: "rolon-chain-sprocket-kit-r15-v3",
+      sku: "ROL-R15-V3",
+      categoryId: "bike-spares",
+      categorySlugs: ["bike-spares"],
+      categoryIds: [sparesObjectId, cskObjectId],
+      attributeSetCode: "Spares, Accessories, Exhausts",
+      basePrice: 1850,
+      description:
+        "<ul><li>Front Sprocket: 14T</li><li>Rear Sprocket: 48T</li><li>Chain: 428H-128L O-Ring</li></ul>",
+      attributes: {},
+      images: [],
+      variants: [],
+    });
+
+    categoryFindMock.mockReturnValue(
+      makeExecChain([
+        {
+          _id: sparesObjectId,
+          name: "Bike Spares",
+          slug: "bike-spares",
+          specDefinitions: [],
+        },
+        {
+          _id: cskObjectId,
+          name: "Chain Sprocket Kits",
+          slug: "chain-sprocket-kits",
+          parentId: sparesObjectId,
+          specDefinitions: [
+            { key: "front_sprocket_teeth", label: "Front Sprocket Teeth" },
+            { key: "rear_sprocket_teeth", label: "Rear Sprocket Teeth" },
+            { key: "chain_links", label: "Chain Links" },
+            { key: "motorcycle_model", label: "Motorcycle Model" },
+          ],
+        },
+      ])
+    );
+
+    const product = await ProductService.getProductBySlug("rolon-chain-sprocket-kit-r15-v3");
+
+    expect(categoryFindMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        $or: expect.arrayContaining([
+          { _id: { $in: [sparesObjectId, cskObjectId] } },
+        ]),
+      })
+    );
+    expect(product.categorySpecTemplate).toHaveLength(4);
+    expect(product.specifications?.map((s) => ({ key: s.key, value: s.value }))).toEqual([
+      { key: "front_sprocket_teeth", value: "14T" },
+      { key: "rear_sprocket_teeth", value: "48T" },
+      { key: "chain_links", value: "128 Links" },
+      { key: "motorcycle_model", value: "Yamaha R15 V3" },
+    ]);
+  });
 });

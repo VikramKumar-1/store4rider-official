@@ -155,7 +155,12 @@ export class OrderController {
       return ApiResponse.success(result, "AiSensy webhook processed");
     }
 
-    const isDedicatedS2S = Boolean(routePath && routePath[2] === "s2s");
+    const isSnapmintBareJsonS2S =
+      gatewayType === "snapmint" &&
+      (!routePath || routePath.length === 2) &&
+      req.method === "POST" &&
+      (headers["content-type"] || "").toLowerCase().includes("application/json");
+    const isDedicatedS2S = Boolean(routePath && routePath[2] === "s2s") || isSnapmintBareJsonS2S;
 
     if (isDedicatedS2S) {
       const envAny = ENV as Record<string, any>;

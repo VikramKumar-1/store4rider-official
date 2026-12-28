@@ -828,8 +828,19 @@ export class ProductService {
         if (candidateSlugs.length > 0) {
           orConditions.push({ slug: { $in: candidateSlugs } });
         }
+        const candidateObjectIds = new Set<string>();
         if (product.categoryId && mongoose.default.isValidObjectId(product.categoryId)) {
-          orConditions.push({ _id: product.categoryId });
+          candidateObjectIds.add(String(product.categoryId));
+        }
+        if (Array.isArray((product as any).categoryIds)) {
+          for (const cid of (product as any).categoryIds) {
+            if (typeof cid === "string" && mongoose.default.isValidObjectId(cid)) {
+              candidateObjectIds.add(cid);
+            }
+          }
+        }
+        if (candidateObjectIds.size > 0) {
+          orConditions.push({ _id: { $in: Array.from(candidateObjectIds) } });
         }
 
         let matchedCats: any[] = [];
@@ -967,14 +978,21 @@ export class ProductService {
         if (!parentCat && primaryCat?.parentId) {
           parentCat = await CategoryRepository.findById(String(primaryCat.parentId)).catch(() => null);
         }
+        let directSubCat: any = null;
         if (categorySlug && (!primaryCat || primaryCat.slug !== categorySlug)) {
           directCat = await CategoryRepository.findBySlug(categorySlug).catch(() => null);
         }
-        if (!directCat && subCategorySlug) {
+        if (subCategorySlug) {
           const leafSubSlug = subCategorySlug.split("/").filter(Boolean).pop();
-          if (leafSubSlug) {
-            directCat = await CategoryRepository.findBySlug(leafSubSlug).catch(() => null);
+          if (
+            leafSubSlug &&
+            !matchedCats.some((c) => c.slug && String(c.slug).toLowerCase() === leafSubSlug.toLowerCase())
+          ) {
+            directSubCat = await CategoryRepository.findBySlug(leafSubSlug).catch(() => null);
           }
+        }
+        if (!directCat && directSubCat) {
+          directCat = directSubCat;
         }
 
         // DYNAMIC SIZE CHART RESOLUTION:
@@ -1037,8 +1055,8 @@ export class ProductService {
         );
         const rawChain =
           isPrimaryTopLevelWhileSubExists || isPrimaryAncestorOfMatched
-            ? [...orderedMatchedCats, subCat, primaryCat, parentCat, directCat]
-            : [primaryCat, subCat, parentCat, ...orderedMatchedCats, directCat];
+            ? [...orderedMatchedCats, directSubCat, subCat, primaryCat, parentCat, directCat]
+            : [directSubCat, primaryCat, subCat, parentCat, ...orderedMatchedCats, directCat];
         const categoryChain: any[] = [];
         const seenCatKeys = new Set<string>();
         for (const cat of rawChain) {

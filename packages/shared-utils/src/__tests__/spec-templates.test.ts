@@ -664,4 +664,175 @@ describe("Category Specifications & Attributes Template Utilities", () => {
       )?.multiSelect
     ).toBe(true);
   });
+
+  it("never skips child chain-sprocket-kits custom specDefinitions when bike-spares is primary and extracts sprocket specs", () => {
+    const chainSprocketTemplate = [
+      { key: "front_sprocket_teeth", label: "Front Sprocket Teeth" },
+      { key: "rear_sprocket_teeth", label: "Rear Sprocket Teeth" },
+      { key: "chain_links", label: "Chain Links" },
+      { key: "motorcycle_model", label: "Motorcycle Model" },
+    ];
+
+    // Even when parent bike-spares is first in the chain and child has no attributeSetCode
+    const resolvedTemplate = resolveCategorySpecDefinitions({
+      categories: [
+        { _id: "spares_id", name: "Bike Spares", slug: "bike-spares", specDefinitions: [] },
+        {
+          _id: "csk_id",
+          parentId: "spares_id",
+          name: "Chain Sprocket Kits",
+          slug: "chain-sprocket-kits",
+          specDefinitions: chainSprocketTemplate,
+        },
+      ],
+    });
+    expect(resolvedTemplate).toEqual(chainSprocketTemplate);
+
+    // Matches categoryIds in nested tree resolution too
+    const treeResolved = resolveProductSpecificationsFromTree(
+      [
+        {
+          _id: "spares_id",
+          name: "Bike Spares",
+          slug: "bike-spares",
+          specDefinitions: [],
+          children: [
+            {
+              _id: "csk_id",
+              name: "Chain Sprocket Kits",
+              slug: "chain-sprocket-kits",
+              specDefinitions: chainSprocketTemplate,
+            },
+          ],
+        },
+      ],
+      {
+        categoryId: "spares_id",
+        categoryIds: ["spares_id", "csk_id"],
+        name: "Rolon Brass Chain Sprocket Kit for Royal Enfield Classic 350 - Heavy Duty",
+        shortDescription:
+          "<p>Front Sprocket Teeth: 15T<br>Rear Sprocket Teeth: 38T<br>Chain Links: 102 Links</p>",
+      }
+    );
+
+    expect(treeResolved.categorySpecTemplate).toEqual(chainSprocketTemplate);
+    expect(treeResolved.specifications.map((s) => ({ key: s.key, value: s.value }))).toEqual([
+      { key: "front_sprocket_teeth", value: "15T" },
+      { key: "rear_sprocket_teeth", value: "38T" },
+      { key: "chain_links", value: "102 Links" },
+      { key: "motorcycle_model", value: "Royal Enfield Classic 350" },
+    ]);
+
+    // Extracts from prose and chain pitch codes like 428H-120L and 520VX3-112
+    const proseSpecs = buildSpecificationsFromTemplate(chainSprocketTemplate, null, {
+      name: "Rolon Chain Sprocket Kit for Bajaj Pulsar NS200",
+      description:
+        "<ul><li>Direct OEM fitment with 14T front sprocket and 39T rear sprocket</li><li>Includes 520H-112L O-ring drive chain</li></ul>",
+    });
+    expect(proseSpecs.map((s) => ({ key: s.key, value: s.value }))).toEqual([
+      { key: "front_sprocket_teeth", value: "14T" },
+      { key: "rear_sprocket_teeth", value: "39T" },
+      { key: "chain_links", value: "112 Links" },
+      { key: "motorcycle_model", value: "Bajaj Pulsar NS200" },
+    ]);
+  });
+
+  it("extracts chain sprocket specs from plain li tags without strong wrappers", () => {
+    const chainSprocketTemplate = [
+      { key: "front_sprocket_teeth", label: "Front Sprocket Teeth" },
+      { key: "rear_sprocket_teeth", label: "Rear Sprocket Teeth" },
+      { key: "chain_links", label: "Chain Links" },
+      { key: "motorcycle_model", label: "Motorcycle Model" },
+    ];
+
+    const specs = buildSpecificationsFromTemplate(chainSprocketTemplate, null, {
+      name: "Rolon Chain Sprocket Kit",
+      description:
+        "<ul><li>Front Sprocket Teeth: 14T</li><li>Rear Sprocket Teeth: 42T</li><li>Chain Links: 118</li><li>Compatible with: KTM Duke 250 / 390</li></ul>",
+    });
+    expect(specs.map((s) => ({ key: s.key, value: s.value }))).toEqual([
+      { key: "front_sprocket_teeth", value: "14T" },
+      { key: "rear_sprocket_teeth", value: "42T" },
+      { key: "chain_links", value: "118" },
+      { key: "motorcycle_model", value: "KTM Duke 250 / 390" },
+    ]);
+  });
+
+  it("extracts real Store4Riders Magento chain sprocket HTML formats (Front Sprocket (Z), Number of Chain Links, and leading bike titles)", () => {
+    const chainSprocketTemplate = [
+      { key: "front_sprocket_teeth", label: "Front Sprocket Teeth" },
+      { key: "rear_sprocket_teeth", label: "Rear Sprocket Teeth" },
+      { key: "chain_links", label: "Chain Links" },
+      { key: "motorcycle_model", label: "Motorcycle Model" },
+    ];
+
+    const benelliSpecs = buildSpecificationsFromTemplate(chainSprocketTemplate, null, {
+      name: "Benelli TNT300/302R Rolon X Ring Chain Sprocket Kit - HAXR-285",
+      description:
+        "<ul><li>Front Sprocket (Z) : 14T Rear Sprocket (Z) : 44T</li><li>Number of Chain Links :108</li><li>Heavy series/ Solid Bush /'X' ring chain</li></ul>",
+    });
+    expect(benelliSpecs.map((s) => ({ key: s.key, value: s.value }))).toEqual([
+      { key: "front_sprocket_teeth", value: "14T" },
+      { key: "rear_sprocket_teeth", value: "44T" },
+      { key: "chain_links", value: "108" },
+      { key: "motorcycle_model", value: "Benelli TNT300/302R" },
+    ]);
+
+    const pulsarSpecs = buildSpecificationsFromTemplate(chainSprocketTemplate, null, {
+      name: "Pulsar 220 Chain Sprocket Kit - BSOR-139",
+      description: "<ul><li>Sprocket Teeth: Front - 14, Rear 37</li></ul>",
+    });
+    expect(pulsarSpecs.map((s) => ({ key: s.key, value: s.value }))).toEqual([
+      { key: "front_sprocket_teeth", value: "14T" },
+      { key: "rear_sprocket_teeth", value: "37T" },
+      { key: "motorcycle_model", value: "Pulsar 220" },
+    ]);
+
+    const rolonPrefixSpecs = buildSpecificationsFromTemplate(chainSprocketTemplate, null, {
+      name: "Rolon Benelli Imperiale 400 Chain Sprocket kit - HORC-367",
+      description:
+        "<ul><li>Front Sprocket (Z) : 14T Rear Sprocket (Z) : 46T</li><li>Number of Chain Links :109</li></ul>",
+    });
+    expect(rolonPrefixSpecs.map((s) => ({ key: s.key, value: s.value }))).toEqual([
+      { key: "front_sprocket_teeth", value: "14T" },
+      { key: "rear_sprocket_teeth", value: "46T" },
+      { key: "chain_links", value: "109" },
+      { key: "motorcycle_model", value: "Benelli Imperiale 400" },
+    ]);
+  });
+
+  it("robustly parses arbitrary admin-defined fields across any category (plain li, br, pipe, parenthetical units, and label fallback)", () => {
+    const sparkPlugTemplate = [
+      { key: "thread_diameter", label: "Thread Diameter" },
+      { key: "thread_reach", label: "Reach" },
+      { key: "hex_size", label: "Hex Size" },
+      { key: "electrode_gap", label: "Gap" },
+      { key: "custom_heat_key", label: "Heat Range" },
+    ];
+
+    const specs = buildSpecificationsFromTemplate(
+      sparkPlugTemplate,
+      { "Heat Range": "8 (Cold)" },
+      {
+        name: "NGK Iridium Spark Plug CR8EIX",
+        shortDescription: "<p>Thread Diameter: 10mm | Hex Size: 16mm</p>",
+        description: "<ul><li>Reach (mm): 19mm</li><li>Gap: 0.7mm</li><li>Unrelated Note: ignored</li></ul>",
+      }
+    );
+
+    expect(specs.map((s) => ({ key: s.key, value: s.value }))).toEqual([
+      { key: "thread_diameter", value: "10mm" },
+      { key: "thread_reach", value: "19mm" },
+      { key: "hex_size", value: "16mm" },
+      { key: "electrode_gap", value: "0.7mm" },
+      { key: "custom_heat_key", value: "8 (Cold)" },
+    ]);
+
+    // Still keeps prose noise out when no template is provided
+    const unconfiguredSpecs = buildSpecificationsFromTemplate(null, null, {
+      name: "Generic Item",
+      description: "<p>Shipping Info: ships in 2 days | Care Tip: wipe dry</p>",
+    });
+    expect(unconfiguredSpecs).toEqual([]);
+  });
 });

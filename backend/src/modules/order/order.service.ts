@@ -2501,6 +2501,7 @@ export class OrderService {
         .trim()
         .toLowerCase();
       const snapErrMsg = String(snapPayload?.message || snapPayload?.error || "").trim();
+      const snapCode = String(snapPayload?.code || "").trim().toUpperCase();
 
       isSuccess =
         snapStatus === "success" ||
@@ -2510,7 +2511,10 @@ export class OrderService {
         snapStatus === "settled";
       isNotInitiated =
         !isSuccess &&
-        (snapStatus === "not_initiated" || snapStatus === "not_found" || snapStatus === "initiated");
+        (snapStatus === "not_initiated" ||
+          snapStatus === "not_found" ||
+          snapStatus === "initiated" ||
+          snapCode === "SNM0002");
       isCancelled =
         !isSuccess &&
         !isNotInitiated &&
@@ -2534,7 +2538,9 @@ export class OrderService {
           snapStatus === "processing" ||
           snapStatus === "awaited" ||
           snapStatus === "unknown" ||
-          snapStatus === "network_error");
+          snapStatus === "network_error" ||
+          snapCode === "SNM0001" ||
+          snapCode === "SNM0100");
       gatewayPaymentId = String(
         snapPayload?.snapmint_id ?? snapPayload?.id ?? snapPayload?.payment_id ?? snapPayload?.token ?? ""
       );
