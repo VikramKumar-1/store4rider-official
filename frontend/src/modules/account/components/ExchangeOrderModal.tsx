@@ -3,7 +3,12 @@
 import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import CdnImage from "@/components/ui/CdnImage";
-import { formatPrice, findExchangeForOrderItem } from "@store4riders/shared-utils";
+import {
+  formatPrice,
+  findExchangeForOrderItem,
+  getOrderItemExchangeEligibility,
+  isOrderItemExchangeEligible,
+} from "@store4riders/shared-utils";
 import { useRequestReturn } from "@/core/hooks/useOrderActions";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
 import { 
@@ -104,8 +109,6 @@ export const ExchangeOrderModal: React.FC<ExchangeOrderModalProps> = ({
   const { data: publicSettings } = usePublicSettings({ staleTime: 60000 });
   const activeExchangeDays =
     typeof publicSettings?.returnWindowDays === "number" ? publicSettings.returnWindowDays : undefined;
-  const activeExchangeFee =
-    typeof publicSettings?.exchangeShippingFee === "number" ? publicSettings.exchangeShippingFee : undefined;
 
   useEffect(() => {
     setMounted(true);
@@ -116,6 +119,7 @@ export const ExchangeOrderModal: React.FC<ExchangeOrderModalProps> = ({
     if (order?.items && order.items.length > 0) {
       const getItemKey = (item: any, idx: number) => String(item._id || item.id || item.productId || idx);
       const isItemBlocked = (item: any) => {
+        if (!isOrderItemExchangeEligible(item)) return true;
         const matched = findExchangeForOrderItem(order, item);
         return Boolean(matched && !["rejected", "qc_failed"].includes(matched.stage));
       };
@@ -239,6 +243,7 @@ export const ExchangeOrderModal: React.FC<ExchangeOrderModalProps> = ({
     // Build selected items payload and summary
     const selectedOrderItems = (order.items || []).filter((item: any, idx: number) => {
       const key = String(item._id || item.id || item.productId || idx);
+      if (!isOrderItemExchangeEligible(item)) return false;
       const matched = findExchangeForOrderItem(order, item);
       const blocked = Boolean(matched && !["rejected", "qc_failed"].includes(matched.stage));
       return selectedItemIds.includes(key) && !blocked;
@@ -325,19 +330,20 @@ export const ExchangeOrderModal: React.FC<ExchangeOrderModalProps> = ({
               <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-amber-900 leading-relaxed">
                 {typeof activeExchangeDays === "number" && activeExchangeDays > 0 && (
                   <li>
-                    Eligible within <strong>{activeExchangeDays} days</strong> from order delivery date.
+                    Eligible within <strong>{activeExchangeDays} days</strong> from order delivery date. Size replacement can be done <strong>only once</strong>.
                   </li>
                 )}
-                {typeof activeExchangeFee === "number" && (
-                  <li>
-                    {activeExchangeFee > 0
-                      ? `2-way pickup & replacement shipping charge (${formatPrice(activeExchangeFee)}) applies post QC inspection.`
-                      : "Exchange pickup & replacement shipping is complimentary for eligible requests."}
-                  </li>
-                )}
-                <li>Size and color replacements are facilitated subject to stock availability.</li>
-                <li>Riding gear must be <strong>100% unused</strong>, unridden, with original manufacturer tags intact in brand packaging box.</li>
-                <li>Per policy, exchanges cannot be accepted for items with removed tags, signs of wear, or perfume/sweat odours.</li>
+                <li>
+                  Only <strong>size exchange</strong> is permitted (same product). Exchanging for another product/series/brand is not permitted.
+                </li>
+                <li>
+                  <strong>Return shipping &amp; re-shipping charges</strong>, if applicable, are confirmed by our team only after review / QC inspection (not charged automatically on request).
+                </li>
+                <li>
+                  <strong>Not eligible:</strong> Spare parts (sprockets, spark plugs, air filters), Sale / Final Clearance items, customized decals, balaclavas, undergarments, and base layers.
+                </li>
+                <li>Riding gear must be <strong>100% unused</strong>, unridden, with original manufacturer tags, visor film, and brand packaging intact.</li>
+                <li>For manufacturing defects, email <strong>support@store4riders.com</strong> within 3 days of delivery for warranty assistance.</li>
               </ul>
             </div>
           </div>
@@ -350,11 +356,18 @@ export const ExchangeOrderModal: React.FC<ExchangeOrderModalProps> = ({
             <div className="space-y-2">
               {order.items?.map((item: any, idx: number) => {
                 const itemId = String(item._id || item.id || item.productId || idx);
+                const itemPolicy = getOrderItemExchangeEligibility(item);
+                const isEligibleByPolicy =
+                  typeof item?.exchangeEligible === "boolean"
+                    ? item.exchangeEligible
+                    : itemPolicy.eligible;
+                const policyReason = item?.exchangeBlockedReason || itemPolicy.reason;
                 const matchedExchange = findExchangeForOrderItem(order, item);
                 const isAlreadyExchanged = Boolean(
                   matchedExchange && !["rejected", "qc_failed"].includes(matchedExchange.stage)
                 );
-                const isSelected = !isAlreadyExchanged && selectedItemIds.includes(itemId);
+                const isBlocked = !isEligibleByPolicy || isAlreadyExchanged;
+                const isSelected = !isBlocked && selectedItemIds.includes(itemId);
                 const itemImg = item.image || item.product?.images?.[0]?.url || item.product?.image || "/no-image.svg";
                 const unitPrice = item.price ?? item.unitPrice ?? 0;
 
@@ -362,11 +375,11 @@ export const ExchangeOrderModal: React.FC<ExchangeOrderModalProps> = ({
                   <div
                     key={itemId}
                     onClick={() => {
-                      if (!isAlreadyExchanged) toggleItemSelection(itemId);
+                      if (!isBlocked) toggleItemSelection(itemId);
                     }}
                     className={`flex items-center gap-3 p-3 rounded-xl border transition-all ${
-                      isAlreadyExchanged
-                        ? "border-neutral-200 bg-neutral-100/70 opacity-70 cursor-not-allowed"
+                      isBlocked
+                        ? "border-neutral-200 bg-neutral-100/70 opacity-75 cursor-not-allowed"
                         : isSelected
                         ? "border-neutral-900 bg-neutral-50 shadow-2xs cursor-pointer"
                         : "border-neutral-200 bg-white hover:border-neutral-300 cursor-pointer"
@@ -375,9 +388,9 @@ export const ExchangeOrderModal: React.FC<ExchangeOrderModalProps> = ({
                     <input
                       type="checkbox"
                       checked={isSelected}
-                      disabled={isAlreadyExchanged}
+                      disabled={isBlocked}
                       onChange={() => {
-                        if (!isAlreadyExchanged) toggleItemSelection(itemId);
+                        if (!isBlocked) toggleItemSelection(itemId);
                       }}
                       className="w-4 h-4 text-brand rounded focus:ring-brand accent-brand cursor-pointer disabled:cursor-not-allowed"
                     />
@@ -397,17 +410,26 @@ export const ExchangeOrderModal: React.FC<ExchangeOrderModalProps> = ({
                         <p className="text-xs font-bold text-neutral-900 line-clamp-1">
                           {item.name}
                         </p>
-                        {isAlreadyExchanged && (
+                        {isAlreadyExchanged ? (
                           <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 shrink-0">
                             {String(matchedExchange.stage || "requested").replace(/_/g, " ")}
                           </span>
-                        )}
+                        ) : !isEligibleByPolicy ? (
+                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-neutral-200 text-neutral-600 border border-neutral-300 shrink-0">
+                            Not Eligible
+                          </span>
+                        ) : null}
                       </div>
                       <div className="flex items-center gap-2 text-[11px] text-neutral-500 mt-0.5">
                         {item.variantId && <span>Variant: <strong className="text-neutral-700">{item.variantId}</strong></span>}
                         <span>Qty: {item.quantity}</span>
                         <span>• {formatPrice(unitPrice)}</span>
                       </div>
+                      {!isEligibleByPolicy && policyReason && (
+                        <p className="text-[10px] text-red-700 font-medium mt-1 leading-snug">
+                          {policyReason}
+                        </p>
+                      )}
                     </div>
                   </div>
                 );

@@ -761,6 +761,13 @@ export class AdminService {
         andConditions.push({ status: "delivered", ...(deliveredDateClause || {}) });
       } else if (filterSt === "SNAPMINT_PORTAL") {
         andConditions.push({ idempotencyKey: { $regex: /^snapmint_import_/ } });
+      } else if (filterSt === "CANCELLED") {
+        andConditions.push({ status: { $in: ["cancelled", "refunded"] } });
+      } else if (filterSt === "CANCEL_REQUESTED") {
+        andConditions.push({
+          "cancellationRequest.status": "pending",
+          status: { $nin: ["cancelled", "refunded", "failed"] },
+        });
       } else if (filterSt === "ISSUE") {
         const issueIds = await getIssueOrderIds();
         andConditions.push({
@@ -789,7 +796,7 @@ export class AdminService {
         .sort(tableSort)
         .skip(skip)
         .limit(limit)
-        .select("orderNumber createdAt deliveredAt status shippingAddress paymentMethod pricing items whatsappVerificationStatus confirmedWaSentAt confirmedEmailSentAt edgistify userId guestEmail")
+        .select("orderNumber createdAt deliveredAt status shippingAddress paymentMethod pricing items whatsappVerificationStatus confirmedWaSentAt confirmedEmailSentAt edgistify cancellationRequest cancelReason cancelledBy userId guestEmail")
         .populate("userId", "email")
         .lean()
         .exec(),
@@ -958,6 +965,9 @@ export class AdminService {
         },
         orderStatus: order.status,
         whatsappVerificationStatus: (order as any).whatsappVerificationStatus || undefined,
+        cancellationRequest: (order as any).cancellationRequest || undefined,
+        cancelReason: (order as any).cancelReason || undefined,
+        cancelledBy: (order as any).cancelledBy || undefined,
         confirmedWaSentAt: (order as any).confirmedWaSentAt || undefined,
         confirmedEmailSentAt: (order as any).confirmedEmailSentAt || undefined,
         ...(order.edgistify ? { edgistify: order.edgistify } : {}),
@@ -1024,6 +1034,8 @@ export class AdminService {
         edgistifySyncedTotal,
         edgistifyFailedTotal,
         edgistifyCancelledReturnedTotal,
+        cancelRequestTotal,
+        cancelledTotal,
       ] = await Promise.all([
         OrderModel.countDocuments({
           status: { $in: ["confirmed", "processing"] },
@@ -1072,6 +1084,14 @@ export class AdminService {
           "edgistify.syncStatus": { $in: ["cancelled", "partially_cancelled", "returned", "partially_returned"] },
           ...orderCreatedDateQuery,
         }),
+        OrderModel.countDocuments({
+          "cancellationRequest.status": "pending",
+          status: { $nin: ["cancelled", "refunded", "failed"] },
+        }),
+        OrderModel.countDocuments({
+          status: { $in: ["cancelled", "refunded"] },
+          ...orderCreatedDateQuery,
+        }),
       ]);
 
       pipelineCounts = {
@@ -1086,6 +1106,8 @@ export class AdminService {
         edgistifySyncedTotal,
         edgistifyFailedTotal,
         edgistifyCancelledReturnedTotal,
+        cancelRequestTotal,
+        cancelledTotal,
       };
       await setCache(pipelineCacheKey, pipelineCounts, 20); // 20s TTL
     }

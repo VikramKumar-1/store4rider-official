@@ -996,5 +996,60 @@ describe("WhatsApp Template Notification Service", () => {
       claimSpy.mockRestore();
       updateOneSpy.mockRestore();
     });
+
+    it("backfills confirmedWaSentAt and persists WA: SENT status even if pre-send DB claim throws transient WriteConflict", async () => {
+      const { OrderModel } = await import("../../../modules/order/order.model");
+      const { adminEventHub } = await import("../../events/adminEventHub");
+      process.env.WHATSAPP_PROVIDER = "meta";
+      process.env.WHATSAPP_META_PHONE_NUMBER_ID = "1234567890";
+      process.env.WHATSAPP_META_ACCESS_TOKEN = "meta-live-token";
+      process.env.WHATSAPP_TEMPLATE_ORDER_CONFIRMED = "order_confirmed";
+
+      const orderId = "65f1234567890abcdef66666";
+      fetchMock.mockResolvedValueOnce({ ok: true, status: 200 });
+      const claimSpy = vi
+        .spyOn(OrderModel, "findOneAndUpdate")
+        .mockReturnValueOnce({
+          lean: () => ({ exec: vi.fn().mockRejectedValueOnce(new Error("WriteConflict")) }),
+        } as any)
+        .mockReturnValueOnce({
+          lean: () => ({ exec: vi.fn().mockResolvedValue({ _id: orderId }) }),
+        } as any);
+      const updateOneSpy = vi.spyOn(OrderModel, "updateOne").mockResolvedValue({ acknowledged: true } as any);
+      const publishSpy = vi.spyOn(adminEventHub, "publish").mockImplementation(() => {});
+
+      const res = await sendOrderConfirmedWhatsApp({
+        _id: orderId,
+        orderNumber: "OD-CNF-WC",
+        items: [{ name: "Helmet", quantity: 1 }],
+        pricing: { total: 4999 },
+        shippingAddress: { fullName: "Vikram Kumar", phone: "9876543210" },
+      });
+
+      expect(res).toEqual({ sent: true, provider: "meta" });
+      expect(updateOneSpy).toHaveBeenCalledWith(
+        {
+          _id: orderId,
+          $or: [{ confirmedWaSentAt: { $exists: false } }, { confirmedWaSentAt: null }],
+        },
+        { $set: { confirmedWaSentAt: expect.any(Date) } }
+      );
+      expect(claimSpy).toHaveBeenNthCalledWith(
+        2,
+        {
+          _id: orderId,
+          whatsappVerificationStatus: { $nin: ["confirmed", "cancelled", "replied", "sent"] },
+        },
+        { $set: { whatsappVerificationStatus: "sent" } }
+      );
+      expect(publishSpy).toHaveBeenCalledWith("ORDER_UPDATED", {
+        orderId,
+        orderNumber: "OD-CNF-WC",
+      });
+
+      claimSpy.mockRestore();
+      updateOneSpy.mockRestore();
+      publishSpy.mockRestore();
+    });
   });
 });

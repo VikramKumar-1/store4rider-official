@@ -1873,8 +1873,9 @@ describe("ShipmentService - Deep Edge Case & Robustness Suite", () => {
           {}
         );
         expect(mockShipment.status).toBe("PICKED_UP");
-        await new Promise((r) => setTimeout(r, 20));
-        expect(waShipSpy).toHaveBeenCalledTimes(1);
+        await vi.waitFor(() => {
+          expect(waShipSpy).toHaveBeenCalledTimes(1);
+        }, { timeout: 2000 });
 
         // 3. Subsequent In Transit scan -> MUST NOT duplicate WhatsApp tracking link
         mockOrder.status = "shipped";

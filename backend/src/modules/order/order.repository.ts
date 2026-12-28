@@ -6,7 +6,7 @@
 import mongoose, { ClientSession } from "mongoose";
 import { OrderModel, OrderCounterModel, IOrderCounter } from "./order.model";
 import { IOrder } from "@store4riders/shared-types";
-import { findMatchingEmbeddedVariant } from "@store4riders/shared-utils";
+import { findMatchingEmbeddedVariant, getOrderItemExchangeEligibility } from "@store4riders/shared-utils";
 
 export class OrderRepository {
   static async create(data: Partial<IOrder>, session?: ClientSession): Promise<IOrder> {
@@ -127,9 +127,79 @@ export class OrderRepository {
     }
   }
 
+  private static async populateItemExchangeEligibility(orders: any[]): Promise<void> {
+    if (!orders || orders.length === 0) return;
+
+    const productIds = new Set<string>();
+    const skus = new Set<string>();
+    for (const order of orders) {
+      if (!order || !Array.isArray(order.items)) continue;
+      for (const item of order.items) {
+        if (item?.productId && mongoose.Types.ObjectId.isValid(item.productId)) {
+          productIds.add(String(item.productId));
+        }
+        if (item?.sku) {
+          skus.add(String(item.sku).trim());
+        }
+      }
+    }
+
+    const productMap = new Map<string, any>();
+    const skuMap = new Map<string, any>();
+
+    if (productIds.size > 0 || skus.size > 0) {
+      try {
+        const { ProductModel } = await import("../product/product.model");
+        const orClauses: any[] = [];
+        if (productIds.size > 0) {
+          orClauses.push({ _id: { $in: Array.from(productIds) } });
+        }
+        if (skus.size > 0) {
+          orClauses.push({ sku: { $in: Array.from(skus) } });
+        }
+
+        const products = await ProductModel.find({ $or: orClauses })
+          .select("name slug sku categoryId categorySlugs magentoCategories attributeSetCode tags attributes productType variants.sku")
+          .lean()
+          .exec();
+
+        for (const p of products) {
+          productMap.set(String(p._id), p);
+          if (p.sku) skuMap.set(String(p.sku).trim().toLowerCase(), p);
+          if (Array.isArray((p as any).variants)) {
+            for (const v of (p as any).variants) {
+              if (v?.sku) skuMap.set(String(v.sku).trim().toLowerCase(), p);
+            }
+          }
+        }
+      } catch {
+        // Non-fatal fallback: still compute eligibility from order item snapshot
+      }
+    }
+
+    for (const order of orders) {
+      if (!order || !Array.isArray(order.items)) continue;
+      for (const item of order.items) {
+        if (!item) continue;
+        const matchedProduct =
+          (item.productId ? productMap.get(String(item.productId)) : null) ||
+          (item.sku ? skuMap.get(String(item.sku).trim().toLowerCase()) : null) ||
+          undefined;
+        const result = getOrderItemExchangeEligibility(item, matchedProduct);
+        item.exchangeEligible = result.eligible;
+        if (!result.eligible && result.reason) {
+          item.exchangeBlockedReason = result.reason;
+        } else {
+          delete item.exchangeBlockedReason;
+        }
+      }
+    }
+  }
+
   static async findByUserId(userId: string, session?: ClientSession): Promise<IOrder[]> {
     const orders = await OrderModel.find({ userId }).session(session || null).sort({ createdAt: -1 }).lean().exec() as unknown as IOrder[];
     await OrderRepository.populateItemImages(orders);
+    await OrderRepository.populateItemExchangeEligibility(orders);
     return orders;
   }
 
@@ -141,7 +211,10 @@ export class OrderRepository {
         { orderNumber: id }
       ]
     }).session(session || null).lean().exec() as unknown as IOrder | null;
-    if (order) await OrderRepository.populateItemImages([order]);
+    if (order) {
+      await OrderRepository.populateItemImages([order]);
+      await OrderRepository.populateItemExchangeEligibility([order]);
+    }
     return order;
   }
 
@@ -388,6 +461,59 @@ export class OrderRepository {
       { $push: { notes: note } },
       { new: true, session }
     ).lean().exec() as unknown as IOrder | null;
+  }
+
+  static async submitCancellationRequest(
+    id: string,
+    cancellationRequest: import("@store4riders/shared-types").ICancellationRequest,
+    note?: import("@store4riders/shared-types").IOrderNote,
+    session?: ClientSession
+  ): Promise<IOrder | null> {
+    const update: Record<string, any> = {
+      $set: { cancellationRequest },
+    };
+    if (note) {
+      update.$push = { notes: note };
+    }
+    return OrderModel.findOneAndUpdate(
+      {
+        _id: id,
+        status: { $in: ["confirmed", "processing"] },
+        "cancellationRequest.status": { $ne: "pending" },
+      },
+      update,
+      { new: true, session }
+    )
+      .lean()
+      .exec() as unknown as IOrder | null;
+  }
+
+  static async resolveCancellationRequest(
+    id: string,
+    setFields: Record<string, any>,
+    note?: import("@store4riders/shared-types").IOrderNote,
+    session?: ClientSession,
+    unsetFields?: Record<string, any>
+  ): Promise<IOrder | null> {
+    const update: Record<string, any> = {
+      $set: setFields,
+    };
+    if (unsetFields && Object.keys(unsetFields).length > 0) {
+      update.$unset = unsetFields;
+    }
+    if (note) {
+      update.$push = { notes: note };
+    }
+    return OrderModel.findOneAndUpdate(
+      {
+        _id: id,
+        "cancellationRequest.status": "pending",
+      },
+      update,
+      { new: true, session }
+    )
+      .lean()
+      .exec() as unknown as IOrder | null;
   }
 
   static async updateExchangeDetails(

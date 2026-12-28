@@ -105,6 +105,9 @@ export const CustomerCareOrderModal: React.FC<CustomerCareOrderModalProps> = ({ 
   const isPendingPayment = order.status === "pending_payment";
   const isCancelled = order.status === "cancelled";
   const isDelivered = order.status === "delivered";
+  const hasPendingCancelRequest = Boolean(
+    order.cancellationRequest?.status === "pending" && !isCancelled && order.status !== "refunded"
+  );
 
   const partialAdvance = Number(order.pricing?.codPartialPaymentAmount || 0);
   const paymentSummary = order.paymentSummary;
@@ -420,6 +423,26 @@ export const CustomerCareOrderModal: React.FC<CustomerCareOrderModalProps> = ({ 
 
         {/* Modal Scrollable Body */}
         <div className="p-5 sm:p-6 flex-1 overflow-y-auto overscroll-contain space-y-6 [will-change:scroll-position]">
+          {hasPendingCancelRequest && (
+            <div className="p-3.5 rounded-xl bg-red-50 border-2 border-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs text-red-900">
+                <p className="font-black uppercase tracking-wider">Cancellation Request Pending Approval</p>
+                <p className="mt-0.5">
+                  Customer Reason: <span className="font-bold">{order.cancellationRequest?.reason}</span>
+                </p>
+                <p className="text-[11px] text-red-800/90 mt-0.5">
+                  Open Full Order File to Approve or Reject. Refunds are always manual (Admin only).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsFullOrderFileOpen(true)}
+                className="shrink-0 px-3.5 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold uppercase tracking-wider cursor-pointer"
+              >
+                Review Request
+              </button>
+            </div>
+          )}
           
           {/* Quick Action Ribbon for Customer Care */}
           <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">

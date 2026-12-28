@@ -29,6 +29,7 @@ export const AdminOrderListModule = () => {
   const urlSearch = searchParams.get("search") || "";
   const urlUserId = searchParams.get("userId") || "";
   const urlCustomer = searchParams.get("customer") || "";
+  const urlStatus = searchParams.get("status") || "";
 
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(15);
@@ -36,7 +37,7 @@ export const AdminOrderListModule = () => {
   const [debouncedSearch, setDebouncedSearch] = useState(urlSearch.trim());
   const [userIdFilter, setUserIdFilter] = useState(urlUserId);
   const [customerLabel, setCustomerLabel] = useState(urlCustomer);
-  const [statusFilter, setStatusFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState(urlStatus);
   const [paymentFilter, setPaymentFilter] = useState(""); // "", "prepaid", "cod"
   const [selectedQuickViewOrder, setSelectedQuickViewOrder] = useState<any | null>(null);
   const [showExportModal, setShowExportModal] = useState(false);
@@ -97,8 +98,9 @@ export const AdminOrderListModule = () => {
     setCustomerLabel(urlCustomer);
     setSearch(urlSearch);
     setDebouncedSearch(urlSearch.trim());
+    setStatusFilter(urlStatus);
     setPage(1);
-  }, [urlUserId, urlCustomer, urlSearch]);
+  }, [urlUserId, urlCustomer, urlSearch, urlStatus]);
 
   React.useEffect(() => {
     const handler = setTimeout(() => {
@@ -269,6 +271,26 @@ export const AdminOrderListModule = () => {
       {/* Navigation Tabs */}
       <OrdersNavTabs />
 
+      {/* Pending Cancellation Requests Alert */}
+      {Boolean(orderCounts?.cancelRequestCount && orderCounts.cancelRequestCount > 0) &&
+        statusFilter !== "cancel_requested" && (
+        <div className="bg-red-50 border border-red-200 rounded-lg px-4 py-3 flex items-center justify-between gap-3">
+          <div className="text-xs sm:text-sm text-red-900">
+            <span className="font-black uppercase tracking-wide">Action Needed:</span>{" "}
+            <span>
+              {orderCounts?.cancelRequestCount} customer cancellation{" "}
+              {orderCounts?.cancelRequestCount === 1 ? "request is" : "requests are"} awaiting approval or rejection.
+            </span>
+          </div>
+          <Link
+            href="/admin/orders?status=cancel_requested"
+            className="shrink-0 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold uppercase tracking-wider transition-colors"
+          >
+            Review Now
+          </Link>
+        </div>
+      )}
+
       {/* Active Customer Filter Banner */}
       {userIdFilter && (
         <div className="bg-brand/5 border border-brand/20 rounded-lg px-4 py-3 flex items-center justify-between gap-3">
@@ -354,6 +376,7 @@ export const AdminOrderListModule = () => {
           className="w-full md:w-auto px-4 py-2 border border-neutral-300 rounded text-sm focus:outline-none focus:border-brand font-bold uppercase text-neutral-700 bg-white"
         >
           <option value="">All Statuses</option>
+          <option value="cancel_requested">Cancel Requests (Pending)</option>
           <option value="confirmed">Confirmed</option>
           <option value="processing">Processing (New)</option>
           <option value="packed">Packed</option>
@@ -524,6 +547,12 @@ export const AdminOrderListModule = () => {
                           <span className={`inline-block px-2.5 py-1 rounded-full text-xs font-bold uppercase border whitespace-nowrap ${getStatusColor(order.status)}`}>
                             {getStatusLabel(order.status)}
                           </span>
+                          {order.cancellationRequest?.status === "pending" &&
+                            !["cancelled", "refunded"].includes(String(order.status || "").toLowerCase()) && (
+                            <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-red-100 text-red-800 border border-red-200 whitespace-nowrap">
+                              Cancel Req Pending
+                            </span>
+                          )}
                           {(order as any).whatsappVerificationStatus === "confirmed" && (
                             <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800 border border-emerald-200 whitespace-nowrap">
                               WA: Confirmed
@@ -540,10 +569,32 @@ export const AdminOrderListModule = () => {
                             </span>
                           )}
                           {(order as any).whatsappVerificationStatus === "sent" && (
-                            <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-100 text-amber-800 border border-amber-200 whitespace-nowrap">
+                            <span
+                              className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-100 text-amber-800 border border-amber-200 whitespace-nowrap"
+                              title={
+                                (order as any).confirmedWaSentAt
+                                  ? `Sent on ${new Date((order as any).confirmedWaSentAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST`
+                                  : undefined
+                              }
+                            >
                               WA: Sent
                             </span>
                           )}
+                          {!(order as any).whatsappVerificationStatus &&
+                            (order as any).notificationIssues?.confirmed_wa?.reason && (
+                              <span
+                                className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border whitespace-nowrap cursor-help ${
+                                  (order as any).notificationIssues.confirmed_wa.status === "skipped"
+                                    ? "bg-amber-50 text-amber-700 border-amber-200"
+                                    : "bg-red-50 text-red-700 border-red-200"
+                                }`}
+                                title={(order as any).notificationIssues.confirmed_wa.reason}
+                              >
+                                {(order as any).notificationIssues.confirmed_wa.status === "skipped"
+                                  ? "WA: Skipped"
+                                  : "WA: Failed"}
+                              </span>
+                            )}
                         </div>
                       </td>
                       <td className="px-4 py-3.5 text-right">

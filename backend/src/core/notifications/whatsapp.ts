@@ -713,40 +713,69 @@ export async function sendOrderConfirmedWhatsApp(order: any, user?: any): Promis
     );
   }
 
-  if (result.sent && OrderModelRef && orderDbId) {
+  if (result.sent && orderDbId) {
     try {
       const mongoose = (await import("mongoose")).default;
+      const modelRef = OrderModelRef || (await import("../../modules/order/order.model")).OrderModel;
       const canUseDbUpdate =
         mongoose.Types.ObjectId.isValid(orderDbId) &&
-        (mongoose.connection?.readyState === 1 || Boolean((OrderModelRef.findOneAndUpdate as any)?.mock));
+        (mongoose.connection?.readyState === 1 || Boolean((modelRef.findOneAndUpdate as any)?.mock));
 
       if (canUseDbUpdate) {
-        // Always push the outbound message log so the audit trail stays complete even if customer replied first.
-        await OrderModelRef.updateOne(
-          { _id: orderDbId },
-          {
-            $unset: { "notificationIssues.confirmed_wa": 1 },
-            $push: {
-              whatsappMessages: {
-                direction: "outbound",
-                text: `Order confirmed template sent for #${orderNumber}`,
-                sender: "system",
-                timestamp: new Date(),
+        // Ensure confirmedWaSentAt is persisted even if the pre-send claim hit a transient conflict.
+        if (!claimed) {
+          await modelRef
+            .updateOne(
+              {
+                _id: orderDbId,
+                $or: [{ confirmedWaSentAt: { $exists: false } }, { confirmedWaSentAt: null }],
               },
-            },
-          }
-        ).catch(() => {});
+              { $set: { confirmedWaSentAt: new Date() } }
+            )
+            .catch((err: any) => {
+              logger.warn("Failed to backfill confirmedWaSentAt after order_confirmed send", {
+                orderId: orderDbId,
+                orderNumber,
+                error: err?.message || String(err),
+              });
+            });
+        }
+
+        // Always push the outbound message log so the audit trail stays complete even if customer replied first.
+        await modelRef
+          .updateOne(
+            { _id: orderDbId },
+            {
+              $unset: { "notificationIssues.confirmed_wa": 1 },
+              $push: {
+                whatsappMessages: {
+                  direction: "outbound",
+                  text: `Order confirmed template sent for #${orderNumber}`,
+                  sender: "system",
+                  timestamp: new Date(),
+                },
+              },
+            }
+          )
+          .catch((err: any) => {
+            logger.warn("Failed to push order_confirmed WhatsApp message log", {
+              orderId: orderDbId,
+              orderNumber,
+              error: err?.message || String(err),
+            });
+          });
 
         // Only set verification status to "sent" if customer hasn't already confirmed/cancelled/replied.
-        await OrderModelRef.findOneAndUpdate(
-          {
-            _id: orderDbId,
-            whatsappVerificationStatus: { $nin: ["confirmed", "cancelled", "replied", "sent"] },
-          },
-          {
-            $set: { whatsappVerificationStatus: "sent" },
-          }
-        )
+        await modelRef
+          .findOneAndUpdate(
+            {
+              _id: orderDbId,
+              whatsappVerificationStatus: { $nin: ["confirmed", "cancelled", "replied", "sent"] },
+            },
+            {
+              $set: { whatsappVerificationStatus: "sent" },
+            }
+          )
           .lean()
           .exec();
 

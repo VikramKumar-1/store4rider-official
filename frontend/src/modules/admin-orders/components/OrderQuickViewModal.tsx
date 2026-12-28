@@ -171,6 +171,23 @@ export const OrderQuickViewModal: React.FC<OrderQuickViewModalProps> = ({ order,
 
         {/* Modal Body */}
         <div className="p-6 overflow-y-auto space-y-6 custom-scrollbar">
+          {order.cancellationRequest?.status === "pending" &&
+            !["cancelled", "refunded"].includes(String(order.status || "").toLowerCase()) && (
+            <div className="p-3.5 bg-red-50 border border-red-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs text-red-900">
+                <p className="font-black uppercase tracking-wider">Cancellation Request Pending</p>
+                <p className="mt-0.5">Reason: <span className="font-semibold">{order.cancellationRequest.reason}</span></p>
+                <p className="text-[11px] text-red-800/90 mt-0.5">Open Full Order File to Approve or Reject (refunds are manual).</p>
+              </div>
+              <Link
+                href={`/admin/orders/${order.id || order._id}`}
+                onClick={onClose}
+                className="shrink-0 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold uppercase tracking-wider text-center"
+              >
+                Review Request
+              </Link>
+            </div>
+          )}
           
           {/* Top Info Cards */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

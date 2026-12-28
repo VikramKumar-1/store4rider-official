@@ -513,7 +513,7 @@ describe("Order Full Lifecycle (Isolated Synthetic Products — Tax, Promo, DB T
     await OrderService.handleWebhook("{}", {}, "payu");
     expect(productsDb.get(TEST_HELMET_ID).variants[0].stock).toBe(4);
 
-    // Step F: Stock exhaustion during late payment capture -> triggers automatic refund
+    // Step F: Stock exhaustion during late payment capture -> NEVER auto-refunds; queues manual refund review
     gatewayMock.createOrder.mockResolvedValueOnce({ gatewayOrderId: "TXN_OOS_2", gatewayResponse: {} });
     const oosOrder = await OrderService.createOrder("test_user_1", {
       items: [{ productId: TEST_GLOVE_ID, quantity: 1 }],
@@ -534,10 +534,10 @@ describe("Order Full Lifecycle (Isolated Synthetic Products — Tax, Promo, DB T
       },
     });
     await OrderService.handleWebhook("{}", {}, "payu");
-    expect(gatewayMock.initiateRefund).toHaveBeenCalledTimes(1);
+    expect(gatewayMock.initiateRefund).not.toHaveBeenCalled();
     expect(ordersDb.get(oosOrder.orderId).status).toBe("failed");
     const oosPay = Array.from(paymentsDb.values()).find((p) => p.orderId === oosOrder.orderId);
-    expect(oosPay.status).toBe("refunded");
+    expect(oosPay.status).toBe("captured");
   });
 
   it("4. Full Fulfillment Chain: Order Placed -> Confirmed -> Packed -> Shipped (In Transit) -> Delivered -> Cancel Blocked", async () => {
@@ -656,11 +656,48 @@ describe("Order Full Lifecycle (Isolated Synthetic Products — Tax, Promo, DB T
     expect(productsDb.get(TEST_HELMET_ID).variants[0].stock).toBe(3);
     expect(couponUsageCount.get("RIDER10")).toBe(1);
 
+    vi.spyOn(OrderRepository, "submitCancellationRequest").mockImplementation(
+      async (id: string, req: any, note?: any) => {
+        const ord = ordersDb.get(String(id));
+        if (!ord || !["confirmed", "processing"].includes(ord.status) || ord.cancellationRequest?.status === "pending") {
+          return null;
+        }
+        ord.cancellationRequest = req;
+        if (note) ord.notes = [...(ord.notes || []), note];
+        return ord;
+      }
+    );
+    vi.spyOn(OrderRepository, "resolveCancellationRequest").mockImplementation(
+      async (id: string, setFields: Record<string, any>, note?: any) => {
+        const ord = ordersDb.get(String(id));
+        if (!ord || ord.cancellationRequest?.status !== "pending") return null;
+        for (const [k, v] of Object.entries(setFields)) {
+          if (k.startsWith("cancellationRequest.")) {
+            ord.cancellationRequest = { ...ord.cancellationRequest, [k.split(".")[1]]: v };
+          } else {
+            ord[k] = v;
+          }
+        }
+        if (note) ord.notes = [...(ord.notes || []), note];
+        return ord;
+      }
+    );
+
     const cancelRes = await OrderService.cancelOrderByCustomer(ord1.orderId, "test_user_1", "Changed size");
-    expect(cancelRes.refundStatus).toBe("auto_initiated");
+    expect(cancelRes.refundStatus).toBe("not_applicable");
+    expect(cancelRes.cancellationRequest.status).toBe("pending");
+    expect(ordersDb.get(ord1.orderId).status).toBe("confirmed"); // Unchanged until admin approves!
+    expect(productsDb.get(TEST_HELMET_ID).variants[0].stock).toBe(3); // Unchanged until admin approves!
+    expect(couponUsageCount.get("RIDER10")).toBe(1); // Unchanged until admin approves!
+    expect(gatewayMock.initiateRefund).not.toHaveBeenCalled(); // Zero auto-refunds!
+
+    // Admin approves cancellation request -> cancels & restores stock/coupon, refund stays manual
+    await OrderService.adminHandleCancelRequest(ord1.orderId, "approve", "admin_1", "Verified unshipped");
     expect(ordersDb.get(ord1.orderId).status).toBe("cancelled");
+    expect(ordersDb.get(ord1.orderId).cancellationRequest.status).toBe("approved");
     expect(productsDb.get(TEST_HELMET_ID).variants[0].stock).toBe(5); // Fully restored!
     expect(couponUsageCount.get("RIDER10")).toBe(0); // Coupon usage restored!
+    expect(gatewayMock.initiateRefund).not.toHaveBeenCalled(); // Still manual!
 
     // Order 2: Admin partial refund -> remaining refund -> over-refund blocked
     gatewayMock.createOrder.mockResolvedValueOnce({ gatewayOrderId: "TXN_REF_2", gatewayResponse: {} });

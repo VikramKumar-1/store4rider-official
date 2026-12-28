@@ -275,10 +275,16 @@ describe('OrderService', () => {
 
       await OrderService.handleWebhook(JSON.stringify(event), {}, 'payu');
 
-      // Assertions: Must fail the order
+      // Assertions: Must fail the order & NEVER trigger automatic gateway refund (all refunds are manual)
       expect(OrderRepository.updateStatus).toHaveBeenCalledWith('order123', 'failed', expect.any(Object), expect.any(Object));
-      // MUST automatically trigger a refund
-      expect(mockGateway.initiateRefund).toHaveBeenCalled();
+      expect(mockGateway.initiateRefund).not.toHaveBeenCalled();
+      expect(OrderRepository.addNote).toHaveBeenCalledWith(
+        'order123',
+        expect.objectContaining({
+          author: 'system',
+          text: expect.stringContaining('Manual Refund Required'),
+        })
+      );
     });
   });
 

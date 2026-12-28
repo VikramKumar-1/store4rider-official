@@ -107,6 +107,8 @@ export interface IOrderItem {
   breadth?: number;
   height?: number;
   dimensionUnit?: string;
+  exchangeEligible?: boolean;
+  exchangeBlockedReason?: string;
 }
 
 export interface IOrderPricing {
@@ -255,6 +257,18 @@ export interface IOrderEdgistifySync {
   events?: IEdgistifyEventLog[];
 }
 
+export type ICancellationRequestStatus = "pending" | "approved" | "rejected";
+
+export interface ICancellationRequest {
+  status: ICancellationRequestStatus;
+  reason: string;
+  requestedAt: Date | string;
+  requestedBy?: string;
+  reviewedAt?: Date | string;
+  reviewedBy?: string;
+  adminNote?: string;
+}
+
 export interface IOrder {
   id?: string;
   orderNumber: string;
@@ -265,6 +279,7 @@ export interface IOrder {
   cancelReason?: string;
   cancelledAt?: Date | string;
   cancelledBy?: string;
+  cancellationRequest?: ICancellationRequest;
   status: IOrderStatus;
   items: IOrderItem[];
   pricing: IOrderPricing;

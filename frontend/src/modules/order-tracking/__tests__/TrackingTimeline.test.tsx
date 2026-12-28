@@ -51,4 +51,17 @@ describe("TrackingTimeline — Multi-Case Shipment Status Support", () => {
     expect(screen.getByText(/Delivery Attempt Unsuccessful \(NDR\)/i)).toBeInTheDocument();
     expect(screen.getByText("Out for Delivery")).toHaveClass("text-emerald-700");
   });
+
+  it("does not show Awaiting Courier Scan when delivered with empty events", () => {
+    render(
+      <TrackingTimeline
+        events={[]}
+        currentStatus={"DELIVERED" as any}
+        orderCreatedAt="2026-12-01T10:00:00.000Z"
+      />
+    );
+
+    expect(screen.queryByText(/Awaiting Courier Scan/i)).not.toBeInTheDocument();
+    expect(screen.getByText("Order Delivered")).toBeInTheDocument();
+  });
 });

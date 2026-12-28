@@ -777,12 +777,13 @@ describe("OrderService Payment & Reconciliation Edge Cases", () => {
         expect.objectContaining({ paymentId: "mih_oos_1" }),
         expect.anything()
       );
-      expect(initiateRefundMock).toHaveBeenCalledTimes(1);
-      expect(PaymentRepository.atomicStatusTransition).toHaveBeenCalledWith(
-        "pay_oos",
-        "captured",
-        "refunded",
-        { gatewayPaymentId: "mih_oos_1" }
+      expect(initiateRefundMock).not.toHaveBeenCalled();
+      expect(OrderRepository.addNote).toHaveBeenCalledWith(
+        "ord_oos",
+        expect.objectContaining({
+          author: "system",
+          text: expect.stringContaining("Manual Refund Required"),
+        })
       );
       expect(res.isConfirmed).toBe(false);
       expect(res.gatewayStatus).toBe("failed");
@@ -1173,46 +1174,56 @@ describe("OrderService Payment & Reconciliation Edge Cases", () => {
 
   describe("Edge Case 12: Customer Self-Service Order Cancellation & Refund Handling", () => {
     it("cancels a confirmed pure COD order, restores stock & coupon, and charges zero refund", async () => {
-      vi.mocked(OrderRepository.findById)
-        .mockResolvedValueOnce({
-          _id: "ord_sc_cod",
-          orderNumber: "OD-SC-COD-1",
-          userId: "cust_1",
-          guestEmail: "rider@store4riders.com",
-          status: "confirmed",
-          paymentMethod: "cod",
-          items: [{ productId: "prod_1", quantity: 1 }],
-          pricing: { total: 1600, codHandlingFee: 100, couponCode: "SAVE100" },
-        } as any)
-        .mockResolvedValueOnce({
-          _id: "ord_sc_cod",
-          orderNumber: "OD-SC-COD-1",
-          userId: "cust_1",
-          status: "cancelled",
-          cancelReason: "Ordered by mistake",
-          paymentMethod: "cod",
-          items: [{ productId: "prod_1", quantity: 1 }],
-          pricing: { total: 1600, codHandlingFee: 100 },
-        } as any);
-      vi.mocked(OrderRepository.atomicStatusTransition).mockResolvedValue({
+      vi.mocked(OrderRepository.findById).mockResolvedValue({
         _id: "ord_sc_cod",
         orderNumber: "OD-SC-COD-1",
-        status: "cancelled",
+        userId: "cust_1",
+        guestEmail: "rider@store4riders.com",
+        status: "confirmed",
+        paymentMethod: "cod",
         items: [{ productId: "prod_1", quantity: 1 }],
-        pricing: { total: 1600, couponCode: "SAVE100" },
+        pricing: { total: 1600, codHandlingFee: 100, couponCode: "SAVE100" },
+      } as any);
+      vi.mocked(OrderRepository.submitCancellationRequest).mockResolvedValue({
+        _id: "ord_sc_cod",
+        orderNumber: "OD-SC-COD-1",
+        userId: "cust_1",
+        status: "confirmed",
+        paymentMethod: "cod",
+        items: [{ productId: "prod_1", quantity: 1 }],
+        pricing: { total: 1600, codHandlingFee: 100, couponCode: "SAVE100" },
+        cancellationRequest: { status: "pending", reason: "Ordered by mistake", requestedAt: new Date(), requestedBy: "cust_1" },
       } as any);
       vi.mocked(PaymentRepository.findByOrderId).mockResolvedValue(null);
 
-      const res = await OrderService.cancelOrderByCustomer("ord_sc_cod", "cust_1", "Ordered by mistake");
+      const whatsappMod = await import("../../../core/notifications/whatsapp");
+      const waSpy = vi
+        .spyOn(whatsappMod, "sendOrderCancelledWhatsAppOnce")
+        .mockResolvedValue({ sent: true, provider: "aisensy" });
+      const emailSpy = vi
+        .spyOn(OrderService, "dispatchOrderCancelledEmailOnce")
+        .mockResolvedValue(undefined);
 
-      expect(res.refundStatus).toBe("not_applicable");
-      expect(res.refundAmount).toBe(0);
-      expect(ProductRepository.incrementStock).toHaveBeenCalledWith("prod_1", undefined, 1, expect.anything());
-      expect(CouponService.decrementUsage).toHaveBeenCalledWith("SAVE100", expect.anything());
-      expect(PaymentGatewayFactory.create).not.toHaveBeenCalled();
+      try {
+        const res = await OrderService.cancelOrderByCustomer("ord_sc_cod", "cust_1", "Ordered by mistake");
+        await new Promise((r) => setImmediate(r));
+
+        expect(res.refundStatus).toBe("not_applicable");
+        expect(res.refundAmount).toBe(0);
+        expect(res.cancellationRequest.status).toBe("pending");
+        expect(res.order.status).toBe("confirmed");
+        expect(ProductRepository.incrementStock).not.toHaveBeenCalled();
+        expect(CouponService.decrementUsage).not.toHaveBeenCalled();
+        expect(PaymentGatewayFactory.create).not.toHaveBeenCalled();
+        expect(waSpy).not.toHaveBeenCalled();
+        expect(emailSpy).not.toHaveBeenCalled();
+      } finally {
+        waSpy.mockRestore();
+        emailSpy.mockRestore();
+      }
     });
 
-    it("auto-refunds online advance only for Partial COD confirmed order via PayU", async () => {
+    it("records pending cancel request on Partial COD without refund/cancel; Admin approve cancels & keeps refund manual", async () => {
       const mockGateway = {
         initiateRefund: vi.fn().mockResolvedValue({ success: true, refundId: "PAYU_REF_620" }),
       };
@@ -1227,12 +1238,15 @@ describe("OrderService Payment & Reconciliation Edge Cases", () => {
         items: [{ productId: "prod_2", quantity: 1 }],
         pricing: { total: 6200, codHandlingFee: 200, codPartialPaymentAmount: 620, codAmountToCollect: 5580 },
       } as any);
-      vi.mocked(OrderRepository.atomicStatusTransition).mockResolvedValue({
+      vi.mocked(OrderRepository.submitCancellationRequest).mockResolvedValue({
         _id: "ord_sc_pcod",
         orderNumber: "OD-SC-PCOD-1",
-        status: "cancelled",
+        status: "processing",
+        paymentMethod: "cod",
+        gatewayOrderId: "TXN_PCOD_1",
         items: [{ productId: "prod_2", quantity: 1 }],
-        pricing: { total: 6200 },
+        pricing: { total: 6200, codPartialPaymentAmount: 620 },
+        cancellationRequest: { status: "pending", reason: "Wrong helmet size", requestedAt: new Date(), requestedBy: "cust_2" },
       } as any);
       vi.mocked(PaymentRepository.findByGatewayOrderId).mockResolvedValue({
         _id: "pay_pcod_1",
@@ -1246,25 +1260,86 @@ describe("OrderService Payment & Reconciliation Edge Cases", () => {
 
       const res = await OrderService.cancelOrderByCustomer("ord_sc_pcod", "cust_2", "Wrong helmet size");
 
-      expect(res.refundStatus).toBe("auto_initiated");
-      expect(res.refundAmount).toBe(620);
-      expect(res.refundId).toBe("PAYU_REF_620");
-      expect(mockGateway.initiateRefund).toHaveBeenCalledWith(expect.objectContaining({ amount: 620 }), 620);
-      expect(PaymentRepository.addRefund).toHaveBeenCalledWith(
-        "pay_pcod_1",
-        expect.objectContaining({ refundId: "PAYU_REF_620", amount: 620 }),
-        expect.anything()
-      );
-      expect(PaymentRepository.atomicStatusTransition).toHaveBeenCalledWith(
-        "pay_pcod_1",
-        ["captured", "partially_refunded"],
-        "refunded",
-        {},
-        expect.anything()
-      );
+      expect(res.refundStatus).toBe("not_applicable");
+      expect(res.order.status).toBe("processing");
+      expect(mockGateway.initiateRefund).not.toHaveBeenCalled();
+
+      // Now Admin approves cancellation request -> cancels & notifies, refund stays MANUAL
+      const approvedPcodOrder = {
+        _id: "ord_sc_pcod",
+        orderNumber: "OD-SC-PCOD-1",
+        status: "cancelled",
+        paymentMethod: "cod",
+        gatewayOrderId: "TXN_PCOD_1",
+        items: [{ productId: "prod_2", quantity: 1 }],
+        pricing: { total: 6200, codPartialPaymentAmount: 620 },
+        cancellationRequest: { status: "approved", reason: "Wrong helmet size", requestedAt: new Date(), reviewedAt: new Date(), reviewedBy: "admin_1" },
+      };
+      vi.mocked(OrderRepository.findById)
+        .mockResolvedValueOnce({
+          _id: "ord_sc_pcod",
+          orderNumber: "OD-SC-PCOD-1",
+          userId: "cust_2",
+          status: "processing",
+          paymentMethod: "cod",
+          gatewayOrderId: "TXN_PCOD_1",
+          items: [{ productId: "prod_2", quantity: 1 }],
+          pricing: { total: 6200, codPartialPaymentAmount: 620 },
+          cancellationRequest: { status: "pending", reason: "Wrong helmet size", requestedAt: new Date(), requestedBy: "cust_2" },
+        } as any)
+        .mockResolvedValueOnce(approvedPcodOrder as any);
+      vi.mocked(OrderRepository.resolveCancellationRequest).mockResolvedValue(approvedPcodOrder as any);
+
+      const whatsappMod = await import("../../../core/notifications/whatsapp");
+      const waSpy = vi
+        .spyOn(whatsappMod, "sendOrderCancelledWhatsAppOnce")
+        .mockResolvedValue({ sent: true, provider: "aisensy" });
+      const emailSpy = vi
+        .spyOn(OrderService, "dispatchOrderCancelledEmailOnce")
+        .mockResolvedValue(undefined);
+
+      try {
+        const approved = await OrderService.adminHandleCancelRequest("ord_sc_pcod", "approve", "admin_1", "Approved pre-pack");
+        await new Promise((r) => setImmediate(r));
+        expect(approved.status).toBe("cancelled");
+        expect(mockGateway.initiateRefund).not.toHaveBeenCalled();
+        expect(ProductRepository.incrementStock).toHaveBeenCalledWith("prod_2", undefined, 1, expect.anything());
+        expect(OrderRepository.addNote).toHaveBeenCalledWith(
+          "ord_sc_pcod",
+          expect.objectContaining({
+            author: "system",
+            text: expect.stringContaining("Refund is MANUAL"),
+          })
+        );
+        // Because INR 620 is still refundable, order_cancelled WA/Email must WAIT until Admin processes refund
+        expect(waSpy).not.toHaveBeenCalled();
+        expect(emailSpy).not.toHaveBeenCalled();
+
+        // Once Admin issues refund (with targetOrderStatus: "refunded" like Admin Panel controller), notification fires
+        vi.mocked(OrderRepository.findById).mockResolvedValue(approvedPcodOrder as any);
+        vi.mocked(PaymentRepository.findByGatewayOrderId).mockResolvedValue({
+          _id: "pay_pcod_1",
+          gateway: "payu",
+          gatewayOrderId: "TXN_PCOD_1",
+          gatewayPaymentId: "MIH_PCOD_1",
+          amount: 620,
+          status: "captured",
+          refunds: [],
+        } as any);
+        await OrderService.requestRefund("ord_sc_pcod", 620, "Cancelled & refunded", {
+          restoreStock: false,
+          targetOrderStatus: "refunded",
+        });
+        await new Promise((r) => setImmediate(r));
+        expect(waSpy).toHaveBeenCalledTimes(1);
+        expect(emailSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        waSpy.mockRestore();
+        emailSpy.mockRestore();
+      }
     });
 
-    it("cancels Direct UPI order into manual refund queue and lets Admin refund without double stock restore", async () => {
+    it("lets Admin reject a pending cancellation request without changing status or sending notifications", async () => {
       vi.mocked(OrderRepository.findById).mockResolvedValue({
         _id: "ord_sc_upi",
         orderNumber: "OD-SC-UPI-1",
@@ -1274,27 +1349,40 @@ describe("OrderService Payment & Reconciliation Edge Cases", () => {
         gatewayOrderId: "UPI_1",
         items: [{ productId: "prod_3", quantity: 1 }],
         pricing: { total: 1999 },
+        cancellationRequest: { status: "pending", reason: "Changed my mind", requestedAt: new Date(), requestedBy: "cust_3" },
       } as any);
-      vi.mocked(OrderRepository.atomicStatusTransition).mockResolvedValue({
+      vi.mocked(OrderRepository.resolveCancellationRequest).mockResolvedValue({
         _id: "ord_sc_upi",
         orderNumber: "OD-SC-UPI-1",
-        status: "cancelled",
+        status: "confirmed",
+        paymentMethod: "upi",
+        gatewayOrderId: "UPI_1",
         items: [{ productId: "prod_3", quantity: 1 }],
         pricing: { total: 1999 },
-      } as any);
-      vi.mocked(PaymentRepository.findByGatewayOrderId).mockResolvedValue({
-        _id: "pay_upi_1",
-        gateway: "upi",
-        gatewayOrderId: "UPI_1",
-        amount: 1999,
-        status: "captured",
-        refunds: [],
+        cancellationRequest: { status: "rejected", reason: "Changed my mind", adminNote: "Already handed to Porter", reviewedAt: new Date(), reviewedBy: "admin_1" },
       } as any);
 
-      const cancelRes = await OrderService.cancelOrderByCustomer("ord_sc_upi", "cust_3", "Changed my mind");
-      expect(cancelRes.refundStatus).toBe("pending_manual_review");
-      expect(cancelRes.refundAmount).toBe(1999);
-      expect(PaymentRepository.addRefund).not.toHaveBeenCalled();
+      const whatsappMod = await import("../../../core/notifications/whatsapp");
+      const waSpy = vi
+        .spyOn(whatsappMod, "sendOrderCancelledWhatsAppOnce")
+        .mockResolvedValue({ sent: true, provider: "aisensy" });
+      const emailSpy = vi
+        .spyOn(OrderService, "dispatchOrderCancelledEmailOnce")
+        .mockResolvedValue(undefined);
+
+      try {
+        const rejected = await OrderService.adminHandleCancelRequest("ord_sc_upi", "reject", "admin_1", "Already handed to Porter");
+        await new Promise((r) => setImmediate(r));
+        expect(rejected.status).toBe("confirmed");
+        expect(rejected.cancellationRequest?.status).toBe("rejected");
+        expect(ProductRepository.incrementStock).not.toHaveBeenCalled();
+        expect(PaymentRepository.addRefund).not.toHaveBeenCalled();
+        expect(waSpy).not.toHaveBeenCalled();
+        expect(emailSpy).not.toHaveBeenCalled();
+      } finally {
+        waSpy.mockRestore();
+        emailSpy.mockRestore();
+      }
 
       // Now Admin resolves the refund on the cancelled order without restoring stock twice
       vi.clearAllMocks();
@@ -1448,12 +1536,8 @@ describe("OrderService Payment & Reconciliation Edge Cases", () => {
       expect(initiateRefundMock).toHaveBeenCalledTimes(1);
     });
 
-    it("prevents double refund when Customer cancelOrderByCustomer races with Admin requestRefund", async () => {
-      let resolveCustRefund!: (val: any) => void;
-      const custGatewayPromise = new Promise((resolve) => {
-        resolveCustRefund = resolve;
-      });
-      const initiateRefundMock = vi.fn().mockImplementation(() => custGatewayPromise);
+    it("prevents any auto-refund race when Customer cancelOrderByCustomer is called alongside Admin requestRefund", async () => {
+      const initiateRefundMock = vi.fn().mockResolvedValue({ success: true, refundId: "PAYU_ADMIN_REF_1" });
       vi.mocked(PaymentGatewayFactory.create).mockReturnValue({ initiateRefund: initiateRefundMock } as any);
 
       vi.mocked(OrderRepository.findById).mockResolvedValue({
@@ -1466,12 +1550,13 @@ describe("OrderService Payment & Reconciliation Edge Cases", () => {
         items: [],
         pricing: { total: 3500 },
       } as any);
-      vi.mocked(OrderRepository.atomicStatusTransition).mockResolvedValue({
+      vi.mocked(OrderRepository.submitCancellationRequest).mockResolvedValue({
         _id: "ord_race_mix_1",
         orderNumber: "OD-RACE-MIX",
-        status: "cancelled",
+        status: "confirmed",
         items: [],
         pricing: { total: 3500 },
+        cancellationRequest: { status: "pending", reason: "Mistake", requestedAt: new Date(), requestedBy: "cust_mix_1" },
       } as any);
       vi.mocked(PaymentRepository.findByGatewayOrderId).mockResolvedValue({
         _id: "pay_mix_1",
@@ -1483,14 +1568,13 @@ describe("OrderService Payment & Reconciliation Edge Cases", () => {
         refunds: [],
       } as any);
 
-      const custCancelCall = OrderService.cancelOrderByCustomer("ord_race_mix_1", "cust_mix_1", "Mistake");
-      await new Promise((r) => setTimeout(r, 15));
-      const adminRefundCall = OrderService.requestRefund("ord_race_mix_1", 3500, "Admin concurrent");
+      const custRes = await OrderService.cancelOrderByCustomer("ord_race_mix_1", "cust_mix_1", "Mistake");
+      expect(custRes.refundStatus).toBe("not_applicable");
+      expect(custRes.order.status).toBe("confirmed");
+      expect(initiateRefundMock).not.toHaveBeenCalled();
 
-      await expect(adminRefundCall).rejects.toThrow(/refund is already in progress/i);
-      resolveCustRefund({ success: true, refundId: "PAYU_MIX_REF_1" });
-      const custRes = await custCancelCall;
-      expect(custRes.refundStatus).toBe("auto_initiated");
+      const adminRes = await OrderService.requestRefund("ord_race_mix_1", 3500, "Admin manual refund");
+      expect(adminRes.success).toBe(true);
       expect(initiateRefundMock).toHaveBeenCalledTimes(1);
     });
 

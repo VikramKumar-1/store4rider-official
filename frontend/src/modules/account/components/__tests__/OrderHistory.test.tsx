@@ -140,4 +140,20 @@ describe("OrderHistory", () => {
     expect(screen.getByText("#OD-S4R-1003")).toBeInTheDocument();
     expect(screen.queryByText("#OD-S4R-1001")).not.toBeInTheDocument();
   });
+
+  it("hides Request Exchange button for delivered orders containing only non-exchangeable items", () => {
+    const orig = sampleOrders[2];
+    sampleOrders[2] = {
+      ...orig,
+      items: [{ name: "NGK Iridium Spark Plug - CPR8EAIX-9", quantity: 1, unitPrice: 750 }],
+    };
+    try {
+      mockSearchParams = new URLSearchParams("tab=delivered");
+      renderWithQuery();
+      expect(screen.getByText("#OD-S4R-1002")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /request exchange/i })).not.toBeInTheDocument();
+    } finally {
+      sampleOrders[2] = orig;
+    }
+  });
 });

@@ -168,16 +168,16 @@ describe("OrderDetails — Clean Flipkart-Style Order Detail UI", () => {
     expect(policyLink).toHaveAttribute("href", "/returns-replacements-store4riders");
   });
 
-  it("lets customer cancel a confirmed order with reason selection and refund transparency", () => {
+  it("lets customer request to cancel a confirmed order with reason selection and manual refund transparency", () => {
     mockOrderState = { ...baseShippedOrder, status: "confirmed" };
     render(<OrderDetails orderId="674000000000000000a58b62" />);
 
-    const cancelBtn = screen.getByRole("button", { name: /cancel order/i });
+    const cancelBtn = screen.getByRole("button", { name: /request to cancel/i });
     fireEvent.click(cancelBtn);
 
-    expect(screen.getByText(/Automatic Online Refund/i)).toBeInTheDocument();
-    const confirmBtn = screen.getByRole("button", { name: /confirm cancel order/i });
-    fireEvent.click(confirmBtn);
+    expect(screen.getByText(/Manual Refund Process/i)).toBeInTheDocument();
+    const confirmBtns = screen.getAllByRole("button", { name: /request to cancel/i });
+    fireEvent.click(confirmBtns[confirmBtns.length - 1]);
 
     expect(mockCancelOrderMutate).toHaveBeenCalledWith(
       {
@@ -186,6 +186,23 @@ describe("OrderDetails — Clean Flipkart-Style Order Detail UI", () => {
       },
       expect.any(Object)
     );
+  });
+
+  it("hides Request to Cancel button and shows pending banner when cancellationRequest is pending", () => {
+    mockOrderState = {
+      ...baseShippedOrder,
+      status: "confirmed",
+      cancellationRequest: {
+        status: "pending",
+        reason: "Ordered wrong size",
+        requestedAt: new Date().toISOString(),
+      },
+    };
+    render(<OrderDetails orderId="674000000000000000a58b62" />);
+
+    expect(screen.queryByRole("button", { name: /request to cancel/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/Cancellation Request Pending Review/i)).toBeInTheDocument();
+    expect(screen.getByText(/Ordered wrong size/)).toBeInTheDocument();
   });
 
   it("displays cancellation reason and automatic refund ledger summary on cancelled orders", () => {
@@ -339,5 +356,71 @@ describe("OrderDetails — Clean Flipkart-Style Order Detail UI", () => {
     rerender(<OrderDetails orderId="674000000000000000a58b62" />);
     expect(screen.getByText(/AWB_ACTIVE_NEW/)).toBeInTheDocument();
     expect(screen.queryByText(/AWB_CANCELLED_OLD/)).not.toBeInTheDocument();
+  });
+
+  it("hides Request Exchange and Exchange Item buttons for spare parts (spark plugs, sprockets, air filters) and shows Non-Exchangeable", () => {
+    mockOrderState = {
+      ...baseShippedOrder,
+      orderNumber: "OD-S4R-2612100139",
+      status: "delivered",
+      deliveredAt: new Date().toISOString(),
+      items: [
+        {
+          _id: "item-spark",
+          productId: "6af181778ce2a255f3ce729a",
+          name: "NGK Iridium Spark Plug - CPR8EAIX-9",
+          sku: "NGK-CPR8EAIX-9",
+          quantity: 1,
+          unitPrice: 750,
+          exchangeEligible: false,
+          exchangeBlockedReason:
+            "Exchange / Replacement for spare parts (sprockets, spark plugs, air filters, etc.) is not permitted.",
+        },
+      ],
+    };
+
+    render(<OrderDetails orderId="674000000000000000a58b62" />);
+    expect(screen.queryByRole("button", { name: /request exchange/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /exchange item/i })).not.toBeInTheDocument();
+    expect(screen.getByText("Non-Exchangeable")).toBeInTheDocument();
+  });
+
+  it("does not display automatic Rs. 500/299 reshipping fee while exchange QC is pending", () => {
+    mockOrderState = {
+      ...baseShippedOrder,
+      status: "return_requested",
+      exchanges: [
+        {
+          exchangeId: "ex_pending_1",
+          stage: "requested",
+          qcStatus: "pending",
+          reasonType: "Size Too Small",
+          desiredReplacement: "Size XL",
+          shippingFee: 0,
+          shippingFeeStatus: "pending",
+        },
+      ],
+    };
+
+    render(<OrderDetails orderId="674000000000000000a58b62" />);
+    expect(screen.getByText("Decided after QC")).toBeInTheDocument();
+    expect(screen.queryByText(/₹299|₹500/)).not.toBeInTheDocument();
+  });
+
+  it("shows persistent confirmation and failed banners with Back to Profile link after exchange fee payment callback", () => {
+    window.history.replaceState(null, "", "/account/orders/674000000000000000a58b62?exchangeFeePaid=true");
+    const { rerender } = render(<OrderDetails orderId="674000000000000000a58b62" />);
+
+    expect(screen.getByText("Exchange Shipping Fee Paid & Confirmed")).toBeInTheDocument();
+    const profileLinks = screen.getAllByRole("link", { name: /back to profile/i });
+    expect(profileLinks[0]).toHaveAttribute("href", "/account");
+    expect(screen.getByRole("link", { name: /my orders/i })).toHaveAttribute("href", "/account/orders");
+
+    window.history.replaceState(null, "", "/account/orders/674000000000000000a58b62?exchangeFeePaid=false");
+    rerender(<OrderDetails orderId="674000000000000000a58b62" />);
+    // Trigger effect cleanly via fresh unmount/mount with new query string
+    const { unmount } = render(<OrderDetails orderId="674000000000000000a58b62" />);
+    expect(screen.getByText("Exchange Shipping Fee Payment Failed / Cancelled")).toBeInTheDocument();
+    unmount();
   });
 });

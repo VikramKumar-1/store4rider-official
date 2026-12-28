@@ -2,7 +2,7 @@
 
 import React, { Suspense, useState, useMemo, useEffect } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
-import { formatPrice, inferExchangeProgressFromNotes, getExchangeWindowStatus, getOrderExchangesList } from "@store4riders/shared-utils";
+import { formatPrice, inferExchangeProgressFromNotes, getExchangeWindowStatus, getOrderExchangesList, isOrderItemExchangeEligible } from "@store4riders/shared-utils";
 import Link from "next/link";
 import CdnImage from "@/components/ui/CdnImage";
 import { 
@@ -356,7 +356,7 @@ function OrderHistoryInner() {
               year: "numeric"
             });
             const isDelivered = (order.status || "").toLowerCase() === "delivered";
-            const inferredEx = inferExchangeProgressFromNotes(order.notes, order.status);
+            const inferredEx = inferExchangeProgressFromNotes(order.notes, order.status, 0);
             const exStage = order.exchangeDetails?.stage || inferredEx.stage;
             const effectiveExQc = order.exchangeDetails?.qcStatus || inferredEx.qcStatus;
             const effectiveExFee =
@@ -393,9 +393,18 @@ function OrderHistoryInner() {
                   </div>
 
                   {/* Status Badge */}
-                  <div className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[10px] sm:text-[11px] font-bold rounded-md border ${statusConfig.color}`}>
-                    {statusConfig.icon}
-                    <span>{statusConfig.text}</span>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {order.cancellationRequest?.status === "pending" &&
+                      !["cancelled", "refunded"].includes((order.status || "").toLowerCase()) && (
+                      <div className="inline-flex items-center gap-1 px-2 py-1 text-[10px] sm:text-[11px] font-bold rounded-md border bg-red-50 text-red-700 border-red-200">
+                        <Clock className="w-3 h-3 text-red-600 shrink-0" />
+                        <span>Cancel Req Pending</span>
+                      </div>
+                    )}
+                    <div className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[10px] sm:text-[11px] font-bold rounded-md border ${statusConfig.color}`}>
+                      {statusConfig.icon}
+                      <span>{statusConfig.text}</span>
+                    </div>
                   </div>
                 </div>
 
@@ -553,6 +562,12 @@ function OrderHistoryInner() {
                                 <span>Window Closed ({configuredDays}d)</span>
                               </span>
                             ) : null;
+                          }
+                          const hasExchangeableItem =
+                            Array.isArray(order.items) &&
+                            order.items.some((item: any) => isOrderItemExchangeEligible(item));
+                          if (!hasExchangeableItem) {
+                            return null;
                           }
                           return (
                             <button

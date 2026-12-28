@@ -85,7 +85,7 @@ export function CancelOrderModal({
       onClose={() => {
         if (!cancelOrderMutation.isPending) onClose();
       }}
-      title={`Cancel Order #${order.orderNumber || String(order._id || order.id).slice(-8).toUpperCase()}`}
+      title={`Request to Cancel — Order #${order.orderNumber || String(order._id || order.id).slice(-8).toUpperCase()}`}
       maxWidth="max-w-lg"
       zIndex="z-[80]"
     >
@@ -96,9 +96,9 @@ export function CancelOrderModal({
             <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 flex items-start gap-2.5">
               <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
               <div className="space-y-1">
-                <p className="font-bold">Manual UPI Refund (24–48 Hours)</p>
+                <p className="font-bold">Manual UPI Refund (If Approved)</p>
                 <p className="text-amber-900 leading-relaxed">
-                  You paid <strong>{formatPrice(paidOnlineAmount)}</strong> via Direct UPI. Once cancelled, our support team will refund it directly to your UPI source within 24–48 hours.
+                  You paid <strong>{formatPrice(paidOnlineAmount)}</strong> via Direct UPI. Once our team approves your cancellation request, our support team will process your refund manually within 24–48 hours.
                 </p>
               </div>
             </div>
@@ -106,12 +106,12 @@ export function CancelOrderModal({
             <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-950 flex items-start gap-2.5">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
               <div className="space-y-1">
-                <p className="font-bold">Automatic Online Refund ({formatPrice(paidOnlineAmount)})</p>
+                <p className="font-bold">Manual Refund Process ({formatPrice(paidOnlineAmount)})</p>
                 <p className="text-emerald-900 leading-relaxed">
                   {isCod
                     ? `Your COD advance of ${formatPrice(paidOnlineAmount)}`
                     : `Your online payment of ${formatPrice(paidOnlineAmount)}`}{" "}
-                  will be refunded automatically via <strong>{gatewayLabel}</strong> to your original source in 1–5 business days per RBI guidelines.
+                  will <strong>not</strong> be refunded automatically. Once our team reviews and approves your request, refunds are processed manually via <strong>{gatewayLabel}</strong> (typically 1–5 business days per RBI guidelines after initiation).
                 </p>
               </div>
             </div>
@@ -186,7 +186,7 @@ export function CancelOrderModal({
 
         <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-600 flex items-center gap-2">
           <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-          <span>Cancellation is immediate and cannot be undone once confirmed.</span>
+          <span>Submitting a request does not immediately cancel your order or trigger any refund. Our team will approve or reject your request shortly.</span>
         </div>
 
         <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
@@ -204,7 +204,7 @@ export function CancelOrderModal({
             className="min-h-[40px] px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold uppercase tracking-wider transition-colors inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <XCircle className="w-3.5 h-3.5" />
-            <span>{cancelOrderMutation.isPending ? "Cancelling..." : "Confirm Cancel Order"}</span>
+            <span>{cancelOrderMutation.isPending ? "Submitting..." : "Request to Cancel"}</span>
           </button>
         </div>
       </form>

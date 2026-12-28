@@ -7,7 +7,25 @@ import {
   IExchangeDetails,
   IExchangeItem,
   IOrderEdgistifySync,
+  ICancellationRequest,
 } from "@store4riders/shared-types";
+
+const cancellationRequestSchema = new Schema<ICancellationRequest>(
+  {
+    status: {
+      type: String,
+      enum: ["pending", "approved", "rejected"],
+      required: true,
+    },
+    reason: { type: String, required: true },
+    requestedAt: { type: Date, required: true, default: Date.now },
+    requestedBy: { type: String },
+    reviewedAt: { type: Date },
+    reviewedBy: { type: String },
+    adminNote: { type: String },
+  },
+  { _id: false }
+);
 
 const orderItemSchema = new Schema<IOrderItem>({
   productId: { type: String, required: true },
@@ -265,6 +283,7 @@ const orderSchema = new Schema<IOrder>(
     cancelReason: { type: String },
     cancelledAt: { type: Date },
     cancelledBy: { type: String },
+    cancellationRequest: { type: cancellationRequestSchema, required: false },
     status: { type: String, required: true, default: "pending_payment" },
     items: [orderItemSchema],
     pricing: { type: pricingSchema, required: true },
@@ -330,6 +349,7 @@ orderSchema.index({ createdAt: -1 });
 orderSchema.index({ status: 1, createdAt: -1 });
 orderSchema.index({ status: 1, deliveredAt: -1 });
 orderSchema.index({ "exchangeDetails.stage": 1 });
+orderSchema.index({ "cancellationRequest.status": 1, createdAt: -1 });
 orderSchema.index({ paymentMethod: 1 });
 orderSchema.index({ "shippingAddress.phone": 1 });
 orderSchema.index({ "shippingAddress.fullName": 1 });
@@ -440,6 +460,9 @@ if ((cachedOrderModel as any)?.schema && typeof (cachedOrderModel as any).schema
   }
   if (!cachedSchema.path("cancelledBy")) {
     cachedSchema.add({ cancelledBy: { type: String } });
+  }
+  if (!cachedSchema.path("cancellationRequest")) {
+    cachedSchema.add({ cancellationRequest: { type: cancellationRequestSchema, required: false } });
   }
   if (!cachedSchema.path("edgistify")) {
     cachedSchema.add({ edgistify: { type: edgistifySyncSchema, required: false } });

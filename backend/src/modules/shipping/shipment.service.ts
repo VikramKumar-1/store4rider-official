@@ -386,6 +386,13 @@ export class ShipmentService {
       );
     }
 
+    if (order?.cancellationRequest?.status === "pending") {
+      throw new AppError(
+        `Cannot dispatch order #${order.orderNumber} while a customer cancellation request is pending review. Please approve or reject the cancellation request first.`,
+        409
+      );
+    }
+
     const orderIdStr = String(order._id || order.id || "");
     if (!orderIdStr) return;
 
@@ -993,6 +1000,23 @@ export class ShipmentService {
 
     this.notifyWhatsAppDispatchAndInvoice(order, { courierName, awb, trackingUrl });
     this.notifySnapmintTrackingIfEligible(shipment, order);
+
+    try {
+      const { adminEventHub } = await import("../../core/events/adminEventHub");
+      adminEventHub.publish("SHIPMENT_CREATED", {
+        orderId: String(order._id),
+        orderNumber: order.orderNumber,
+        shipmentId: String(shipment._id),
+        awb,
+        courierName,
+        status: shipment.status,
+      });
+      adminEventHub.publish("ORDER_STATUS_CHANGED", {
+        orderId: String(order._id),
+        orderNumber: order.orderNumber,
+        status: "shipped",
+      });
+    } catch {}
 
     return {
       success: true,

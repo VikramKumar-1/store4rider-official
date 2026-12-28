@@ -465,14 +465,46 @@ export const OrderFulfillmentPanel: React.FC<OrderFulfillmentPanelProps> = ({ or
           ) : (
             /* CLEAN FULFILLMENT FORM */
             <>
-              {/* Warning if payment is unsettled */}
+              {/* Warning if customer cancellation request is pending */}
+              {(order as any).cancellationRequest?.status === "pending" && !isCancelled && !isRefunded && (
+                <div className="p-3.5 bg-red-50 border-2 border-red-300 rounded-xl text-xs text-red-900 space-y-1.5">
+                  <div className="font-black uppercase tracking-wider flex items-center gap-1.5 text-red-900">
+                    <span>🛑 HOLD — Cancellation Request Pending</span>
+                  </div>
+                  <p>
+                    Customer requested cancellation
+                    {(order as any).cancellationRequest?.reason
+                      ? `: "${(order as any).cancellationRequest.reason}"`
+                      : ""}
+                    . Do <strong>not</strong> pack or dispatch until Admin approves or rejects this request.
+                  </p>
+                  <Link
+                    href={`/admin/orders/${orderId}`}
+                    className="inline-block px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold uppercase tracking-wider"
+                  >
+                    Open Order to Review Request
+                  </Link>
+                </div>
+              )}
+
+              {/* Warning if payment is unsettled or order cancelled */}
               {isUnsettled && (
                 <div className="p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800 space-y-1">
                   <div className="font-bold flex items-center gap-1.5 text-red-900">
-                    <span>⚠️ Payment Not Verified</span>
+                    <span>
+                      {isCancelled
+                        ? "⛔ Order Cancelled — Do Not Dispatch"
+                        : isRefunded
+                        ? "⛔ Order Refunded — Do Not Dispatch"
+                        : "⚠️ Payment Not Verified"}
+                    </span>
                   </div>
                   <p>
-                    {isPaymentFailed
+                    {isCancelled
+                      ? `This order has been cancelled${(order as any).cancelReason ? ` (Reason: ${(order as any).cancelReason})` : ""}. Do not pack or dispatch this order.`
+                      : isRefunded
+                      ? "This order has been refunded/returned. Do not pack or dispatch this order."
+                      : isPaymentFailed
                       ? "The payment transaction for this order failed. Do not pack or dispatch this order."
                       : "Payment is pending at the gateway. Wait until funds are confirmed before dispatching."}
                   </p>

@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { parseExchangeNote, buildWhatsAppExchangeFeeMessage, getExchangeWindowStatus } from "@store4riders/shared-utils";
+import {
+  parseExchangeNote,
+  buildWhatsAppExchangeFeeMessage,
+  getExchangeWindowStatus,
+  getOrderItemExchangeEligibility,
+  isOrderItemExchangeEligible,
+} from "@store4riders/shared-utils";
 import { resolveOrderExchangeState } from "../ExchangeWorkflowModals";
 
 describe("Exchange Utilities & Admin State Resolution", () => {
@@ -110,5 +116,94 @@ describe("Exchange Utilities & Admin State Resolution", () => {
     expect(getExchangeWindowStatus(threeDaysAgo, 2, now)).toMatchObject({ allowed: false, reason: "expired", windowDays: 2 });
     expect(getExchangeWindowStatus(tenDaysAgo, 15, now)).toMatchObject({ allowed: true, windowDays: 15 });
     expect(getExchangeWindowStatus(threeDaysAgo, 0, now)).toMatchObject({ allowed: false, reason: "disabled", windowDays: 0 });
+  });
+
+  it("blocks spares, hygiene, sale/clearance, decals, and helmet accessories without false-blocking real helmets or jackets", () => {
+    // Spares
+    expect(
+      getOrderItemExchangeEligibility({ name: "NGK Iridium Spark Plug - CPR8EAIX-9" }).eligible
+    ).toBe(false);
+    expect(
+      getOrderItemExchangeEligibility({ name: "Rolon Chain Sprocket Kit - Duke 390" }).eligible
+    ).toBe(false);
+    expect(
+      getOrderItemExchangeEligibility({ name: "K&N Bike Air Filter" }).eligible
+    ).toBe(false);
+    expect(
+      getOrderItemExchangeEligibility({ name: "Hiflofiltro HF155 Oil Filter" }).eligible
+    ).toBe(false);
+    expect(
+      getOrderItemExchangeEligibility({ name: "EBC Sintered Brake Pads" }).eligible
+    ).toBe(false);
+
+    // Hygiene
+    expect(
+      getOrderItemExchangeEligibility({ name: "Rynox Vaporshell Balaclava" }).eligible
+    ).toBe(false);
+    expect(
+      getOrderItemExchangeEligibility({ name: "Thermal Base Layer Top" }).eligible
+    ).toBe(false);
+    expect(
+      getOrderItemExchangeEligibility({ name: "Riding Undergarments" }).eligible
+    ).toBe(false);
+
+    // Sale / Final Clearance (via category, tag, attribute, or name)
+    expect(
+      getOrderItemExchangeEligibility(
+        { name: "Axor Apex Helmet" },
+        { name: "Axor Apex Helmet", categorySlugs: ["helmets", "final-clearance"] }
+      ).eligible
+    ).toBe(false);
+    expect(
+      getOrderItemExchangeEligibility(
+        { name: "Riding Jacket" },
+        { name: "Riding Jacket", tags: ["Sale"] }
+      ).eligible
+    ).toBe(false);
+    expect(
+      getOrderItemExchangeEligibility({ name: "Final Clearance Touring Gloves" }).eligible
+    ).toBe(false);
+
+    // Decals, stickers, keychains, T-shirts, hoodies, replacement visors
+    expect(getOrderItemExchangeEligibility({ name: "Customized Rim Decal Kit" }).eligible).toBe(false);
+    expect(getOrderItemExchangeEligibility({ name: "Helmet Stickers Pack" }).eligible).toBe(false);
+    expect(getOrderItemExchangeEligibility({ name: "Moto Keychain" }).eligible).toBe(false);
+    expect(getOrderItemExchangeEligibility({ name: "Rider Cotton T-Shirt" }).eligible).toBe(false);
+    expect(getOrderItemExchangeEligibility({ name: "Store4Riders Hoodie" }).eligible).toBe(false);
+    expect(getOrderItemExchangeEligibility({ name: "Axor Apex Replacement Visor Smoked" }).eligible).toBe(false);
+    expect(getOrderItemExchangeEligibility({ name: "Axor Apex Helmet Visor - Iridium" }).eligible).toBe(false);
+    expect(getOrderItemExchangeEligibility({ name: "Helmet Chin Curtain" }).eligible).toBe(false);
+    expect(getOrderItemExchangeEligibility({ name: "Helmet Nose Guard" }).eligible).toBe(false);
+    expect(getOrderItemExchangeEligibility({ name: "Visor Ratchet Mechanism" }).eligible).toBe(false);
+
+    // Actual riding gear MUST stay eligible!
+    expect(
+      getOrderItemExchangeEligibility(
+        { name: "Axor Apex Dual Visor Full Face Helmet (Ratchet Buckle)" },
+        { name: "Axor Apex Dual Visor Full Face Helmet", categorySlugs: ["full-face-helmets", "helmets"] }
+      ).eligible
+    ).toBe(true);
+    expect(
+      getOrderItemExchangeEligibility(
+        { name: "Rynox Air GT 4 Riding Jacket" },
+        { name: "Rynox Air GT 4 Riding Jacket", categorySlugs: ["riding-jackets"], basePrice: 8000, specialPrice: 7200 }
+      ).eligible
+    ).toBe(true);
+    expect(
+      getOrderItemExchangeEligibility(
+        { name: "Viaterra Grid Gloves" },
+        { name: "Viaterra Grid Gloves", categorySlugs: ["riding-gloves"] }
+      ).eligible
+    ).toBe(true);
+    expect(
+      getOrderItemExchangeEligibility(
+        { name: "Alpinestars SMX-6 v2 Boots" },
+        { name: "Alpinestars SMX-6 v2 Boots", categorySlugs: ["riding-boots"] }
+      ).eligible
+    ).toBe(true);
+
+    // Backend-computed flag takes precedence in UI helper
+    expect(isOrderItemExchangeEligible({ name: "Custom Item", exchangeEligible: false })).toBe(false);
+    expect(isOrderItemExchangeEligible({ name: "Spark Plug", exchangeEligible: true })).toBe(true);
   });
 });

@@ -7,6 +7,8 @@ export interface IOrderCounts {
   activeCount: number;
   failedCount: number;
   exchangeCount: number;
+  cancelRequestCount?: number;
+  cancelledCount?: number;
   prepaidCount: number;
   codCount: number;
   earliestOrderDate?: string | null;
@@ -150,6 +152,47 @@ export function useAdminRefundOrder() {
     },
     onError: (error: any) => {
       toast.error(error?.response?.data?.error || error?.response?.data?.message || "Refund initiation failed");
+    },
+  });
+}
+
+export function useAdminHandleCancelRequest() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      orderId,
+      action,
+      adminNote,
+    }: {
+      orderId: string;
+      action: "approve" | "reject";
+      adminNote?: string;
+    }) => {
+      const response = await apiClient.put(`/orders/admin/${orderId}/cancel-request`, {
+        action,
+        ...(adminNote?.trim() ? { adminNote: adminNote.trim() } : {}),
+      });
+      return response.data.data as IOrder;
+    },
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-order", variables.orderId] });
+      queryClient.invalidateQueries({ queryKey: ["admin-orders-counts"] });
+      queryClient.invalidateQueries({ queryKey: ["order", variables.orderId] });
+      queryClient.invalidateQueries({ queryKey: ["orders"] });
+      queryClient.invalidateQueries({ queryKey: ["shipments", "order", variables.orderId] });
+      toast.success(
+        variables.action === "approve"
+          ? "Cancellation approved. Process any refund manually via Issue Refund."
+          : "Cancellation request rejected."
+      );
+    },
+    onError: (error: any) => {
+      toast.error(
+        error?.response?.data?.error ||
+          error?.response?.data?.message ||
+          "Failed to process cancellation request"
+      );
     },
   });
 }
@@ -525,5 +568,49 @@ export function useAdminEditOrderItems() {
           "Failed to update order items"
       );
     },
+  });
+}
+
+export interface AdminRefundLogItem {
+  paymentId: string;
+  orderId: string;
+  orderNumber: string;
+  orderStatus: string;
+  customerName: string;
+  customerEmail: string;
+  customerPhone: string;
+  gateway: string;
+  paymentMethod: string;
+  paymentStatus: string;
+  paymentAmount: number;
+  gatewayOrderId: string;
+  gatewayPaymentId: string;
+  refundId: string;
+  amount: number;
+  reason: string;
+  status: string;
+  createdAt: string;
+}
+
+export function useAdminRefunds(params: {
+  page: number;
+  limit: number;
+  search?: string;
+  gateway?: string;
+  status?: string;
+}) {
+  return useQuery<{
+    items: AdminRefundLogItem[];
+    totalCount: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  }>({
+    queryKey: ["admin-refunds", params],
+    queryFn: async () => {
+      const response = await apiClient.get("/orders/admin/refunds", { params });
+      return response.data.data;
+    },
+    staleTime: 15000,
   });
 }

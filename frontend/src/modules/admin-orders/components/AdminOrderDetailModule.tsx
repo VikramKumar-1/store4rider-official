@@ -13,6 +13,7 @@ import {
   useAdminUpdateOrderStatus, 
   useAdminAddOrderNote, 
   useAdminRefundOrder,
+  useAdminHandleCancelRequest,
   useAdminHandleReturn, 
   useAdminCompleteExchange,
   useAdminDeleteOrder,
@@ -204,6 +205,7 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
   const updateStatusMutation = useAdminUpdateOrderStatus();
   const addNoteMutation = useAdminAddOrderNote();
   const refundOrderMutation = useAdminRefundOrder();
+  const handleCancelRequestMutation = useAdminHandleCancelRequest();
   const handleReturnMutation = useAdminHandleReturn();
   const completeExchangeMutation = useAdminCompleteExchange();
   const generateInvoiceMutation = useGenerateInvoice();
@@ -228,6 +230,8 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
   const [noteText, setNoteText] = useState("");
   const [returnNote, setReturnNote] = useState("");
   const [isRefundModalOpen, setIsRefundModalOpen] = useState(false);
+  const [cancelReqModalAction, setCancelReqModalAction] = useState<"approve" | "reject" | null>(null);
+  const [cancelReqAdminNote, setCancelReqAdminNote] = useState("");
   const [isEditItemsModalOpen, setIsEditItemsModalOpen] = useState(false);
   const [refundAmountInput, setRefundAmountInput] = useState("");
   const [refundReason, setRefundReason] = useState("");
@@ -318,6 +322,16 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
       (paymentSummary.amount || 0) > 0
   );
   const canAdminIssueRefund = Boolean(isAdminOrSuperAdmin && (paymentSummary?.refundableAmount || 0) > 0);
+  const canHandleCancelRequest = Boolean(
+    isAdminOrSuperAdmin || isCustomerCare || userRole === "order_manager"
+  );
+  const cancelRequest = (order as any).cancellationRequest;
+  const hasPendingCancelRequest = Boolean(
+    cancelRequest?.status === "pending" && !isCancelled && !isRefunded
+  );
+  const hasRejectedCancelRequest = Boolean(
+    cancelRequest?.status === "rejected" && !isCancelled && !isRefunded
+  );
   const hasBlockingShipment = Boolean(
     latestShipment &&
       !["CANCELLED", "FAILED", "RETURNED"].includes(String(latestShipment.status || "").toUpperCase()) &&
@@ -586,6 +600,75 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
         </div>
       )}
 
+      {hasPendingCancelRequest && (
+        <div className="bg-red-50 border-2 border-red-300 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3 min-w-0">
+            <ExclamationTriangleIcon className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+            <div className="space-y-1 min-w-0">
+              <div className="text-xs font-black uppercase tracking-wider text-red-900">
+                Customer Cancellation Request — Pending Approval
+              </div>
+              <p className="text-xs text-red-800">
+                Reason: <span className="font-bold">{cancelRequest?.reason}</span>
+              </p>
+              {cancelRequest?.requestedAt && (
+                <p className="text-[11px] text-red-700/80">
+                  Requested on {formatISTDateTime(cancelRequest.requestedAt)}
+                </p>
+              )}
+              {(paymentSummary?.refundableAmount || 0) > 0 ? (
+                <p className="text-[11px] text-amber-900 bg-amber-100/80 border border-amber-200 rounded px-2 py-1 font-semibold inline-block mt-1">
+                  Approving cancels the order, restores stock & sends cancellation message. Refund of{" "}
+                  {formatPrice(paymentSummary?.refundableAmount || 0)} ({(paymentSummary?.gateway || "gateway").toUpperCase()}) is MANUAL via Issue Refund.
+                </p>
+              ) : (
+                <p className="text-[11px] text-red-800/90 font-medium">
+                  Approving cancels the order, restores stock, and sends the cancellation notification. All refunds remain manual.
+                </p>
+              )}
+            </div>
+          </div>
+          {canHandleCancelRequest && (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={handleCancelRequestMutation.isPending}
+                onClick={() => {
+                  setCancelReqAdminNote("");
+                  setCancelReqModalAction("reject");
+                }}
+                className="px-3.5 py-2 bg-white hover:bg-neutral-100 border border-neutral-300 disabled:opacity-50 text-neutral-800 text-xs font-bold uppercase tracking-wider rounded-lg transition-colors cursor-pointer"
+              >
+                Reject Request
+              </button>
+              <button
+                type="button"
+                disabled={handleCancelRequestMutation.isPending}
+                onClick={() => {
+                  setCancelReqAdminNote("");
+                  setCancelReqModalAction("approve");
+                }}
+                className="px-3.5 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-bold uppercase tracking-wider rounded-lg transition-colors cursor-pointer"
+              >
+                Approve &amp; Cancel Order
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {hasRejectedCancelRequest && (
+        <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 flex items-start gap-2.5 text-xs text-slate-700">
+          <XCircleIcon className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
+          <div>
+            <span className="font-bold text-slate-900">Cancellation Request Rejected</span>
+            {cancelRequest?.reviewedAt ? ` on ${formatISTDateTime(cancelRequest.reviewedAt)}` : ""}
+            {cancelRequest?.adminNote ? ` — Note: ${cancelRequest.adminNote}` : ""}
+            {cancelRequest?.reason ? ` (Customer reason: "${cancelRequest.reason}")` : ""}
+          </div>
+        </div>
+      )}
+
       {order.status === "cancelled" && (
         <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-3">
@@ -593,7 +676,9 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
             <div className="space-y-1">
               <div className="text-xs font-bold uppercase tracking-wider text-neutral-900">
                 Order Cancelled
-                {(order as any).cancelledBy
+                {(order as any).cancellationRequest?.status === "approved"
+                  ? " (Cancel Request Approved)"
+                  : (order as any).cancelledBy
                   ? ` (${(order as any).cancelledBy === "customer" ? "Requested by Customer" : "By Staff"})`
                   : ""}
               </div>
@@ -2143,7 +2228,7 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
           {(["return_requested", "return_approved", "return_picked", "returned"].includes(order.status) ||
             Boolean((order as any).exchangeDetails?.stage) ||
             getOrderExchangesList(order).length > 0) && (() => {
-            const defaultExFee = typeof publicSettings?.exchangeShippingFee === "number" ? publicSettings.exchangeShippingFee : 299;
+            const defaultExFee = 0;
             const exchangesList = getOrderExchangesList(order);
             const entriesToRender = exchangesList.length > 0 ? exchangesList : [undefined];
 
@@ -2233,18 +2318,30 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                             </span>
                           </div>
                           <div className="flex justify-between">
-                            <span className="text-neutral-500">2-Way Shipping Fee (₹{exState.feeAmount}):</span>
+                            <span className="text-neutral-500">
+                              {exState.feeAmount > 0
+                                ? `2-Way Shipping Fee (₹${exState.feeAmount}):`
+                                : "2-Way Shipping Fee:"}
+                            </span>
                             <span className={`font-bold uppercase ${
                               exState.feeStatus === "paid_online" || exState.feeStatus === "paid_manual"
                                 ? "text-emerald-700"
                                 : exState.feeStatus === "cod_on_replacement"
                                 ? "text-blue-700"
-                                : "text-amber-800"
+                                : exState.feeStatus === "waived"
+                                ? "text-neutral-600"
+                                : exState.qcStatus === "passed" && exState.feeAmount > 0
+                                ? "text-amber-800"
+                                : "text-neutral-500"
                             }`}>
                               {exState.feeStatus === "paid_online"
                                 ? `PAID ONLINE (${(exState.feePaymentMethod || "GATEWAY").toUpperCase()})`
                                 : exState.feeStatus === "pending"
-                                ? "AWAITING ONLINE PAY"
+                                ? exState.qcStatus === "passed" && exState.feeAmount > 0
+                                  ? "AWAITING ONLINE PAY"
+                                  : exState.feeAmount > 0
+                                  ? "PENDING QC (NOT DUE YET)"
+                                  : "DECIDED AFTER QC"
                                 : exState.feeStatus.replace(/_/g, " ")}
                             </span>
                           </div>
@@ -2481,6 +2578,131 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
         activeModal={activeExchangeModal}
         onClose={() => setActiveExchangeModal(null)}
       />
+
+      {mounted && cancelReqModalAction && typeof document !== "undefined" && createPortal(
+        <div
+          className="fixed inset-0 z-[120] bg-slate-900/75 flex items-center justify-center p-4"
+          onClick={() => !handleCancelRequestMutation.isPending && setCancelReqModalAction(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cancel-req-modal-title"
+            className="w-full max-w-md bg-white rounded-xl shadow-2xl border border-neutral-200 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-neutral-200 flex items-center justify-between bg-neutral-50">
+              <div>
+                <h3 id="cancel-req-modal-title" className="text-sm font-black uppercase text-neutral-900">
+                  {cancelReqModalAction === "approve"
+                    ? "Approve Cancellation Request"
+                    : "Reject Cancellation Request"}
+                </h3>
+                <p className="text-[11px] text-neutral-500 mt-0.5">
+                  Order #{order.orderNumber}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={handleCancelRequestMutation.isPending}
+                onClick={() => setCancelReqModalAction(null)}
+                className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-700 hover:bg-neutral-200/70 transition-colors"
+                aria-label="Close dialog"
+              >
+                <XMarkIcon className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!cancelReqModalAction || handleCancelRequestMutation.isPending) return;
+                handleCancelRequestMutation.mutate(
+                  {
+                    orderId,
+                    action: cancelReqModalAction,
+                    adminNote: cancelReqAdminNote.trim() || undefined,
+                  },
+                  {
+                    onSuccess: () => {
+                      setCancelReqModalAction(null);
+                      setCancelReqAdminNote("");
+                    },
+                  }
+                );
+              }}
+              className="p-5 space-y-4"
+            >
+              <div className="p-3 rounded-lg bg-neutral-50 border border-neutral-200 text-xs text-neutral-700">
+                <span className="font-bold text-neutral-900 block mb-0.5">Customer Reason:</span>
+                <span>{cancelRequest?.reason || "—"}</span>
+              </div>
+
+              {cancelReqModalAction === "approve" ? (
+                <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-1">
+                  <p className="font-bold">Manual Refund Policy:</p>
+                  <p>
+                    Approving will mark this order <strong>Cancelled</strong>, restore stock &amp; coupon usage, cancel any un-dispatched shipment, and send the cancellation Email &amp; WhatsApp.{" "}
+                    {(paymentSummary?.refundableAmount || 0) > 0
+                      ? `NO automatic refund will be sent — process ${formatPrice(paymentSummary?.refundableAmount || 0)} manually using "Issue Refund".`
+                      : "No automatic refund will be triggered."}
+                  </p>
+                </div>
+              ) : (
+                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700">
+                  Rejecting keeps the order active in its current status (<strong>{getStatusLabel(order.status)}</strong>). No cancellation message or refund will be sent.
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="cancel-req-admin-note" className="text-xs font-bold uppercase text-neutral-700 block mb-1">
+                  {cancelReqModalAction === "reject" ? "Reason / Note for Rejecting (Shown to Customer)" : "Internal Note (Optional)"}
+                </label>
+                <textarea
+                  id="cancel-req-admin-note"
+                  rows={2}
+                  maxLength={500}
+                  value={cancelReqAdminNote}
+                  onChange={(e) => setCancelReqAdminNote(e.target.value)}
+                  placeholder={
+                    cancelReqModalAction === "reject"
+                      ? "e.g., Order already dispatched via Porter / handed over to courier"
+                      : "e.g., Verified not yet packed, approved for cancellation"
+                  }
+                  className="w-full px-3 py-2 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:border-brand"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-neutral-100">
+                <button
+                  type="button"
+                  disabled={handleCancelRequestMutation.isPending}
+                  onClick={() => setCancelReqModalAction(null)}
+                  className="px-4 py-2 text-xs font-bold uppercase text-neutral-600 hover:bg-neutral-100 rounded-lg transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={handleCancelRequestMutation.isPending}
+                  className={`px-4 py-2 text-white text-xs font-bold uppercase tracking-wider rounded-lg transition-colors cursor-pointer disabled:opacity-50 ${
+                    cancelReqModalAction === "approve"
+                      ? "bg-red-600 hover:bg-red-700"
+                      : "bg-slate-900 hover:bg-black"
+                  }`}
+                >
+                  {handleCancelRequestMutation.isPending
+                    ? "Processing..."
+                    : cancelReqModalAction === "approve"
+                    ? "Approve & Cancel Order"
+                    : "Confirm Reject Request"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>,
+        document.body
+      )}
 
       {mounted && isRefundModalOpen && paymentSummary && typeof document !== "undefined" && createPortal(
         <div

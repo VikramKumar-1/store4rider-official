@@ -376,3 +376,327 @@ export function findExchangeForOrderItem(order: any, orderItem: any): any | unde
 
   return list.find((ex) => doesExchangeCoverOrderItem(ex, orderItem));
 }
+
+export type ExchangeBlockCategory =
+  | "override"
+  | "spares"
+  | "hygiene"
+  | "sale_clearance"
+  | "policy_excluded";
+
+export interface ExchangeEligibilityResult {
+  eligible: boolean;
+  category?: ExchangeBlockCategory;
+  reason?: string;
+}
+
+const SPARE_PART_SLUGS = new Set([
+  "spare-parts",
+  "spares",
+  "performance-parts",
+  "chain-sprocket-kits",
+  "chain-sprockets",
+  "sprockets",
+  "sprocket",
+  "spark-plugs",
+  "spark-plug",
+  "air-filters",
+  "air-filter",
+  "oil-filters",
+  "oil-filter",
+  "brake-pads",
+  "brake-pad",
+  "engine-oil",
+  "oils-lubes",
+  "lubes",
+  "chain-lube",
+  "chain-cleaner",
+  "clutches",
+  "bearings",
+  "cables",
+  "gaskets",
+  "fork-seals",
+  "oil-seals",
+  "relays",
+  "fuses",
+  "batteries",
+  "filters",
+]);
+
+const HYGIENE_SLUGS = new Set([
+  "balaclavas",
+  "balaclava",
+  "base-layers",
+  "base-layer",
+  "undergarments",
+  "undergarment",
+  "thermal-wear",
+  "inner-wear",
+  "innerwear",
+  "compression-wear",
+  "socks",
+  "neck-warmers",
+  "neck-gaiters",
+  "face-masks",
+  "bandanas",
+  "buffs",
+]);
+
+const POLICY_EXCLUDED_SLUGS = new Set([
+  "decals",
+  "decal",
+  "customized-decals",
+  "custom-decals",
+  "stickers",
+  "sticker",
+  "keychains",
+  "keychain",
+  "key-chains",
+  "badges",
+  "badge",
+  "visors",
+  "helmet-visors",
+  "helmet-accessories",
+  "pinlock",
+  "pinlock-inserts",
+  "ratchets",
+  "chin-curtains",
+  "nose-guards",
+  "t-shirts",
+  "tshirts",
+  "t-shirt",
+  "hoodies",
+  "hoodie",
+]);
+
+const HELMET_PRIMARY_SLUGS = new Set([
+  "helmets",
+  "motorcycle-helmets",
+  "full-face-helmets",
+  "open-face-helmets",
+  "modular-helmets",
+  "flip-up-helmets",
+  "off-road-helmets",
+  "motocross-helmets",
+  "adventure-helmets",
+  "dual-sport-helmets",
+  "half-face-helmets",
+  "kids-helmets",
+  "bluetooth-helmets",
+  "race-helmets",
+  "carbon-helmets",
+]);
+
+const SALE_CLEARANCE_TOKEN_RE =
+  /(?:^|[\s,/_-])(?:sale|clearance|final[-_\s]*clearance|final[-_\s]*sale|stock[-_\s]*clearance|clearance[-_\s]*sale|end[-_\s]*of[-_\s]*season[-_\s]*sale|mega[-_\s]*sale|flash[-_\s]*sale|special[-_\s]*offers?|offers?|deals?)(?:$|[\s,/_-])/;
+
+const SPARE_NAME_RE =
+  /\b(?:spark\s*plugs?|sprockets?|chain\s*(?:&|and|\/|-|\s)\s*sprockets?|air\s*filters?|oil\s*filters?|brake\s*pads?|spare\s*parts?|clutch\s*(?:plates?|cables?|levers?|kits?)|(?:accelerator|throttle|brake)\s*cables?|fork\s*seals?|oil\s*seals?|wheel\s*bearings?|gaskets?)\b/i;
+
+const HYGIENE_NAME_RE =
+  /\b(?:balaclavas?|base[-_\s]?layers?|undergarments?|inner\s*(?:wear|gloves?|liners?)|thermal\s*(?:wear|tops?|bottoms?|pants?|shirts?|sets?|inners?)|compression\s*(?:wear|tops?|bottoms?|tights?|shorts?|shirts?|pants?)|boxers?|briefs?|socks?|neck\s*(?:warmers?|gaiters?)|face\s*masks?|bandanas?)\b/i;
+
+const SALE_NAME_RE =
+  /\b(?:final\s+clearance|clearance\s+sale|final\s+sale|on\s+sale|mega\s+sale|stock\s+clearance|flash\s+sale)\b/i;
+
+const NON_EXCHANGE_APPAREL_OR_ACCESSORY_NAME_RE =
+  /\b(?:decals?|stickers?|key\s*chains?|key\s*rings?|badges?|t-?shirts?|hoodies?|chin\s*curtains?|nose\s*guards?|breath\s*guards?)\b/i;
+
+const HELMET_PRODUCT_NAME_RE = /\bhelmets?\b/i;
+const VISOR_OR_RATCHET_NAME_RE = /\b(?:visors?|pinlocks?|ratchets?)\b/i;
+const REPLACEMENT_HELMET_PART_RE =
+  /\b(?:replacement|spare)\s+(?:visor|shield|pinlock|ratchet|chin\s*curtain|nose\s*guard|cheek\s*pad|liner)\b|\b(?:visor|helmet)\s+(?:ratchet|mechanism|pivot|screw)\b/i;
+
+function normalizeAttrMap(raw: any): Record<string, string> {
+  if (!raw || typeof raw !== "object") return {};
+  const entries = raw instanceof Map ? Array.from(raw.entries()) : Object.entries(raw);
+  const out: Record<string, string> = {};
+  for (const [k, v] of entries) {
+    if (v !== undefined && v !== null) {
+      out[String(k).trim().toLowerCase()] = String(v).trim().toLowerCase();
+    }
+  }
+  return out;
+}
+
+function collectCategoryTokens(product: any, item: any): string[] {
+  const tokens: string[] = [];
+  const push = (val: unknown) => {
+    if (typeof val !== "string") return;
+    const trimmed = val.trim().toLowerCase();
+    if (!trimmed) return;
+    tokens.push(trimmed);
+    const slug = trimmed.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    if (slug && slug !== trimmed) tokens.push(slug);
+  };
+
+  for (const src of [product, item]) {
+    if (!src) continue;
+    if (Array.isArray(src.categorySlugs)) {
+      for (const s of src.categorySlugs) push(s);
+    }
+    if (typeof src.categoryId === "string") push(src.categoryId);
+    if (typeof src.magentoCategories === "string") {
+      for (const part of src.magentoCategories.split(/[,/|>]/)) push(part);
+    }
+    if (typeof src.attributeSetCode === "string") push(src.attributeSetCode);
+    if (Array.isArray(src.tags)) {
+      for (const t of src.tags) push(t);
+    }
+  }
+  return tokens;
+}
+
+const TRUTHY_FLAG_VALUES = new Set(["true", "1", "yes", "on"]);
+const FALSY_FLAG_VALUES = new Set(["false", "0", "no", "off"]);
+
+/**
+ * Single source of truth for Store4Riders exchange eligibility.
+ * Enforces the Exchange & Replacement Policy:
+ * - No spares (sprockets, spark plugs, air filters, oil filters, brake pads, etc.)
+ * - No hygiene items (balaclavas, undergarments, base layers, etc.)
+ * - No products marked Sale / Final Clearance
+ * - No customized decals, stickers, keychains, badges, T-shirts, hoodies,
+ *   visors, or helmet accessories (ratchets, chin curtains, nose guards)
+ * While preserving full exchange eligibility for actual helmets (even with "Dual Visor"),
+ * jackets, gloves, riding pants, and boots.
+ */
+export function getOrderItemExchangeEligibility(
+  item?: any,
+  product?: any
+): ExchangeEligibilityResult {
+  if (!item && !product) return { eligible: true };
+
+  // 1. Explicit admin override flags on product or attributes
+  if (product?.isExchangeable === false || item?.isExchangeable === false) {
+    return {
+      eligible: false,
+      category: "override",
+      reason: "This product is marked non-exchangeable per store policy.",
+    };
+  }
+  const attrs = {
+    ...normalizeAttrMap(item?.attributes),
+    ...normalizeAttrMap(product?.attributes),
+  };
+  if (
+    FALSY_FLAG_VALUES.has(attrs.is_exchangeable || "") ||
+    FALSY_FLAG_VALUES.has(attrs.exchangeable || "") ||
+    TRUTHY_FLAG_VALUES.has(attrs.non_exchangeable || "")
+  ) {
+    return {
+      eligible: false,
+      category: "override",
+      reason: "This product is marked non-exchangeable per store policy.",
+    };
+  }
+
+  const name = String(product?.name || item?.name || "").trim();
+  const slug = String(product?.slug || item?.slug || "").trim().toLowerCase().replace(/[-_]+/g, " ");
+  const combinedName = `${name} ${slug}`.trim();
+  const categoryTokens = collectCategoryTokens(product, item);
+  const tokenSet = new Set(categoryTokens);
+
+  const isActualHelmet =
+    HELMET_PRODUCT_NAME_RE.test(name) && !REPLACEMENT_HELMET_PART_RE.test(name);
+  const hasHelmetCategory = Array.from(HELMET_PRIMARY_SLUGS).some((s) => tokenSet.has(s));
+
+  // 2. Sale / Final Clearance products
+  const isMarkedSaleAttr =
+    TRUTHY_FLAG_VALUES.has(attrs.is_sale || "") ||
+    TRUTHY_FLAG_VALUES.has(attrs.on_sale || "") ||
+    TRUTHY_FLAG_VALUES.has(attrs.clearance || "") ||
+    TRUTHY_FLAG_VALUES.has(attrs.final_clearance || "") ||
+    TRUTHY_FLAG_VALUES.has(attrs.final_sale || "");
+
+  const hasSaleCategoryOrTag = categoryTokens.some((tok) => SALE_CLEARANCE_TOKEN_RE.test(tok));
+  if (isMarkedSaleAttr || hasSaleCategoryOrTag || SALE_NAME_RE.test(name)) {
+    return {
+      eligible: false,
+      category: "sale_clearance",
+      reason: 'Products marked as "Sale" or "Final Clearance" cannot be exchanged per store policy.',
+    };
+  }
+
+  // 3. Spare parts (sprockets, spark plugs, air filters, etc.)
+  const hasSpareCategory = categoryTokens.some((tok) => {
+    if (SPARE_PART_SLUGS.has(tok)) return true;
+    return /\bspare[-_\s]?parts?\b|\bspark[-_\s]?plugs?\b|\bchain[-_\s]?sprockets?\b|\bair[-_\s]?filters?\b|\boil[-_\s]?filters?\b|\bbrake[-_\s]?pads?\b/.test(
+      tok
+    );
+  });
+  if (hasSpareCategory || SPARE_NAME_RE.test(combinedName)) {
+    return {
+      eligible: false,
+      category: "spares",
+      reason: "Exchange / Replacement for spare parts (sprockets, spark plugs, air filters, etc.) is not permitted.",
+    };
+  }
+
+  // 4. Hygiene items (balaclavas, undergarments, base layers)
+  const hasHygieneCategory = categoryTokens.some((tok) => {
+    if (HYGIENE_SLUGS.has(tok)) return true;
+    return /\bbalaclavas?\b|\bbase[-_\s]?layers?\b|\bundergarments?\b|\bthermal[-_\s]?wear\b|\binner[-_\s]?wear\b/.test(
+      tok
+    );
+  });
+  if (hasHygieneCategory || HYGIENE_NAME_RE.test(combinedName)) {
+    return {
+      eligible: false,
+      category: "hygiene",
+      reason: "Balaclavas, undergarments, and base layers cannot be exchanged due to statutory hygiene guidelines.",
+    };
+  }
+
+  // 5. Policy-excluded accessories, decals & casual apparel
+  const hasExcludedCategory = categoryTokens.some((tok) => {
+    if (POLICY_EXCLUDED_SLUGS.has(tok)) {
+      if (
+        (tok === "visors" ||
+          tok === "helmet-visors" ||
+          tok === "helmet-accessories" ||
+          tok === "pinlock" ||
+          tok === "pinlock-inserts") &&
+        hasHelmetCategory
+      ) {
+        return false;
+      }
+      return true;
+    }
+    if (/\bdecals?\b|\bstickers?\b|\bkey[-_\s]?chains?\b|\bbadges?\b|\bt-?shirts?\b|\bhoodies?\b/.test(tok)) {
+      return true;
+    }
+    return false;
+  });
+
+  const isHelmetAccessoryPart =
+    REPLACEMENT_HELMET_PART_RE.test(name) ||
+    (!isActualHelmet && !hasHelmetCategory && VISOR_OR_RATCHET_NAME_RE.test(combinedName)) ||
+    (!hasHelmetCategory && /\bhelmet\s+(?:visor|pinlock|ratchet|cheek\s*pad|liner)\b/i.test(name));
+
+  if (
+    hasExcludedCategory ||
+    NON_EXCHANGE_APPAREL_OR_ACCESSORY_NAME_RE.test(combinedName) ||
+    isHelmetAccessoryPart
+  ) {
+    return {
+      eligible: false,
+      category: "policy_excluded",
+      reason:
+        "Customized decals, stickers, keychains, visors, helmet accessories, badges, T-shirts, and hoodies cannot be exchanged per store policy.",
+    };
+  }
+
+  return { eligible: true };
+}
+
+/**
+ * Convenience helper for UI components: prefers backend-computed `item.exchangeEligible`
+ * when present, falling back to `getOrderItemExchangeEligibility` for unenriched items.
+ */
+export function isOrderItemExchangeEligible(item?: any, product?: any): boolean {
+  if (typeof item?.exchangeEligible === "boolean") {
+    return item.exchangeEligible;
+  }
+  return getOrderItemExchangeEligibility(item, product).eligible;
+}

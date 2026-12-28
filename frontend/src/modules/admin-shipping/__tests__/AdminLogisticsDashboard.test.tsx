@@ -159,15 +159,14 @@ describe("AdminLogisticsDashboard - UI Unpaid Order Safety Guards", () => {
 
     render(<AdminLogisticsDashboard />);
 
-    expect(screen.getAllByText(/Refunded/i).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/Unpaid/i)).toBeDefined();
+    expect(screen.getAllByText(/Refunded/i).length).toBeGreaterThanOrEqual(2);
     expect(screen.queryByTitle("Pack order and send to courier")).toBeNull();
   });
 
   it.each([
-    { orderStatus: "failed", paymentStatus: "failed", label: /Failed/i },
-    { orderStatus: "cancelled", paymentStatus: "cancelled", label: /Cancelled/i },
-  ])("blocks Pack and shows Unpaid for $orderStatus orders", ({ orderStatus, paymentStatus, label }) => {
+    { orderStatus: "failed", paymentStatus: "failed", label: /Failed/i, actionText: /Unpaid/i },
+    { orderStatus: "cancelled", paymentStatus: "cancelled", label: /Cancelled/i, actionText: /Cancelled/i },
+  ])("blocks Pack and shows accurate badge for $orderStatus orders", ({ orderStatus, paymentStatus, label, actionText }) => {
     mockLogisticsData = {
       orders: [
         {
@@ -200,7 +199,49 @@ describe("AdminLogisticsDashboard - UI Unpaid Order Safety Guards", () => {
     render(<AdminLogisticsDashboard />);
 
     expect(screen.getAllByText(label).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/Unpaid/i)).toBeDefined();
+    expect(screen.getAllByText(actionText).length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByTitle("Pack order and send to courier")).toBeNull();
+  });
+
+  it("shows Cancel Req Pending · Hold badge and Hold · Review action instead of Pack when cancellationRequest is pending", () => {
+    mockLogisticsData = {
+      orders: [
+        {
+          id: "ord_cancel_hold",
+          orderNumber: "OD-HOLD-1",
+          createdAt: "2026-12-28T09:25:00.000Z",
+          customer: {
+            fullName: "Vikram Rider",
+            phone: "9876543210",
+            city: "Pune",
+            state: "Maharashtra",
+            pincode: "411001",
+          },
+          paymentMethod: "payu",
+          paymentStatus: "paid",
+          orderStatus: "confirmed",
+          fulfillmentStatus: "NEW",
+          cancellationRequest: {
+            status: "pending",
+            reason: "Ordered wrong size",
+            requestedAt: "2026-12-28T10:00:00.000Z",
+          },
+          totalAmount: 4500,
+          pricing: { total: 4500 },
+          itemsCount: 1,
+          items: [{ name: "Helmet", sku: "HL-1", quantity: 1 }],
+          shipment: null,
+        },
+      ],
+      pagination: { totalCount: 1, page: 1, limit: 15, totalPages: 1 },
+      last24Summary: { newOrders: 1, packedOrders: 0, inTransit: 0, delivered: 0, issues: 0 },
+      overallPipeline: { pendingPackingTotal: 1, packedReadyTotal: 0, inTransitTotal: 0, cancelRequestTotal: 1 },
+    };
+
+    render(<AdminLogisticsDashboard />);
+
+    expect(screen.getByText(/Cancel Req Pending · Hold/i)).toBeDefined();
+    expect(screen.getByRole("link", { name: /Hold · Review/i })).toHaveAttribute("href", "/admin/orders/ord_cancel_hold");
     expect(screen.queryByTitle("Pack order and send to courier")).toBeNull();
   });
 

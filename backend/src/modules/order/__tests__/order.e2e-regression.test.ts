@@ -115,12 +115,13 @@ describe("Order, Cancellation, Refund & Courier Tracking — End-to-End HTTP Reg
     });
   }
 
-  it("1. Customer self-cancel via POST /orders/:id/cancel refunds Partial COD online advance only and restores stock", async () => {
+  it("1. Customer request-to-cancel via POST /orders/:id/cancel creates pending request only; Admin approves via PUT /orders/admin/:id/cancel-request with manual refund", async () => {
     const custToken = generateTokens("cust_1", "customer", 0).accessToken;
+    const adminToken = generateTokens("admin_1", "admin", 0).accessToken;
     const initiateRefundMock = vi.fn().mockResolvedValue({ success: true, refundId: "PAYU_ADV_620" });
     vi.mocked(PaymentGatewayFactory.create).mockReturnValue({ initiateRefund: initiateRefundMock } as any);
 
-    vi.spyOn(OrderRepository, "findById").mockResolvedValue({
+    const baseOrder = {
       _id: "ord_e2e_pcod",
       orderNumber: "OD-E2E-1",
       userId: "cust_1",
@@ -129,13 +130,16 @@ describe("Order, Cancellation, Refund & Courier Tracking — End-to-End HTTP Reg
       gatewayOrderId: "TXN_E2E_1",
       items: [{ productId: "prod_h1", variantId: "v_L", quantity: 1 }],
       pricing: { total: 6200, codPartialPaymentAmount: 620, codHandlingFee: 200, couponCode: "RIDE10" },
-    } as any);
-    vi.spyOn(OrderRepository, "atomicStatusTransition").mockResolvedValue({
-      _id: "ord_e2e_pcod",
-      orderNumber: "OD-E2E-1",
-      status: "cancelled",
-      items: [{ productId: "prod_h1", variantId: "v_L", quantity: 1 }],
-      pricing: { total: 6200, couponCode: "RIDE10" },
+    };
+    vi.spyOn(OrderRepository, "findById").mockResolvedValue(baseOrder as any);
+    vi.spyOn(OrderRepository, "submitCancellationRequest").mockResolvedValue({
+      ...baseOrder,
+      cancellationRequest: {
+        status: "pending",
+        reason: "Ordered wrong size",
+        requestedAt: new Date(),
+        requestedBy: "cust_1",
+      },
     } as any);
     vi.spyOn(ShipmentRepository, "findByOrderId").mockResolvedValue([]);
     vi.spyOn(PaymentRepository, "findByGatewayOrderId").mockResolvedValue({
@@ -156,13 +160,65 @@ describe("Order, Cancellation, Refund & Courier Tracking — End-to-End HTTP Reg
 
     expect(res?.status).toBe(200);
     const body = await res?.json();
-    expect(body.data.refundStatus).toBe("auto_initiated");
-    expect(body.data.refundAmount).toBe(620);
-    expect(initiateRefundMock).toHaveBeenCalledWith(expect.objectContaining({ gateway: "payu" }), 620);
+    expect(body.data.refundStatus).toBe("not_applicable");
+    expect(body.data.cancellationRequest.status).toBe("pending");
+    expect(body.data.order.status).toBe("confirmed");
+    expect(initiateRefundMock).not.toHaveBeenCalled();
+    expect(ProductRepository.incrementStock).not.toHaveBeenCalled();
+    expect(CouponService.decrementUsage).not.toHaveBeenCalled();
+    expect(AuditLogService.record).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "ORDER_CANCELLATION_REQUESTED_BY_CUSTOMER" })
+    );
+
+    // Admin approves the pending cancellation request -> cancels & restores stock, refund remains MANUAL
+    const approvedOrderSnapshot = {
+      ...baseOrder,
+      status: "cancelled",
+      cancelledBy: "admin",
+      cancelReason: "Ordered wrong size",
+      cancellationRequest: {
+        status: "approved",
+        reason: "Ordered wrong size",
+        requestedAt: new Date(),
+        requestedBy: "cust_1",
+        reviewedAt: new Date(),
+        reviewedBy: "admin_1",
+      },
+    };
+    vi.spyOn(OrderRepository, "findById")
+      .mockResolvedValueOnce({
+        ...baseOrder,
+        cancellationRequest: {
+          status: "pending",
+          reason: "Ordered wrong size",
+          requestedAt: new Date(),
+          requestedBy: "cust_1",
+        },
+      } as any)
+      .mockResolvedValueOnce(approvedOrderSnapshot as any);
+    vi.spyOn(OrderRepository, "resolveCancellationRequest").mockResolvedValue(
+      approvedOrderSnapshot as any
+    );
+
+    const approveRes = await orderRouter(
+      jsonReq(
+        "https://api.store4riders.com/api/v1/orders/admin/ord_e2e_pcod/cancel-request",
+        "PUT",
+        { action: "approve", adminNote: "Verified not packed" },
+        adminToken
+      ),
+      ["admin", "ord_e2e_pcod", "cancel-request"]
+    );
+
+    expect(approveRes?.status).toBe(200);
+    const approveBody = await approveRes?.json();
+    expect(approveBody.data.status).toBe("cancelled");
+    expect(approveBody.data.cancellationRequest.status).toBe("approved");
+    expect(initiateRefundMock).not.toHaveBeenCalled();
     expect(ProductRepository.incrementStock).toHaveBeenCalledWith("prod_h1", "v_L", 1, undefined);
     expect(CouponService.decrementUsage).toHaveBeenCalledWith("RIDE10", undefined);
     expect(AuditLogService.record).toHaveBeenCalledWith(
-      expect.objectContaining({ action: "ORDER_CANCELLED_BY_CUSTOMER" })
+      expect.objectContaining({ action: "ORDER_CANCEL_REQUEST_APPROVED" })
     );
   });
 

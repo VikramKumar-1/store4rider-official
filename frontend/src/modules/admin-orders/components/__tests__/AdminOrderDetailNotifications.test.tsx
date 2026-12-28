@@ -56,6 +56,7 @@ vi.mock("@/core/hooks/useAdminOrders", () => {
     useAdminUpdateOrderStatus: noopMutation,
     useAdminAddOrderNote: noopMutation,
     useAdminRefundOrder: noopMutation,
+    useAdminHandleCancelRequest: noopMutation,
     useAdminHandleReturn: noopMutation,
     useAdminCompleteExchange: noopMutation,
     useAdminDeleteOrder: noopMutation,
@@ -305,5 +306,48 @@ describe("AdminOrderDetailModule - Notifications Delivery Tracker", () => {
     expect(within(tracker).getByText("WHATSAPP_TEMPLATE_ORDER_CONFIRMED is not configured")).toBeDefined();
     expect(within(tracker).getByText("Failed")).toBeDefined();
     expect(within(tracker).getByText("Email address is not verified in SES")).toBeDefined();
+  });
+
+  it("renders pending customer cancellation request banner with Approve & Reject actions and manual refund warning", () => {
+    mockOrder = {
+      _id: "ord_cancel_req_1",
+      orderNumber: "OD-CR-1",
+      status: "confirmed",
+      paymentMethod: "snapmint",
+      createdAt: "2026-12-28T11:30:00.000Z",
+      cancellationRequest: {
+        status: "pending",
+        reason: "Ordered wrong helmet size",
+        requestedAt: "2026-12-28T12:00:00.000Z",
+      },
+      paymentSummary: {
+        id: "pay_cr_1",
+        gateway: "snapmint",
+        status: "captured",
+        amount: 9251,
+        totalRefunded: 0,
+        refundableAmount: 9251,
+        refunds: [],
+      },
+      items: [{ name: "Helmet", sku: "H-1", quantity: 1, unitPrice: 9251, taxRate: 18, taxAmount: 1411 }],
+      pricing: { subtotal: 9251, shipping: 0, discount: 0, tax: 1411, taxRate: 18, total: 9251 },
+      shippingAddress: {
+        fullName: "Test Rider",
+        phone: "9876543210",
+        addressLine1: "Test Rd",
+        city: "Pune",
+        state: "Maharashtra",
+        pincode: "411001",
+        country: "India",
+      },
+    };
+
+    renderModule("ord_cancel_req_1");
+
+    expect(screen.getByText(/Customer Cancellation Request — Pending Approval/i)).toBeDefined();
+    expect(screen.getByText("Ordered wrong helmet size")).toBeDefined();
+    expect(screen.getByText(/MANUAL via Issue Refund/i)).toBeDefined();
+    expect(screen.getByRole("button", { name: /Reject Request/i })).toBeDefined();
+    expect(screen.getByRole("button", { name: /Approve & Cancel Order/i })).toBeDefined();
   });
 });

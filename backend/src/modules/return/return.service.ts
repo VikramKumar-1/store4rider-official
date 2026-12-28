@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
-import { AppError, ForbiddenError } from "../../core/errors/AppError";
+import { AppError, ForbiddenError, ValidationError } from "../../core/errors/AppError";
+import { getOrderItemExchangeEligibility } from "@store4riders/shared-utils";
 import { ReturnRepository } from "./return.repository";
 import { IReturn } from "./return.model";
 import { logger } from "../../core/utils/logger";
@@ -20,6 +21,36 @@ export class ReturnService {
 
     if (!data.userId || !order.userId || String(order.userId) !== String(data.userId)) {
       throw new ForbiddenError("You do not have permission to request a return for this order");
+    }
+
+    if (Array.isArray(data.items) && data.items.length > 0 && Array.isArray(order.items)) {
+      const { ProductRepository } = await import("../product/product.repository");
+      for (const reqItem of data.items) {
+        const matchedOrderItem = order.items.find(
+          (oi: any) =>
+            String(oi.productId) === String(reqItem.productId) ||
+            (reqItem.sku && oi.sku && String(oi.sku).toLowerCase() === String(reqItem.sku).toLowerCase())
+        );
+        const target = matchedOrderItem || reqItem;
+        let product: any;
+        try {
+          if (target?.productId) {
+            product = await ProductRepository.findById(String(target.productId));
+          }
+          if (!product && target?.sku) {
+            const bySku = await ProductRepository.findBySkus([String(target.sku)]);
+            product = bySku?.[0];
+          }
+        } catch {
+          // Fallback to order item snapshot metadata
+        }
+        const eligibility = getOrderItemExchangeEligibility(target, product);
+        if (!eligibility.eligible) {
+          throw new ValidationError(
+            `${target?.name || "This item"} is not eligible for exchange. ${eligibility.reason}`
+          );
+        }
+      }
     }
 
     const { PaymentRepository } = await import("../payment/payment.repository");
@@ -166,25 +197,10 @@ export class ReturnService {
   }
 
   /**
-   * Run by Cron Job (e.g., Every hour) to enforce 48-Hour Auto-Refund SLA
+   * Automatic SLA refunds are disabled by store policy — all refunds must be processed manually by Admin.
    */
   static async processAutoRefundsSLA() {
-    // Note: A robust system would calculate 'Business Hours' skipping weekends/holidays.
-    // For now, we use a strict 48-hour threshold from 'inwardedAt'
-    
-    // Helper function to check if global setting "pause_auto_refunds" is true would go here
-    // const settings = await SettingsRepository.get();
-    // if (settings.pauseAutoRefunds) return;
-
-    const pendingReturns = await ReturnRepository.findPendingAutoRefunds(48);
-    
-    for (const returnDoc of pendingReturns) {
-      try {
-        logger.info(`[SLA BREACH] Return ${returnDoc.id} exceeded 48h QC limit. Auto-approving full refund.`);
-        await this.processQCResult(returnDoc.id as string, "approve_full", "Auto-approved due to SLA breach");
-      } catch (err: any) {
-        logger.error(`[SLA FAIL] Could not auto-refund return ${returnDoc.id}: ${err.message}`);
-      }
-    }
+    logger.info("[SLA AUTO-REFUND DISABLED] Skipping automatic return refunds — all refunds require manual Admin action.");
+    return;
   }
 }

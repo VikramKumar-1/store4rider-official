@@ -148,7 +148,7 @@ export const ExchangeWorkflowModals: React.FC<ExchangeWorkflowModalsProps> = ({
 
   useEffect(() => {
     if (!activeModal) return;
-    const state = resolveOrderExchangeState(activeModal.order, defaultFee, activeModal.exchangeId);
+    const state = resolveOrderExchangeState(activeModal.order, 0, activeModal.exchangeId);
     const defWh = warehouses?.find((w: any) => w.isDefault) || warehouses?.[0];
     const resolvedWhId = activeModal.order.warehouseId || defWh?.id || String((defWh as any)?._id || "");
 
@@ -159,7 +159,7 @@ export const ExchangeWorkflowModals: React.FC<ExchangeWorkflowModalsProps> = ({
       setReverseAwb("");
       setReverseTrackingUrl("");
       setApproveNote("");
-      setApproveFee(String(state.feeAmount));
+      setApproveFee(state.feeAmount > 0 ? String(state.feeAmount) : "");
     } else if (activeModal.type === "pickup") {
       setPickupAction(state.reverseAwb ? "mark_picked_up" : "schedule_reverse");
       setPickupProvider("shiprocket");
@@ -173,17 +173,17 @@ export const ExchangeWorkflowModals: React.FC<ExchangeWorkflowModalsProps> = ({
       setUnusedCondition(true);
       setPackagingIntact(true);
       setQcNotes("Original tags, packaging and unused condition verified at hub.");
-      setQcFee(String(state.feeAmount));
+      setQcFee(state.feeAmount > 0 ? String(state.feeAmount) : "");
       setQcFeeMode(
         state.feeStatus === "cod_on_replacement"
           ? "cod"
-          : state.feeAmount <= 0 || state.feeStatus === "waived"
+          : state.feeStatus === "waived"
           ? "waived"
           : "online"
       );
     } else if (activeModal.type === "fee") {
       setManualPaymentRef("");
-      setFeeOverride(String(state.feeAmount > 0 ? state.feeAmount : defaultFee));
+      setFeeOverride(state.feeAmount > 0 ? String(state.feeAmount) : "");
       setFeeNote("");
     } else if (activeModal.type === "dispatch") {
       setDispatchProvider("shiprocket");
@@ -368,15 +368,19 @@ export const ExchangeWorkflowModals: React.FC<ExchangeWorkflowModalsProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-[10px] font-bold uppercase text-neutral-500 block mb-1">
-                    2-Way Exchange Shipping Fee (₹)
+                    2-Way Shipping Fee (₹)
                   </label>
                   <input
                     type="number"
                     min={0}
                     value={approveFee}
                     onChange={(e) => setApproveFee(e.target.value)}
+                    placeholder="Set now or after QC"
                     className="w-full p-2.5 border border-neutral-300 rounded-lg text-xs font-bold"
                   />
+                  <p className="text-[10px] text-neutral-500 mt-1">
+                    Collected before replacement dispatch (enter 0 only if free).
+                  </p>
                 </div>
                 <div>
                   <label className="text-[10px] font-bold uppercase text-neutral-500 block mb-1">
@@ -678,13 +682,13 @@ export const ExchangeWorkflowModals: React.FC<ExchangeWorkflowModalsProps> = ({
                     {[
                       {
                         id: "online",
-                        title: "Pay Online Abhi",
+                        title: "Pay Online Now",
                         desc: "Customer pays via PayU / UPI on My Orders",
                         activeClass: "bg-brand text-white border-brand",
                       },
                       {
                         id: "cod",
-                        title: `COD ₹${qcFee || state.feeAmount}`,
+                        title: qcFee && Number(qcFee) > 0 ? `COD ₹${qcFee}` : "COD on Delivery",
                         desc: "Courier collects COD when replacement delivers",
                         activeClass: "bg-blue-600 text-white border-blue-600",
                       },
@@ -731,6 +735,7 @@ export const ExchangeWorkflowModals: React.FC<ExchangeWorkflowModalsProps> = ({
                       min={1}
                       value={qcFee}
                       onChange={(e) => setQcFee(e.target.value)}
+                      placeholder={defaultFee > 0 ? `Enter fee (store ref: ₹${defaultFee})` : "Enter amount (₹)"}
                       className="w-full p-2.5 border border-neutral-300 rounded-lg text-xs font-bold"
                     />
                   </div>
@@ -765,7 +770,11 @@ export const ExchangeWorkflowModals: React.FC<ExchangeWorkflowModalsProps> = ({
               </button>
               <button
                 type="button"
-                disabled={qcMutation.isPending || qcNotes.trim().length < 2}
+                disabled={
+                  qcMutation.isPending ||
+                  qcNotes.trim().length < 2 ||
+                  (qcResult === "passed" && qcFeeMode !== "waived" && !(Number(qcFee) > 0))
+                }
                 onClick={() => {
                   qcMutation.mutate(
                     {

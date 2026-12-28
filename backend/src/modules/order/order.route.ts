@@ -277,7 +277,7 @@ import { extractAdminFromAuth } from "../../core/middlewares/auth";
  *         description: Refund initiated successfully
  * /api/v1/orders/{id}/cancel:
  *   post:
- *     summary: Cancel an order before packing or dispatch (Customer)
+ *     summary: Submit a cancellation request for an order before packing or dispatch (Customer)
  *     tags: [Orders]
  *     parameters:
  *       - in: path
@@ -295,7 +295,29 @@ import { extractAdminFromAuth } from "../../core/middlewares/auth";
  *               reason: { type: string }
  *     responses:
  *       200:
- *         description: Order cancelled and refund initiated or queued if applicable
+ *         description: Cancellation request submitted for admin review (no auto-cancel, refund, or notification)
+ * /api/v1/orders/admin/{id}/cancel-request:
+ *   put:
+ *     summary: Approve or reject a customer cancellation request (Admin / Order Manager / Customer Care)
+ *     tags: [Orders]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [action]
+ *             properties:
+ *               action: { type: string, enum: [approve, reject] }
+ *               adminNote: { type: string }
+ *     responses:
+ *       200:
+ *         description: Cancellation request approved (order cancelled, refund remains manual) or rejected
  * /api/v1/orders/{id}/return:
  *   post:
  *     summary: Submit an exchange request for a delivered order (Customer)
@@ -533,6 +555,19 @@ import { extractAdminFromAuth } from "../../core/middlewares/auth";
  *       200:
  *         description: Gateway payment payload returned
  *
+ * /api/v1/orders/{id}/stream:
+ *   get:
+ *     summary: Subscribe to instant SSE status & shipment updates for an owned order (Customer)
+ *     tags: [Orders]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: Server-Sent Events stream emitting order_update events
+ *
  * /api/v1/orders/client-error:
  *   post:
  *     summary: Record a sanitized customer-side checkout or payment redirect error for Admin diagnostics
@@ -594,6 +629,38 @@ export async function orderRouter(req: NextRequest, routePath: string[]): Promis
 
   if (method === "GET" && pathLen === 2 && routePath[0] === "admin" && routePath[1] === "counts") {
     return await OrderController.adminGetCounts(req);
+  }
+
+  /**
+   * @swagger
+   * /api/v1/orders/admin/refunds:
+   *   get:
+   *     summary: Get paginated refund history logs (Admin/Super Admin only)
+   *     tags: [Orders]
+   *     parameters:
+   *       - in: query
+   *         name: page
+   *         schema: { type: integer, default: 1 }
+   *       - in: query
+   *         name: limit
+   *         schema: { type: integer, default: 20 }
+   *       - in: query
+   *         name: search
+   *         schema: { type: string }
+   *       - in: query
+   *         name: gateway
+   *         schema: { type: string }
+   *       - in: query
+   *         name: status
+   *         schema: { type: string }
+   *     responses:
+   *       200:
+   *         description: Paginated refund ledger entries
+   *       403:
+   *         description: Admin access required
+   */
+  if (method === "GET" && pathLen === 2 && routePath[0] === "admin" && routePath[1] === "refunds") {
+    return await OrderController.adminGetRefunds(req);
   }
 
   if (method === "GET" && pathLen === 2 && routePath[0] === "admin" && routePath[1] === "suggest") {
@@ -671,6 +738,10 @@ export async function orderRouter(req: NextRequest, routePath: string[]): Promis
     return await OrderController.adminRefundOrder(req, routePath[1]);
   }
 
+  if (method === "PUT" && pathLen === 3 && routePath[0] === "admin" && routePath[2] === "cancel-request") {
+    return await OrderController.adminHandleCancelRequest(req, routePath[1]);
+  }
+
   if (method === "PUT" && pathLen === 3 && routePath[0] === "admin" && routePath[2] === "return") {
     return await OrderController.adminHandleReturn(req, routePath[1]);
   }
@@ -713,6 +784,10 @@ export async function orderRouter(req: NextRequest, routePath: string[]): Promis
 
   if (method === "PUT" && pathLen === 3 && routePath[0] === "admin" && routePath[2] === "warehouse") {
     return await OrderController.adminAssignWarehouse(req, routePath[1]);
+  }
+
+  if (method === "GET" && pathLen === 2 && routePath[0] !== "admin" && routePath[1] === "stream") {
+    return await OrderController.orderLiveStream(req, routePath[0]);
   }
 
   if (method === "GET" && pathLen === 2 && routePath[1] === "invoice") {

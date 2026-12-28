@@ -138,10 +138,28 @@ export const TrackingTimeline: React.FC<TrackingTimelineProps> = ({ events, curr
         
         {sortedEvents.length === 0 ? (
           <div className="text-xs sm:text-sm text-neutral-500 bg-neutral-50 border border-dashed border-neutral-200 rounded-xl p-6 text-center">
-            <p className="font-semibold text-neutral-700 mb-1">Awaiting Courier Scan</p>
-            <p className="text-xs text-neutral-500">
-              Detailed tracking events will appear here once the courier picks up and scans your package.
-            </p>
+            {normalizedStatus === "delivered" ? (
+              <>
+                <p className="font-semibold text-emerald-700 mb-1">Order Delivered</p>
+                <p className="text-xs text-neutral-500">
+                  This order has been marked as delivered. No courier scan history is available.
+                </p>
+              </>
+            ) : isCancelledOrRTO ? (
+              <>
+                <p className="font-semibold text-neutral-700 mb-1">Shipment Inactive</p>
+                <p className="text-xs text-neutral-500">
+                  No courier scan history is available for this shipment.
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="font-semibold text-neutral-700 mb-1">Awaiting Courier Scan</p>
+                <p className="text-xs text-neutral-500">
+                  Detailed tracking events will appear here once the courier picks up and scans your package.
+                </p>
+              </>
+            )}
           </div>
         ) : (
           <div className="flex flex-col gap-6 relative">

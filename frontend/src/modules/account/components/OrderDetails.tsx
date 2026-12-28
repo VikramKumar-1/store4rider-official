@@ -13,6 +13,8 @@ import {
   getExchangeWindowStatus,
   getOrderExchangesList,
   findExchangeForOrderItem,
+  getOrderItemExchangeEligibility,
+  isOrderItemExchangeEligible,
 } from "@store4riders/shared-utils";
 import Link from "next/link";
 import CdnImage from "@/components/ui/CdnImage";
@@ -44,6 +46,7 @@ import { CancelOrderModal } from "./CancelOrderModal";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
 import { usePayExchangeFee } from "@/core/hooks/useOrderActions";
 import { useOrderShipments } from "@/core/hooks/useShipments";
+import { useOrderLiveStream } from "@/core/hooks/useOrderLiveStream";
 import { DirectUpiModal } from "@/modules/checkout/components/DirectUpiModal";
 import {
   publishPaymentWindowResult,
@@ -140,6 +143,12 @@ export function OrderDetails({ orderId }: { orderId: string }) {
   });
 
   const polledOrderStatus = String(data?.data?.status || "").toLowerCase();
+  const polledHasPendingCancel =
+    String(data?.data?.cancellationRequest?.status || "").toLowerCase() === "pending";
+  const shouldLiveSyncOrder =
+    ["confirmed", "processing"].includes(polledOrderStatus) || polledHasPendingCancel;
+  useOrderLiveStream(orderId, shouldLiveSyncOrder);
+
   const { data: shipmentsRaw } = useOrderShipments(orderId, {
     enabled: !["pending_payment", "failed", "cancelled"].includes(polledOrderStatus),
     refetchInterval: false,
@@ -156,6 +165,8 @@ export function OrderDetails({ orderId }: { orderId: string }) {
   const [isCheckingStatus, setIsCheckingStatus] = useState(false);
   const [isSyncingFeeStatus, setIsSyncingFeeStatus] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [exchangeFeeOutcome, setExchangeFeeOutcome] = useState<"success" | "failed" | "pending" | null>(null);
+  const [exchangeFeeOutcomeMsg, setExchangeFeeOutcomeMsg] = useState<string | null>(null);
   const [isExchangeModalOpen, setIsExchangeModalOpen] = useState(false);
   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
   const [preselectedExchangeItemId, setPreselectedExchangeItemId] = useState<string | null>(null);
@@ -231,11 +242,15 @@ export function OrderDetails({ orderId }: { orderId: string }) {
     }
     if (feeParam === "true") {
       clearPendingPaymentOrder();
+      setExchangeFeeOutcome("success");
+      setExchangeFeeOutcomeMsg("Your exchange shipping fee is confirmed. Our warehouse will now dispatch your replacement.");
       toast.success("Exchange shipping fee paid successfully! Your replacement is queued for dispatch.");
       queryClient.invalidateQueries({ queryKey: ["order", orderId] });
       queryClient.invalidateQueries({ queryKey: ["orders"] });
       window.history.replaceState(null, "", window.location.pathname);
     } else if (feeParam === "pending") {
+      setExchangeFeeOutcome("pending");
+      setExchangeFeeOutcomeMsg("We are verifying your exchange shipping fee payment with your bank.");
       if (!loadedExchangeGatewayOrderId) {
         if (!isLoading) {
           toast.info("Exchange shipping fee payment is pending bank confirmation.");
@@ -249,11 +264,16 @@ export function OrderDetails({ orderId }: { orderId: string }) {
         .then((res) => {
           if (res.data?.data?.isConfirmed) {
             clearPendingPaymentOrder();
+            setExchangeFeeOutcome("success");
+            setExchangeFeeOutcomeMsg("Your exchange shipping fee is verified. Our warehouse will now dispatch your replacement.");
             toast.success("Exchange shipping fee verified! Your replacement is queued for dispatch.");
             queryClient.invalidateQueries({ queryKey: ["order", orderId] });
             queryClient.invalidateQueries({ queryKey: ["orders"] });
           } else {
-            toast.info(res.data?.data?.message || "Exchange shipping fee is awaiting bank confirmation.");
+            const pendingMsg = res.data?.data?.message || "Exchange shipping fee is awaiting bank confirmation.";
+            setExchangeFeeOutcome("pending");
+            setExchangeFeeOutcomeMsg(pendingMsg);
+            toast.info(pendingMsg);
           }
         })
         .catch(() => {})
@@ -262,6 +282,8 @@ export function OrderDetails({ orderId }: { orderId: string }) {
         });
     } else if (feeParam === "false") {
       clearPendingPaymentOrder();
+      setExchangeFeeOutcome("failed");
+      setExchangeFeeOutcomeMsg("Payment was cancelled or declined. Your replacement has not been dispatched yet. You can retry payment anytime below.");
       toast.error("Exchange shipping fee payment was cancelled or failed. Please try again.");
       window.history.replaceState(null, "", window.location.pathname);
     }
@@ -274,14 +296,20 @@ export function OrderDetails({ orderId }: { orderId: string }) {
       setActiveGatewaySession(null);
       if (msg.status === "success") {
         clearPendingPaymentOrder();
+        setExchangeFeeOutcome("success");
+        setExchangeFeeOutcomeMsg("Your exchange shipping fee is confirmed. Our warehouse will now dispatch your replacement.");
         toast.success("Exchange shipping fee paid successfully! Your replacement is queued for dispatch.");
       } else if (msg.status === "pending" || msg.status === "verifying") {
+        setExchangeFeeOutcome("pending");
+        setExchangeFeeOutcomeMsg("We are verifying your exchange shipping fee payment with your bank.");
         if (loadedExchangeGatewayOrderId) {
           void apiClient
             .post("/orders/sync-payment", { orderId: loadedExchangeGatewayOrderId })
             .then((res) => {
               if (res.data?.data?.isConfirmed) {
                 clearPendingPaymentOrder();
+                setExchangeFeeOutcome("success");
+                setExchangeFeeOutcomeMsg("Your exchange shipping fee is verified. Our warehouse will now dispatch your replacement.");
                 toast.success("Exchange shipping fee verified! Your replacement is queued for dispatch.");
               }
             })
@@ -289,6 +317,8 @@ export function OrderDetails({ orderId }: { orderId: string }) {
         }
       } else if (msg.status === "failed" || msg.status === "cancelled") {
         clearPendingPaymentOrder();
+        setExchangeFeeOutcome("failed");
+        setExchangeFeeOutcomeMsg("Payment was cancelled or declined. Your replacement has not been dispatched yet. You can retry payment anytime below.");
         toast.error("Exchange shipping fee payment was cancelled or failed. Please try again.");
       }
       queryClient.invalidateQueries({ queryKey: ["order", orderId] });
@@ -403,8 +433,14 @@ export function OrderDetails({ orderId }: { orderId: string }) {
     "DELIVERED",
     "NDR",
   ].includes(forwardShipmentStatus);
+  const cancelRequest = order.cancellationRequest;
+  const cancelRequestStatus = String(cancelRequest?.status || "").toLowerCase();
+  const hasPendingCancelRequest = cancelRequestStatus === "pending" && !isCancelled && !isRefunded;
+  const hasRejectedCancelRequest = cancelRequestStatus === "rejected" && !isCancelled && !isRefunded;
   const canCustomerCancel =
-    (statusLower === "confirmed" || statusLower === "processing") && !isShipmentPackedOrBeyond;
+    (statusLower === "confirmed" || statusLower === "processing") &&
+    !isShipmentPackedOrBeyond &&
+    !hasPendingCancelRequest;
   const isPackedOrShipped =
     statusLower === "packed" ||
     statusLower === "shipped" ||
@@ -414,9 +450,7 @@ export function OrderDetails({ orderId }: { orderId: string }) {
 
   const exchangesList = getOrderExchangesList(order);
   const exchangeDetails = exchangesList[exchangesList.length - 1] || order.exchangeDetails;
-  const defaultConfiguredFee =
-    typeof publicSettings?.exchangeShippingFee === "number" ? publicSettings.exchangeShippingFee : 299;
-  const inferredExchange = inferExchangeProgressFromNotes(order.notes, order.status, defaultConfiguredFee);
+  const inferredExchange = inferExchangeProgressFromNotes(order.notes, order.status, 0);
   const exchangeStage = exchangeDetails?.stage || inferredExchange.stage;
   const isUnderExchange =
     isExchangeRequested ||
@@ -428,6 +462,7 @@ export function OrderDetails({ orderId }: { orderId: string }) {
   const hasExchangeableItems =
     Array.isArray(order.items) &&
     order.items.some((item: any) => {
+      if (!isOrderItemExchangeEligible(item)) return false;
       const matched = findExchangeForOrderItem(order, item);
       return !matched || ["rejected", "qc_failed"].includes(matched.stage);
     });
@@ -483,6 +518,8 @@ export function OrderDetails({ orderId }: { orderId: string }) {
                     const syncRes = await apiClient.post("/orders/sync-payment", { orderId: feeRef });
                     if (syncRes.data?.data?.isConfirmed) {
                       clearPendingPaymentOrder();
+                      setExchangeFeeOutcome("success");
+                      setExchangeFeeOutcomeMsg("Your exchange shipping fee is verified. Our warehouse will now dispatch your replacement.");
                       toast.success("Exchange shipping fee verified! Your replacement is queued for dispatch.");
                     }
                   } catch {
@@ -502,6 +539,8 @@ export function OrderDetails({ orderId }: { orderId: string }) {
                       }
                       setActiveGatewaySession(null);
                       clearPendingPaymentOrder();
+                      setExchangeFeeOutcome("success");
+                      setExchangeFeeOutcomeMsg("Your exchange shipping fee is verified. Our warehouse will now dispatch your replacement.");
                       try {
                         if (!gwWin.closed) gwWin.close();
                       } catch {}
@@ -529,13 +568,20 @@ export function OrderDetails({ orderId }: { orderId: string }) {
       const res = await apiClient.post("/orders/sync-payment", { orderId: gwOrderId });
       const result = res.data?.data;
       if (result?.isConfirmed) {
+        setExchangeFeeOutcome("success");
+        setExchangeFeeOutcomeMsg(
+          result.message || "Your exchange shipping fee is verified. Our warehouse will now dispatch your replacement."
+        );
         toast.success(
           result.message || "Exchange shipping fee verified! Your replacement is queued for dispatch."
         );
         queryClient.invalidateQueries({ queryKey: ["order", orderId] });
         queryClient.invalidateQueries({ queryKey: ["orders"] });
       } else {
-        toast.info(result?.message || "Payment is still pending confirmation at the gateway.");
+        const pendingMsg = result?.message || "Payment is still pending confirmation at the gateway.";
+        setExchangeFeeOutcome("pending");
+        setExchangeFeeOutcomeMsg(pendingMsg);
+        toast.info(pendingMsg);
       }
     } catch (err: any) {
       toast.error(err.response?.data?.error || "Could not verify exchange fee payment status.");
@@ -610,11 +656,13 @@ export function OrderDetails({ orderId }: { orderId: string }) {
 
   return (
     <div className="flex flex-col w-full font-sans gap-4 sm:gap-5 pb-10">
-      {/* 1. Desktop Back Navigation (Mobile uses sticky bar in AccountLayoutModule) */}
+      {/* 1. Desktop Back Navigation (never routes back to external payment gateway after fee callback) */}
       <button
         type="button"
         onClick={() => {
-          if (typeof window !== "undefined" && window.history.length > 1) {
+          if (exchangeFeeOutcome) {
+            router.push("/account");
+          } else if (typeof window !== "undefined" && window.history.length > 1) {
             router.back();
           } else {
             router.push("/account/orders");
@@ -623,8 +671,67 @@ export function OrderDetails({ orderId }: { orderId: string }) {
         className="hidden lg:inline-flex items-center gap-1.5 text-slate-500 hover:text-brand text-xs font-bold uppercase tracking-wider transition-colors w-fit py-1 cursor-pointer"
       >
         <ArrowLeft className="w-4 h-4" />
-        <span>Back to Orders</span>
+        <span>{exchangeFeeOutcome ? "Back to Profile" : "Back to Orders"}</span>
       </button>
+
+      {/* 1.5 Persistent Exchange Fee Payment Result Card */}
+      {exchangeFeeOutcome && (
+        <div
+          role="status"
+          className={`rounded-xl border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-2xs ${
+            exchangeFeeOutcome === "success"
+              ? "bg-emerald-50 border-emerald-200 text-emerald-950"
+              : exchangeFeeOutcome === "failed"
+              ? "bg-red-50 border-red-200 text-red-950"
+              : "bg-amber-50 border-amber-200 text-amber-950"
+          }`}
+        >
+          <div className="flex items-start gap-3 min-w-0">
+            {exchangeFeeOutcome === "success" ? (
+              <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+            ) : exchangeFeeOutcome === "failed" ? (
+              <XCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+            ) : (
+              <Clock className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+            )}
+            <div className="min-w-0">
+              <p className="text-sm font-bold">
+                {exchangeFeeOutcome === "success"
+                  ? "Exchange Shipping Fee Paid & Confirmed"
+                  : exchangeFeeOutcome === "failed"
+                  ? "Exchange Shipping Fee Payment Failed / Cancelled"
+                  : "Exchange Shipping Fee Payment Verifying"}
+              </p>
+              {exchangeFeeOutcomeMsg && (
+                <p className="text-xs mt-0.5 opacity-90">{exchangeFeeOutcomeMsg}</p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Link
+              href="/account"
+              className="px-3.5 py-2 rounded-lg text-xs font-bold bg-slate-900 hover:bg-black text-white transition-colors"
+            >
+              Back to Profile
+            </Link>
+            <Link
+              href="/account/orders"
+              className="px-3.5 py-2 rounded-lg text-xs font-bold bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 transition-colors"
+            >
+              My Orders
+            </Link>
+            <button
+              type="button"
+              onClick={() => setExchangeFeeOutcome(null)}
+              aria-label="Dismiss payment status notice"
+              className="px-2 py-2 rounded-lg text-xs font-bold text-slate-500 hover:text-slate-900 cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 2. Top Header Card: Order ID, Status, Date & Quick Actions */}
       <div className="bg-white border border-slate-200/90 rounded-xl p-4 sm:p-6 shadow-2xs flex flex-col gap-4">
@@ -639,6 +746,12 @@ export function OrderDetails({ orderId }: { orderId: string }) {
               >
                 {statusBadge.label}
               </span>
+              {hasPendingCancelRequest && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border bg-red-50 text-red-700 border-red-200">
+                  <Clock className="w-3 h-3 text-red-600 shrink-0" />
+                  <span>Cancel Request Pending</span>
+                </span>
+              )}
               {order.paymentMethod && (
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md">
                   {order.paymentMethod === "cod" ? "COD" : order.paymentMethod.toUpperCase()}
@@ -692,7 +805,7 @@ export function OrderDetails({ orderId }: { orderId: string }) {
               className="w-full sm:w-auto min-h-[44px] border border-red-200 hover:border-red-500 text-red-700 bg-red-50/70 hover:bg-red-100 text-xs font-bold tracking-wider uppercase px-4 py-2.5 rounded-lg transition-colors inline-flex items-center justify-center gap-2 shadow-2xs cursor-pointer"
             >
               <XCircle className="w-4 h-4" />
-              <span>Cancel Order</span>
+              <span>Request to Cancel</span>
             </button>
           )}
 
@@ -744,6 +857,45 @@ export function OrderDetails({ orderId }: { orderId: string }) {
             ))}
         </div>
       </div>
+
+      {hasPendingCancelRequest && (
+        <div className="p-3.5 sm:p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 flex items-start gap-2.5 shadow-2xs">
+          <Clock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <div className="space-y-1 min-w-0">
+            <p className="font-bold">Cancellation Request Pending Review</p>
+            <p className="text-amber-900 leading-relaxed">
+              We have received your request to cancel this order
+              {cancelRequest?.reason ? ` (Reason: "${cancelRequest.reason}")` : ""}. Your order status has{" "}
+              <strong>not</strong> changed yet — our team will approve or reject your request shortly. Any eligible refund is processed manually after approval.
+            </p>
+            {cancelRequest?.requestedAt && (
+              <p className="text-[11px] text-amber-800/80">
+                Requested on{" "}
+                {new Date(cancelRequest.requestedAt).toLocaleString("en-IN", {
+                  day: "numeric",
+                  month: "short",
+                  year: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {hasRejectedCancelRequest && (
+        <div className="p-3.5 sm:p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-800 flex items-start gap-2.5 shadow-2xs">
+          <AlertTriangle className="w-4 h-4 text-slate-600 shrink-0 mt-0.5" />
+          <div className="space-y-0.5 min-w-0">
+            <p className="font-bold">Cancellation Request Declined</p>
+            <p className="text-slate-700 leading-relaxed">
+              Your previous cancellation request was declined by our team and your order remains active.
+              {cancelRequest?.adminNote ? ` Note: ${cancelRequest.adminNote}` : ""}
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* 3. Order Progress Stepper OR Payment Issue / Cancelled Alert */}
       {isFailed || isPendingPayment ? (
@@ -891,7 +1043,7 @@ export function OrderDetails({ orderId }: { orderId: string }) {
                   <div>
                     <p className="font-bold">Refund Processing Queue: {formatPrice(pendingAmt)}</p>
                     <p className="text-amber-900 font-normal mt-0.5">
-                      Our team will process your refund back to your original payment source within 24–48 hours.
+                      Our team will review and process your eligible refund manually back to your original payment source (typically 1–5 business days once initiated).
                     </p>
                   </div>
                   <a
@@ -1112,10 +1264,18 @@ export function OrderDetails({ orderId }: { orderId: string }) {
               label:
                 feeStatus === "cod_on_replacement"
                   ? `COD ₹${feeAmount}`
-                  : feeSettled
+                  : feeStatus === "waived"
+                  ? "Fee Waived"
+                  : feeSettled && feeAmount > 0
                   ? "Fee Settled"
-                  : `Fee ₹${feeAmount}`,
-              active: feeSettled || replacementDispatched || isExComp,
+                  : feeAmount > 0 && qcPassed
+                  ? `Fee ₹${feeAmount}`
+                  : "Shipping Fee",
+              active:
+                feeStatus === "waived" ||
+                (feeSettled && feeAmount > 0) ||
+                replacementDispatched ||
+                isExComp,
             },
             {
               label: isExComp ? "Completed" : "Replacement Sent",
@@ -1565,7 +1725,7 @@ export function OrderDetails({ orderId }: { orderId: string }) {
                           ? "bg-blue-50 text-blue-700 border border-blue-200"
                           : feeStatus === "waived"
                           ? "bg-slate-100 text-slate-700 border border-slate-200"
-                          : "bg-amber-50 text-amber-800 border border-amber-200"
+                          : "bg-slate-100 text-slate-600 border border-slate-200"
                       }`}
                     >
                       {feeStatus === "paid_online" && `Paid Online (₹${feeAmount})`}
@@ -1573,7 +1733,11 @@ export function OrderDetails({ orderId }: { orderId: string }) {
                       {feeStatus === "cod_on_replacement" && `COD on Delivery (₹${feeAmount})`}
                       {feeStatus === "waived" && "Waived (₹0)"}
                       {feeStatus === "pending" &&
-                        (qcPassed ? `Due: ₹${feeAmount}` : `₹${feeAmount} (Post QC)`)}
+                        (qcPassed && feeAmount > 0
+                          ? `Due: ₹${feeAmount}`
+                          : feeAmount > 0
+                          ? `₹${feeAmount} (Post QC)`
+                          : "Decided after QC")}
                     </span>
                   </div>
 
@@ -1657,13 +1821,23 @@ export function OrderDetails({ orderId }: { orderId: string }) {
                 const itemName = item.name || item.product?.name || "Riding Gear";
                 const unitPrice = item.price ?? item.unitPrice ?? 0;
                 const lineTotal = unitPrice * (item.quantity || 1);
+                const itemEligibility = getOrderItemExchangeEligibility(item);
+                const isItemEligibleByPolicy =
+                  typeof item?.exchangeEligible === "boolean"
+                    ? item.exchangeEligible
+                    : itemEligibility.eligible;
+                const itemBlockedReason =
+                  item?.exchangeBlockedReason || itemEligibility.reason;
                 const matchedItemExchange = findExchangeForOrderItem(order, item);
                 const itemHasActiveExchange = Boolean(
                   matchedItemExchange &&
                     !["rejected", "qc_failed"].includes(matchedItemExchange.stage)
                 );
                 const canExchangeThisItem =
-                  wasDelivered && exchangeWindowStatus.allowed && !itemHasActiveExchange;
+                  wasDelivered &&
+                  exchangeWindowStatus.allowed &&
+                  isItemEligibleByPolicy &&
+                  !itemHasActiveExchange;
 
                 const imageNode = (
                   <div className="relative w-16 h-16 sm:w-20 sm:h-20 bg-slate-50 border border-slate-200/80 rounded-lg shrink-0 flex items-center justify-center p-1 overflow-hidden">
@@ -1725,8 +1899,8 @@ export function OrderDetails({ orderId }: { orderId: string }) {
                     </div>
 
                     {/* Per-item Exchange Status or Action Button */}
-                    {(matchedItemExchange || canExchangeThisItem) && (
-                      <div className="flex items-center gap-2 shrink-0 sm:self-center">
+                    {(matchedItemExchange || canExchangeThisItem || (wasDelivered && !isItemEligibleByPolicy)) && (
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-2 shrink-0 sm:self-center">
                         {matchedItemExchange && (
                           <span
                             className={`text-[10px] font-bold uppercase px-2.5 py-1 rounded-full border ${
@@ -1741,6 +1915,15 @@ export function OrderDetails({ orderId }: { orderId: string }) {
                           >
                             Exchange:{" "}
                             {String(matchedItemExchange.stage || "requested").replace(/_/g, " ")}
+                          </span>
+                        )}
+
+                        {!matchedItemExchange && wasDelivered && !isItemEligibleByPolicy && (
+                          <span
+                            title={itemBlockedReason}
+                            className="text-[10px] font-bold uppercase px-2.5 py-1 rounded-full bg-slate-100 text-slate-500 border border-slate-200"
+                          >
+                            Non-Exchangeable
                           </span>
                         )}
 
@@ -1958,6 +2141,8 @@ export function OrderDetails({ orderId }: { orderId: string }) {
         skipCartClear={true}
         onSuccess={() => {
           setUpiFeeModalData((prev) => ({ ...prev, isOpen: false }));
+          setExchangeFeeOutcome("success");
+          setExchangeFeeOutcomeMsg("Your exchange shipping fee is confirmed. Our warehouse will now dispatch your replacement.");
           queryClient.invalidateQueries({ queryKey: ["order", orderId] });
           queryClient.invalidateQueries({ queryKey: ["orders"] });
         }}

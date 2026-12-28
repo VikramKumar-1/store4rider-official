@@ -44,7 +44,7 @@ export function useCancelOrder() {
       queryClient.invalidateQueries({ queryKey: ["orders"] });
       queryClient.invalidateQueries({ queryKey: ["order", variables.orderId] });
       queryClient.invalidateQueries({ queryKey: ["shipments", "order", variables.orderId] });
-      toast.success(data?.message || "Order cancelled successfully");
+      toast.success(data?.message || "Cancellation request submitted for review");
     },
     onError: (error: any, variables) => {
       queryClient.invalidateQueries({ queryKey: ["orders"] });

@@ -1,9 +1,16 @@
 "use client";
 
-import React from "react";
+import React, { Suspense } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { ShoppingBagIcon, ExclamationTriangleIcon, ArrowPathRoundedSquareIcon, ArrowLeftIcon } from "@heroicons/react/24/outline";
+import { usePathname, useSearchParams } from "next/navigation";
+import {
+  ShoppingBagIcon,
+  ExclamationTriangleIcon,
+  ArrowPathRoundedSquareIcon,
+  ArrowLeftIcon,
+  XCircleIcon,
+  ReceiptRefundIcon,
+} from "@heroicons/react/24/outline";
 import { useAdminOrderCounts } from "@/core/hooks/useAdminOrders";
 import { useAuthStore } from "@/stores/useAuthStore";
 
@@ -11,12 +18,17 @@ interface OrdersNavTabsProps {
   className?: string;
 }
 
-export const OrdersNavTabs: React.FC<OrdersNavTabsProps> = ({ className = "" }) => {
+const OrdersNavTabsInner: React.FC<OrdersNavTabsProps> = ({ className = "" }) => {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const statusParam = searchParams.get("status") || "";
   const { user } = useAuthStore();
   const { data: counts } = useAdminOrderCounts();
 
   const isCustomerCare = user?.role === "customer_care" || user?.role === "customer_support";
+  const isAdminOnly = user?.role === "admin" || user?.role === "super_admin";
+  const isCancelRequestsActive = pathname === "/admin/orders" && statusParam === "cancel_requested";
+  const isCancelledOrdersActive = pathname === "/admin/orders" && statusParam === "cancelled";
 
   const allTabs = [
     {
@@ -26,9 +38,33 @@ export const OrdersNavTabs: React.FC<OrdersNavTabsProps> = ({ className = "" }) 
       count: counts?.activeCount,
       countColor: "bg-slate-100 text-slate-700",
       activeColor: "border-brand text-brand",
-      isActive: pathname === "/admin/orders" || /^\/admin\/orders\/[0-9a-fA-F-]+$/.test(pathname),
+      isActive:
+        (pathname === "/admin/orders" && !isCancelRequestsActive && !isCancelledOrdersActive) ||
+        /^\/admin\/orders\/[0-9a-fA-F-]+$/.test(pathname),
       description: "Confirmed Customer Orders",
       hideForSupport: true,
+    },
+    {
+      name: "Cancel Requests",
+      href: "/admin/orders?status=cancel_requested",
+      icon: XCircleIcon,
+      count: counts?.cancelRequestCount,
+      countColor: counts?.cancelRequestCount ? "bg-red-100 text-red-700 font-bold" : "bg-slate-100 text-slate-500",
+      activeColor: "border-red-600 text-red-600",
+      isActive: isCancelRequestsActive,
+      description: "Pending Cancellation Approvals",
+      hideForSupport: false,
+    },
+    {
+      name: "Cancelled Orders",
+      href: "/admin/orders?status=cancelled",
+      icon: XCircleIcon,
+      count: counts?.cancelledCount,
+      countColor: counts?.cancelledCount ? "bg-slate-200 text-slate-800 font-bold" : "bg-slate-100 text-slate-500",
+      activeColor: "border-slate-700 text-slate-900",
+      isActive: isCancelledOrdersActive,
+      description: "Approved & Staff-Cancelled Orders",
+      hideForSupport: false,
     },
     {
       name: "Failed Transactions",
@@ -52,11 +88,25 @@ export const OrdersNavTabs: React.FC<OrdersNavTabsProps> = ({ className = "" }) 
       description: "Size & Defect Swaps",
       hideForSupport: true,
     },
+    {
+      name: "Refunds",
+      href: "/admin/orders/refunds",
+      icon: ReceiptRefundIcon,
+      count: undefined,
+      countColor: "bg-emerald-100 text-emerald-700 font-bold",
+      activeColor: "border-emerald-600 text-emerald-700",
+      isActive: pathname === "/admin/orders/refunds",
+      description: "Refund History Ledger",
+      hideForSupport: true,
+      adminOnly: true,
+    },
   ];
 
-  const visibleTabs = isCustomerCare 
-    ? allTabs.filter(t => !t.hideForSupport) 
-    : allTabs;
+  const visibleTabs = allTabs.filter((t: any) => {
+    if (t.adminOnly && !isAdminOnly) return false;
+    if (isCustomerCare && t.hideForSupport) return false;
+    return true;
+  });
 
   return (
     <div className={`admin-clay-card rounded-2xl font-sans ${className}`}>
@@ -101,3 +151,9 @@ export const OrdersNavTabs: React.FC<OrdersNavTabsProps> = ({ className = "" }) 
     </div>
   );
 };
+
+export const OrdersNavTabs: React.FC<OrdersNavTabsProps> = (props) => (
+  <Suspense fallback={<div className={`admin-clay-card rounded-2xl h-11 ${props.className || ""}`} />}>
+    <OrdersNavTabsInner {...props} />
+  </Suspense>
+);

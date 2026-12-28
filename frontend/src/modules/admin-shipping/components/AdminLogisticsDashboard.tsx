@@ -38,7 +38,7 @@ import { OrderQuickViewModal } from "@/modules/admin-orders/components/OrderQuic
 import { ShippingLabelModal } from "./ShippingLabelModal";
 import { AdminTrackingModal } from "./AdminTrackingModal";
 
-type FilterStatus = "ALL" | "NEW" | "PACKED" | "IN_TRANSIT" | "OUT_FOR_DELIVERY" | "DELIVERED" | "ISSUE" | "SNAPMINT_PORTAL" | "EDGISTIFY";
+type FilterStatus = "ALL" | "NEW" | "PACKED" | "IN_TRANSIT" | "OUT_FOR_DELIVERY" | "DELIVERED" | "ISSUE" | "CANCEL_REQUESTED" | "CANCELLED" | "SNAPMINT_PORTAL" | "EDGISTIFY";
 
 export function AdminLogisticsDashboard() {
   const [activeFilter, setActiveFilter] = useState<FilterStatus>("NEW");
@@ -437,13 +437,17 @@ export function AdminLogisticsDashboard() {
                 { label: "In Transit", key: "IN_TRANSIT", icon: Truck },
                 { label: "Delivered", key: "DELIVERED", icon: CheckCircle2 },
                 { label: "Issues", key: "ISSUE", icon: AlertTriangle },
+                { label: "Cancel Req", key: "CANCEL_REQUESTED", icon: XCircle },
+                { label: "Cancelled", key: "CANCELLED", icon: XCircle },
                 { label: "Snapmint Portal", key: "SNAPMINT_PORTAL", icon: CreditCard },
                 { label: "Edgistify", key: "EDGISTIFY", icon: Building2 },
               ].map((filter) => {
                 const Icon = filter.icon;
                 const isActive = activeFilter === filter.key;
                 const isEdgTab = filter.key === "EDGISTIFY";
+                const isCancelReqTab = filter.key === "CANCEL_REQUESTED";
                 const edgCount = Number(pipeline?.edgistifyTotal || 0);
+                const cancelReqCount = Number(pipeline?.cancelRequestTotal || 0);
                 return (
                   <button
                     key={filter.key}
@@ -453,14 +457,27 @@ export function AdminLogisticsDashboard() {
                       isActive
                         ? isEdgTab
                           ? "bg-orange-600 text-white"
+                          : isCancelReqTab
+                          ? "bg-red-600 text-white"
                           : "bg-zinc-900 text-white"
                         : isEdgTab
                           ? "bg-orange-50 text-orange-800 hover:bg-orange-100 border border-orange-200"
+                          : isCancelReqTab && cancelReqCount > 0
+                          ? "bg-red-50 text-red-800 hover:bg-red-100 border border-red-200"
                           : "bg-white text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 border border-zinc-200"
                     }`}
                   >
-                    <Icon className={`w-3.5 h-3.5 ${isActive ? "text-white" : isEdgTab ? "text-orange-600" : "text-zinc-400"}`} />
+                    <Icon className={`w-3.5 h-3.5 ${isActive ? "text-white" : isEdgTab ? "text-orange-600" : isCancelReqTab && cancelReqCount > 0 ? "text-red-600" : "text-zinc-400"}`} />
                     <span>{filter.label}</span>
+                    {isCancelReqTab && cancelReqCount > 0 && (
+                      <span
+                        className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
+                          isActive ? "bg-white/25 text-white" : "bg-red-200/80 text-red-900"
+                        }`}
+                      >
+                        {cancelReqCount}
+                      </span>
+                    )}
                     {isEdgTab && edgCount > 0 && (
                       <span
                         className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
@@ -567,6 +584,9 @@ export function AdminLogisticsDashboard() {
                     const isCancelled = order.orderStatus === "cancelled" || (order as any).paymentStatus === "cancelled";
                     const isRefunded = order.orderStatus === "refunded" || order.orderStatus === "returned" || (order as any).paymentStatus === "refunded";
                     const isUnsettled = isPendingPayment || isPaymentFailed || isCancelled || isRefunded;
+                    const hasPendingCancelRequest = Boolean(
+                      (order as any).cancellationRequest?.status === "pending" && !isCancelled && !isRefunded
+                    );
 
                     const isNew = order.fulfillmentStatus === "NEW" && !isUnsettled;
                     const isPacked = order.fulfillmentStatus === "PACKED" && !isUnsettled;
@@ -765,9 +785,25 @@ export function AdminLogisticsDashboard() {
                               </span>
                             )}
                             {isCancelled && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap">
-                                <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
+                              <span
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-50 text-red-700 border border-red-200 whitespace-nowrap"
+                                title={(order as any).cancelReason ? `Cancelled: ${(order as any).cancelReason}` : "Order cancelled"}
+                              >
+                                <XCircle className="w-3 h-3 text-red-600 shrink-0" />
                                 Cancelled
+                              </span>
+                            )}
+                            {hasPendingCancelRequest && (
+                              <span
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800 border border-red-300 whitespace-nowrap"
+                                title={
+                                  (order as any).cancellationRequest?.reason
+                                    ? `Customer requested cancellation: ${(order as any).cancellationRequest.reason} — HOLD PACKING`
+                                    : "Customer requested cancellation — HOLD PACKING"
+                                }
+                              >
+                                <AlertTriangle className="w-3 h-3 text-red-600 shrink-0" />
+                                Cancel Req Pending · Hold
                               </span>
                             )}
                             {isRefunded && (
@@ -1153,7 +1189,16 @@ export function AdminLogisticsDashboard() {
                             </button>
 
                             {isNew ? (
-                              (order as any).edgistify?.fulfillmentMode === "edgistify" ? (
+                              hasPendingCancelRequest ? (
+                                <Link
+                                  href={`/admin/orders/${order.id}`}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-semibold text-xs transition-colors"
+                                  title="Do not pack! Customer cancellation request pending review"
+                                >
+                                  <AlertTriangle className="w-3 h-3" />
+                                  <span>Hold · Review</span>
+                                </Link>
+                              ) : (order as any).edgistify?.fulfillmentMode === "edgistify" ? (
                                 <button
                                   type="button"
                                   onClick={() => setFulfillOrderId(order.id)}
@@ -1176,11 +1221,19 @@ export function AdminLogisticsDashboard() {
                               )
                             ) : isUnsettled ? (
                               <span
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-100 text-slate-400 font-bold text-xs border border-slate-200 cursor-not-allowed"
-                                title="Cannot pack unpaid or cancelled order"
+                                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md font-bold text-xs border cursor-not-allowed ${
+                                  isCancelled
+                                    ? "bg-red-50 text-red-600 border-red-200"
+                                    : "bg-slate-100 text-slate-400 border-slate-200"
+                                }`}
+                                title={
+                                  isCancelled
+                                    ? "Order cancelled — do not pack or dispatch"
+                                    : "Cannot pack unpaid or cancelled order"
+                                }
                               >
-                                <Package className="w-3 h-3 text-slate-300" />
-                                <span>Unpaid</span>
+                                <XCircle className={`w-3 h-3 ${isCancelled ? "text-red-500" : "text-slate-300"}`} />
+                                <span>{isCancelled ? "Cancelled" : isRefunded ? "Refunded" : "Unpaid"}</span>
                               </span>
                             ) : order.shipment && String(order.shipment.status || "").toUpperCase() !== "CANCELLED" ? (
                               <>

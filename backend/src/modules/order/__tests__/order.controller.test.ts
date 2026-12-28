@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 import { OrderController } from "../order.controller";
 import { OrderService } from "../order.service";
+import { OrderRepository } from "../order.repository";
 import { OrderValidator } from "../order.validator";
 import { UserService } from "../../user/user.service";
 
@@ -30,6 +31,8 @@ vi.mock("../../audit-log/audit-log.service", () => ({
 vi.mock("../../../core/config/env", () => ({
   ENV: {
     FRONTEND_URL: "https://www.store4riders.com/",
+    JWT_ACCESS_SECRET: "test-customer-access-secret",
+    JWT_REFRESH_SECRET: "test-customer-refresh-secret",
   },
 }));
 
@@ -595,5 +598,68 @@ describe("OrderController.cancelOrder", () => {
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json.success).toBe(true);
+  });
+
+  it("streams only matching order_update SSE events to the authenticated order owner and blocks non-owners", async () => {
+    const { generateTokens } = await import("../../../core/utils/jwt");
+    const { adminEventHub } = await import("../../../core/events/adminEventHub");
+    const { UserRepository } = await import("../../user/user.repository");
+    const userSpy = vi.spyOn(UserRepository, "findById").mockResolvedValue({
+      _id: "cust_sse_mock",
+      isActive: true,
+      role: "customer",
+      tokenVersion: 0,
+    } as any);
+    try {
+      const ownerToken = generateTokens("cust_sse_1", "customer", 0).accessToken;
+      const otherToken = generateTokens("cust_sse_other", "customer", 0).accessToken;
+
+      vi.mocked(OrderRepository.findById).mockResolvedValue({
+        _id: "ord_sse_1",
+        orderNumber: "OD-SSE-1",
+        userId: "cust_sse_1",
+        status: "confirmed",
+      } as any);
+
+      const noAuthReq = new NextRequest("https://api.store4riders.com/api/v1/orders/ord_sse_1/stream", {
+        method: "GET",
+      });
+      await expect(OrderController.orderLiveStream(noAuthReq, "ord_sse_1")).rejects.toThrow();
+
+      const idorReq = new NextRequest(
+        `https://api.store4riders.com/api/v1/orders/ord_sse_1/stream?token=${encodeURIComponent(otherToken)}`,
+        { method: "GET" }
+      );
+      const idorRes = await OrderController.orderLiveStream(idorReq, "ord_sse_1");
+      expect(idorRes.status).toBe(404);
+
+      const ac = new AbortController();
+      const okReq = new NextRequest(
+        `https://api.store4riders.com/api/v1/orders/ord_sse_1/stream?token=${encodeURIComponent(ownerToken)}`,
+        { method: "GET", signal: ac.signal }
+      );
+      const okRes = await OrderController.orderLiveStream(okReq, "ord_sse_1");
+      expect(okRes.status).toBe(200);
+      expect(okRes.headers.get("Content-Type")).toContain("text/event-stream");
+
+      const reader = okRes.body!.getReader();
+      const decoder = new TextDecoder();
+      const firstChunk = decoder.decode((await reader.read()).value);
+      expect(firstChunk).toContain("event: connected");
+
+      // Unrelated order event MUST be ignored
+      adminEventHub.publish("ORDER_STATUS_CHANGED", { orderId: "ord_other_999", status: "shipped" });
+      // Matching order event MUST push instantly
+      adminEventHub.publish("ORDER_STATUS_CHANGED", { orderId: "ord_sse_1", status: "shipped" });
+
+      const secondChunk = decoder.decode((await reader.read()).value);
+      expect(secondChunk).toContain("event: order_update");
+      expect(secondChunk).toContain("ord_sse_1");
+      expect(secondChunk).not.toContain("ord_other_999");
+
+      ac.abort();
+    } finally {
+      userSpy.mockRestore();
+    }
   });
 });

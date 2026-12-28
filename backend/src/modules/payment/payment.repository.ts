@@ -153,4 +153,151 @@ export class PaymentRepository {
       .lean()
       .exec() as unknown as IPayment[];
   }
+
+  /**
+   * Returns a paginated, searchable ledger of all recorded refunds by unwinding
+   * existing `Payment.refunds[]` documents (zero extra storage / zero new collection).
+   */
+  static async findRefundsPaginated(params: {
+    page: number;
+    limit: number;
+    search?: string;
+    gateway?: string;
+    status?: string;
+  }): Promise<{
+    items: Array<{
+      paymentId: string;
+      orderId: string;
+      orderNumber: string;
+      orderStatus: string;
+      customerName: string;
+      customerEmail: string;
+      customerPhone: string;
+      gateway: string;
+      paymentMethod: string;
+      paymentStatus: string;
+      paymentAmount: number;
+      gatewayOrderId: string;
+      gatewayPaymentId: string;
+      refundId: string;
+      amount: number;
+      reason: string;
+      status: string;
+      createdAt: Date | string;
+    }>;
+    totalCount: number;
+  }> {
+    const page = Math.max(1, Math.floor(params.page || 1));
+    const limit = Math.min(100, Math.max(1, Math.floor(params.limit || 20)));
+    const skip = (page - 1) * limit;
+
+    const preMatch: Record<string, any> = {
+      "refunds.0": { $exists: true },
+    };
+    if (params.gateway && params.gateway !== "all") {
+      preMatch.gateway = String(params.gateway).trim().toLowerCase();
+    }
+
+    const postMatch: Record<string, any> = {};
+    if (params.status && params.status !== "all") {
+      postMatch["refunds.status"] = new RegExp(
+        `^${String(params.status).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+        "i"
+      );
+    }
+
+    if (params.search && params.search.trim()) {
+      const escaped = params.search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const rx = new RegExp(escaped, "i");
+      postMatch.$or = [
+        { "refunds.refundId": rx },
+        { "refunds.reason": rx },
+        { gatewayOrderId: rx },
+        { gatewayPaymentId: rx },
+        { "orderDoc.orderNumber": rx },
+        { "orderDoc.shippingAddress.fullName": rx },
+        { "orderDoc.customerEmail": rx },
+        { "orderDoc.guestEmail": rx },
+      ];
+    }
+
+    const pipeline: any[] = [
+      { $match: preMatch },
+      { $unwind: "$refunds" },
+      {
+        $addFields: {
+          orderObjId: {
+            $convert: {
+              input: "$orderId",
+              to: "objectId",
+              onError: null,
+              onNull: null,
+            },
+          },
+        },
+      },
+      {
+        $lookup: {
+          from: "orders",
+          localField: "orderObjId",
+          foreignField: "_id",
+          as: "orderDoc",
+        },
+      },
+      {
+        $unwind: {
+          path: "$orderDoc",
+          preserveNullAndEmptyArrays: true,
+        },
+      },
+      ...(Object.keys(postMatch).length > 0 ? [{ $match: postMatch }] : []),
+      {
+        $sort: {
+          "refunds.createdAt": -1,
+          updatedAt: -1,
+          _id: -1,
+        },
+      },
+      {
+        $facet: {
+          items: [
+            { $skip: skip },
+            { $limit: limit },
+            {
+              $project: {
+                _id: 0,
+                paymentId: { $toString: "$_id" },
+                orderId: { $ifNull: ["$orderId", ""] },
+                orderNumber: { $ifNull: ["$orderDoc.orderNumber", "$orderId"] },
+                orderStatus: { $ifNull: ["$orderDoc.status", ""] },
+                customerName: { $ifNull: ["$orderDoc.shippingAddress.fullName", "Customer"] },
+                customerEmail: {
+                  $ifNull: ["$orderDoc.customerEmail", { $ifNull: ["$orderDoc.guestEmail", ""] }],
+                },
+                customerPhone: { $ifNull: ["$orderDoc.shippingAddress.phone", ""] },
+                gateway: { $ifNull: ["$gateway", ""] },
+                paymentMethod: { $ifNull: ["$method", ""] },
+                paymentStatus: { $ifNull: ["$status", ""] },
+                paymentAmount: { $ifNull: ["$amount", 0] },
+                gatewayOrderId: { $ifNull: ["$gatewayOrderId", ""] },
+                gatewayPaymentId: { $ifNull: ["$gatewayPaymentId", ""] },
+                refundId: { $ifNull: ["$refunds.refundId", ""] },
+                amount: { $ifNull: ["$refunds.amount", 0] },
+                reason: { $ifNull: ["$refunds.reason", ""] },
+                status: { $ifNull: ["$refunds.status", "processed"] },
+                createdAt: { $ifNull: ["$refunds.createdAt", "$updatedAt"] },
+              },
+            },
+          ],
+          totalCount: [{ $count: "count" }],
+        },
+      },
+    ];
+
+    const [result] = await PaymentModel.aggregate(pipeline).exec();
+    return {
+      items: Array.isArray(result?.items) ? result.items : [],
+      totalCount: Number(result?.totalCount?.[0]?.count || 0),
+    };
+  }
 }

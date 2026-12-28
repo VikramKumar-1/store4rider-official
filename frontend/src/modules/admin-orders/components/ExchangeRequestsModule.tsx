@@ -22,6 +22,7 @@ import {
   PhoneIcon,
   EnvelopeIcon,
   ChatBubbleLeftRightIcon,
+  ArrowPathIcon,
   ArrowPathRoundedSquareIcon,
   CheckCircleIcon,
   XCircleIcon,
@@ -112,7 +113,7 @@ export const ExchangeRequestsModule = () => {
   }, [search]);
 
   const { data: settings } = usePublicSettings();
-  const defaultFee = typeof settings?.exchangeShippingFee === "number" ? settings.exchangeShippingFee : 299;
+  const defaultFee = 0;
 
   const handleReturnMutation = useAdminHandleReturn();
   const completeMutation = useAdminCompleteExchange();
@@ -124,7 +125,7 @@ export const ExchangeRequestsModule = () => {
     handleConfirm,
   } = useConfirmDialog();
 
-  const { data, isLoading, isFetching } = useAdminOrders({
+  const { data, isLoading, isFetching, refetch } = useAdminOrders({
     page,
     limit,
     search: debouncedSearch || undefined,
@@ -190,6 +191,17 @@ export const ExchangeRequestsModule = () => {
             Review exchanges, schedule reverse pickups, run warehouse QC, settle shipping fees, and dispatch replacements.
           </p>
         </div>
+
+        <button
+          type="button"
+          onClick={() => refetch()}
+          disabled={isFetching}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-neutral-300 bg-white hover:bg-neutral-50 hover:border-neutral-900 text-neutral-800 text-xs font-bold uppercase tracking-wider transition-colors shadow-2xs disabled:opacity-60 cursor-pointer shrink-0"
+          title="Refresh exchange requests"
+        >
+          <ArrowPathIcon className={`w-4 h-4 ${isFetching ? "animate-spin text-brand" : "text-neutral-600"}`} />
+          <span>{isFetching ? "Refreshing..." : "Refresh"}</span>
+        </button>
       </div>
 
       {/* Navigation Tabs */}
@@ -778,10 +790,16 @@ export const ExchangeRequestsModule = () => {
 
                   <div>
                     <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block">
-                      Shipping Fee (₹{exState.feeAmount})
+                      {exState.feeAmount > 0 ? `Shipping Fee (₹${exState.feeAmount})` : "Shipping Fee"}
                     </span>
                     <span className="mt-1 inline-block font-bold text-xs text-neutral-900 uppercase">
-                      {exState.feeStatus.replace(/_/g, " ")}
+                      {exState.feeStatus === "pending"
+                        ? exState.qcStatus === "passed" && exState.feeAmount > 0
+                          ? "Awaiting Online Pay"
+                          : exState.feeAmount > 0
+                          ? "Pending QC"
+                          : "Decided After QC"
+                        : exState.feeStatus.replace(/_/g, " ")}
                     </span>
                   </div>
                 </div>

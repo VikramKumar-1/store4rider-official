@@ -6,7 +6,15 @@ import { useOrderById } from "@/core/hooks/useOrderById";
 import { useOrderShipments } from "@/core/hooks/useShipments";
 import { ShipmentInfoCard } from "./ShipmentInfoCard";
 import { TrackingTimeline } from "./TrackingTimeline";
-import { formatPrice, getExchangeWindowStatus } from "@store4riders/shared-utils";
+import { format } from "date-fns";
+import {
+  CheckCircleIcon,
+  XCircleIcon,
+  TruckIcon,
+  ArchiveBoxIcon,
+  ClockIcon,
+} from "@heroicons/react/24/solid";
+import { formatPrice, getExchangeWindowStatus, isOrderItemExchangeEligible } from "@store4riders/shared-utils";
 import { toast } from "sonner";
 import { apiClient } from "@/core/api/client";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
@@ -42,6 +50,10 @@ const OrderActionsRow = ({ order }: { order: any }) => {
     configuredExchangeDays
   );
 
+  const hasExchangeableItems =
+    Array.isArray(order?.items) &&
+    order.items.some((item: any) => isOrderItemExchangeEligible(item));
+
   return (
     <>
       <div className="mt-6 flex flex-wrap gap-4 border-t border-neutral-100 pt-6">
@@ -55,6 +67,7 @@ const OrderActionsRow = ({ order }: { order: any }) => {
         </button>
 
         {order.status === "delivered" &&
+          hasExchangeableItems &&
           (exchangeWindowStatus.allowed ? (
             <button
               type="button"
@@ -136,9 +149,191 @@ export const OrderTrackingModule = ({ orderId }: { orderId: string }) => {
     s => !["CANCELLED", "FAILED"].includes(String(s.status || "").toUpperCase())
   );
   const forwardShipments =
-    activeForwardShipments.length > 0 || String(order.status || "").toLowerCase() !== "cancelled"
+    activeForwardShipments.length > 0 || orderStatusLower !== "cancelled"
       ? activeForwardShipments
       : allForwardShipments;
+
+  const isDeliveredOrExchange = [
+    "delivered",
+    "return_requested",
+    "return_approved",
+    "return_picked",
+    "returned",
+  ].includes(orderStatusLower);
+  const deliveredAtRaw = (order as any).deliveredAt;
+  const deliveredAtDate = deliveredAtRaw ? new Date(deliveredAtRaw) : null;
+  const hasValidDeliveredAt = Boolean(deliveredAtDate && !Number.isNaN(deliveredAtDate.getTime()));
+  const formattedDeliveredAt = hasValidDeliveredAt && deliveredAtDate
+    ? format(deliveredAtDate, "dd MMM yyyy, hh:mm a")
+    : null;
+  const fallbackTimestamp = deliveredAtRaw || (order as any).updatedAt || order.createdAt || new Date();
+
+  const renderNoShipmentState = () => {
+    if (isDeliveredOrExchange) {
+      const heading =
+        orderStatusLower === "returned"
+          ? "Order Delivered · Exchange Completed"
+          : ["return_requested", "return_approved", "return_picked"].includes(orderStatusLower)
+          ? "Order Delivered · Exchange In Progress"
+          : "Order Delivered";
+      const description = formattedDeliveredAt
+        ? `Your order was delivered on ${formattedDeliveredAt}.`
+        : "Your order has been delivered.";
+
+      return (
+        <div className="space-y-6">
+          <div className="bg-emerald-50 border border-emerald-200 rounded-xl shadow-xs p-6 flex flex-col sm:flex-row sm:items-center gap-4">
+            <div className="w-12 h-12 bg-emerald-100 rounded-full flex items-center justify-center shrink-0">
+              <CheckCircleIcon className="w-7 h-7 text-emerald-600" />
+            </div>
+            <div>
+              <h3 className="font-bold text-lg text-emerald-900 uppercase">{heading}</h3>
+              <p className="text-sm text-emerald-800 mt-0.5">{description}</p>
+            </div>
+          </div>
+          <TrackingTimeline
+            events={[
+              {
+                status: "DELIVERED",
+                description,
+                timestamp: fallbackTimestamp,
+              } as any,
+            ]}
+            currentStatus={"DELIVERED" as any}
+            orderCreatedAt={order.createdAt || new Date()}
+          />
+        </div>
+      );
+    }
+
+    if (orderStatusLower === "shipped") {
+      return (
+        <div className="space-y-6">
+          <div className="bg-indigo-50 border border-indigo-200 rounded-xl shadow-xs p-6 flex flex-col sm:flex-row sm:items-center gap-4">
+            <div className="w-12 h-12 bg-indigo-100 rounded-full flex items-center justify-center shrink-0">
+              <TruckIcon className="w-6 h-6 text-indigo-600" />
+            </div>
+            <div>
+              <h3 className="font-bold text-lg text-indigo-900 uppercase">Order Shipped</h3>
+              <p className="text-sm text-indigo-800 mt-0.5">
+                Your order has been dispatched. Courier tracking details have not been added for this shipment yet.
+              </p>
+            </div>
+          </div>
+          <TrackingTimeline
+            events={[
+              {
+                status: "IN_TRANSIT",
+                description: "Order marked as shipped.",
+                timestamp: (order as any).updatedAt || order.createdAt || new Date(),
+              } as any,
+            ]}
+            currentStatus={"IN_TRANSIT" as any}
+            orderCreatedAt={order.createdAt || new Date()}
+          />
+        </div>
+      );
+    }
+
+    if (orderStatusLower === "packed") {
+      return (
+        <div className="space-y-6">
+          <div className="bg-blue-50 border border-blue-200 rounded-xl shadow-xs p-6 flex flex-col sm:flex-row sm:items-center gap-4">
+            <div className="w-12 h-12 bg-blue-100 rounded-full flex items-center justify-center shrink-0">
+              <ArchiveBoxIcon className="w-6 h-6 text-blue-600" />
+            </div>
+            <div>
+              <h3 className="font-bold text-lg text-blue-900 uppercase">Packed & Ready to Ship</h3>
+              <p className="text-sm text-blue-800 mt-0.5">
+                Your order is packed and awaiting courier pickup. Tracking details will appear once assigned.
+              </p>
+            </div>
+          </div>
+          <TrackingTimeline
+            events={[
+              {
+                status: "READY_TO_SHIP",
+                description: "Order packed and ready for dispatch.",
+                timestamp: (order as any).updatedAt || order.createdAt || new Date(),
+              } as any,
+            ]}
+            currentStatus={"READY_TO_SHIP" as any}
+            orderCreatedAt={order.createdAt || new Date()}
+          />
+        </div>
+      );
+    }
+
+    if (orderStatusLower === "cancelled") {
+      return (
+        <div className="bg-white border border-red-200 rounded-xl shadow-sm p-10 text-center flex flex-col items-center">
+          <div className="w-16 h-16 bg-red-50 rounded-full flex items-center justify-center mb-4">
+            <XCircleIcon className="w-9 h-9 text-red-600" />
+          </div>
+          <h3 className="font-bold text-lg text-red-900 uppercase mb-2">Order Cancelled</h3>
+          <p className="text-neutral-600 max-w-md">
+            {(order as any).cancelReason
+              ? `This order was cancelled. Reason: ${(order as any).cancelReason}`
+              : "This order has been cancelled and will not be dispatched."}
+          </p>
+        </div>
+      );
+    }
+
+    if (orderStatusLower === "refunded") {
+      return (
+        <div className="bg-white border border-purple-200 rounded-xl shadow-sm p-10 text-center flex flex-col items-center">
+          <div className="w-16 h-16 bg-purple-50 rounded-full flex items-center justify-center mb-4">
+            <CheckCircleIcon className="w-9 h-9 text-purple-600" />
+          </div>
+          <h3 className="font-bold text-lg text-purple-900 uppercase mb-2">Order Refunded</h3>
+          <p className="text-neutral-600 max-w-md">
+            This order has been refunded and no shipment is active.
+          </p>
+        </div>
+      );
+    }
+
+    if (orderStatusLower === "failed") {
+      return (
+        <div className="bg-white border border-red-200 rounded-xl shadow-sm p-10 text-center flex flex-col items-center">
+          <div className="w-16 h-16 bg-red-50 rounded-full flex items-center justify-center mb-4">
+            <XCircleIcon className="w-9 h-9 text-red-600" />
+          </div>
+          <h3 className="font-bold text-lg text-red-900 uppercase mb-2">Payment Failed</h3>
+          <p className="text-neutral-600 max-w-md">
+            Payment could not be completed for this order, so no shipment has been created.
+          </p>
+        </div>
+      );
+    }
+
+    if (orderStatusLower === "pending_payment") {
+      return (
+        <div className="bg-white border border-amber-200 rounded-xl shadow-sm p-10 text-center flex flex-col items-center">
+          <div className="w-16 h-16 bg-amber-50 rounded-full flex items-center justify-center mb-4">
+            <ClockIcon className="w-9 h-9 text-amber-600" />
+          </div>
+          <h3 className="font-bold text-lg text-amber-900 uppercase mb-2">Awaiting Payment</h3>
+          <p className="text-neutral-600 max-w-md">
+            Complete your payment to confirm this order. Dispatch will begin once payment is verified.
+          </p>
+        </div>
+      );
+    }
+
+    return (
+      <div className="bg-white border border-neutral-200 shadow-sm p-10 text-center flex flex-col items-center">
+        <div className="w-16 h-16 bg-neutral-100 rounded-full flex items-center justify-center mb-4">
+          <svg className="w-8 h-8 text-neutral-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4" />
+          </svg>
+        </div>
+        <h3 className="font-bold text-lg text-neutral-900 uppercase mb-2">Preparing for Dispatch</h3>
+        <p className="text-neutral-500 max-w-md">Your order is currently being processed. Tracking details will appear here once the shipment is assigned to a courier.</p>
+      </div>
+    );
+  };
 
   return (
     <div className="bg-neutral-50 min-h-screen pb-20">
@@ -168,29 +363,59 @@ export const OrderTrackingModule = ({ orderId }: { orderId: string }) => {
 
       <div className="max-w-[1200px] mx-auto px-4 sm:px-6">
         {forwardShipments.length === 0 ? (
-          <div className="bg-white border border-neutral-200 shadow-sm p-10 text-center flex flex-col items-center">
-            <div className="w-16 h-16 bg-neutral-100 rounded-full flex items-center justify-center mb-4">
-              <svg className="w-8 h-8 text-neutral-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4" />
-              </svg>
-            </div>
-            <h3 className="font-bold text-lg text-neutral-900 uppercase mb-2">Preparing for Dispatch</h3>
-            <p className="text-neutral-500 max-w-md">Your order is currently being processed. Tracking details will appear here once the shipment is assigned to a courier.</p>
-          </div>
+          renderNoShipmentState()
         ) : (
-          forwardShipments.map((shipment, index) => (
-            <div key={shipment.id || String(shipment._id) || index} className="mb-12">
-              {forwardShipments.length > 1 && (
-                <h2 className="font-bold text-lg text-neutral-800 uppercase mb-4">Package {index + 1}</h2>
-              )}
-              <ShipmentInfoCard shipment={shipment} />
-              <TrackingTimeline 
-                events={shipment.events || []} 
-                currentStatus={shipment.status} 
-                orderCreatedAt={order.createdAt || new Date()} 
-              />
-            </div>
-          ))
+          forwardShipments.map((shipment, index) => {
+            const rawShipmentStatus = String(shipment.status || "").toUpperCase();
+            const isShipmentAlreadyRtoOrCancelled = [
+              "CANCELLED",
+              "RTO_INITIATED",
+              "RTO_IN_TRANSIT",
+              "RTO_DELIVERED",
+              "LOST",
+              "DAMAGED",
+            ].includes(rawShipmentStatus);
+
+            let effectiveStatus = shipment.status;
+            let effectiveEvents = shipment.events || [];
+            if (isDeliveredOrExchange && rawShipmentStatus !== "DELIVERED") {
+              effectiveStatus = "DELIVERED" as any;
+              const hasDeliveredEvent = effectiveEvents.some((ev: any) =>
+                /\bdelivered\b/i.test(`${ev?.status || ""} ${ev?.providerStatus || ""} ${ev?.description || ""}`)
+              );
+              if (!hasDeliveredEvent) {
+                effectiveEvents = [
+                  ...effectiveEvents,
+                  {
+                    status: "DELIVERED",
+                    description: formattedDeliveredAt
+                      ? `Order marked as delivered on ${formattedDeliveredAt}.`
+                      : "Order marked as delivered.",
+                    timestamp: fallbackTimestamp,
+                  } as any,
+                ];
+              }
+            } else if (orderStatusLower === "cancelled" && !isShipmentAlreadyRtoOrCancelled) {
+              effectiveStatus = "CANCELLED" as any;
+            }
+
+            const effectiveShipment =
+              effectiveStatus !== shipment.status ? { ...shipment, status: effectiveStatus } : shipment;
+
+            return (
+              <div key={shipment.id || String(shipment._id) || index} className="mb-12">
+                {forwardShipments.length > 1 && (
+                  <h2 className="font-bold text-lg text-neutral-800 uppercase mb-4">Package {index + 1}</h2>
+                )}
+                <ShipmentInfoCard shipment={effectiveShipment} />
+                <TrackingTimeline
+                  events={effectiveEvents}
+                  currentStatus={effectiveStatus}
+                  orderCreatedAt={order.createdAt || new Date()}
+                />
+              </div>
+            );
+          })
         )}
       </div>
     </div>

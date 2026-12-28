@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import {
   createOrderSchema,
   verifyPaymentSchema,
+  adminHandleCancelRequestSchema,
   adminHandleReturnSchema,
   exchangePickupSchema,
   exchangeQcSchema,
@@ -178,6 +179,26 @@ export class OrderValidator {
     });
   }
 
+  static validateAdminRefundsQuery(req: NextRequest) {
+    const { z } = require("zod");
+    const searchParams = req.nextUrl.searchParams;
+    const raw = {
+      page: searchParams.get("page") ? Number(searchParams.get("page")) : 1,
+      limit: searchParams.get("limit") ? Number(searchParams.get("limit")) : 20,
+      search: searchParams.get("search") || undefined,
+      gateway: searchParams.get("gateway") || undefined,
+      status: searchParams.get("status") || undefined,
+    };
+    const schema = z.object({
+      page: z.number().int().min(1).default(1),
+      limit: z.number().int().min(1).max(100).default(20),
+      search: z.string().trim().max(120).optional(),
+      gateway: z.string().trim().max(40).optional(),
+      status: z.string().trim().max(40).optional(),
+    });
+    return schema.parse(raw);
+  }
+
   static async validateRequestReturn(req: NextRequest) {
     const { z } = require("zod");
     const schema = z.object({
@@ -216,6 +237,15 @@ export class OrderValidator {
     });
     const body = await req.json().catch(() => ({}));
     return schema.parse(body || {});
+  }
+
+  static async validateAdminHandleCancelRequest(req: NextRequest) {
+    const body = await req.json().catch(() => ({}));
+    const parsed = adminHandleCancelRequestSchema.parse(body || {});
+    if (parsed.adminNote) {
+      parsed.adminNote = parsed.adminNote.replace(/<[^>]*>?/gm, "").replace(/[<>{}$`\\]/g, "").trim();
+    }
+    return parsed as { action: "approve" | "reject"; adminNote?: string };
   }
 
   static async validateAdminHandleReturn(req: NextRequest) {

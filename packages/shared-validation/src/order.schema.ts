@@ -88,6 +88,11 @@ export const exchangeRequestItemSchema = z.object({
   desiredReplacement: z.string().max(150).optional(),
 });
 
+export const adminHandleCancelRequestSchema = z.object({
+  action: z.enum(["approve", "reject"]),
+  adminNote: z.string().trim().max(1000).optional(),
+});
+
 export const adminHandleReturnSchema = z.object({
   exchangeId: z.string().max(100).optional(),
   action: z.enum(["approve", "reject"]),
@@ -173,6 +178,7 @@ export const adminEditOrderItemsSchema = z.object({
 
 export type CreateOrderInput = z.infer<typeof createOrderSchema>;
 export type VerifyPaymentInput = z.infer<typeof verifyPaymentSchema>;
+export type AdminHandleCancelRequestInput = z.infer<typeof adminHandleCancelRequestSchema>;
 export type AdminHandleReturnInput = z.infer<typeof adminHandleReturnSchema>;
 export type ExchangePickupInput = z.infer<typeof exchangePickupSchema>;
 export type ExchangeQcInput = z.infer<typeof exchangeQcSchema>;

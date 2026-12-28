@@ -64,7 +64,12 @@ describe("OrderService Exchange & Reverse Logistics Lifecycle", () => {
     } as any);
   });
 
-  it("initializes structured exchangeDetails with configured fee when delivered order requests exchange", async () => {
+  it("initializes structured exchangeDetails with zero auto-assigned fee when delivered order requests exchange", async () => {
+    vi.mocked(SettingRepository.getSettings).mockResolvedValueOnce({
+      exchangeShippingFee: 500,
+      enabledGateways: ["payu", "ccavenue"],
+      upiMerchantVpa: "store4riders@icici",
+    } as any);
     vi.mocked(OrderRepository.findById).mockResolvedValue({
       _id: "ord_1",
       orderNumber: "OD-S4R-1001",
@@ -88,7 +93,7 @@ describe("OrderService Exchange & Reverse Logistics Lifecycle", () => {
         desiredReplacement: "Need Size XL",
         customerNote: "Tight around cheeks",
         qcStatus: "pending",
-        shippingFee: 299,
+        shippingFee: 0,
         shippingFeeStatus: "pending",
       }),
       "return_requested",
@@ -749,5 +754,231 @@ describe("OrderService Exchange & Reverse Logistics Lifecycle", () => {
       provider: "shiprocket",
       exchangeItems: [expect.objectContaining({ productId: "prod_gloves", sku: "GLV-M", name: "Rynox Gloves" })],
     });
+  });
+
+  it("blocks exchange requests for spare parts (spark plugs, sprockets, air filters) including Order #OD-S4R-2612100139 scenario", async () => {
+    vi.mocked(SettingRepository.getSettings).mockResolvedValue({
+      exchangeShippingFee: 500,
+      returnWindowDays: 2,
+    } as any);
+
+    // Structured request for NGK Iridium Spark Plug
+    vi.mocked(OrderRepository.findById).mockResolvedValueOnce({
+      _id: "ord_spark_1",
+      orderNumber: "OD-S4R-2612100139",
+      userId: "user_1",
+      status: "delivered",
+      deliveredAt: new Date().toISOString(),
+      items: [
+        {
+          _id: "itm_spark",
+          productId: "6af181778ce2a255f3ce729a",
+          sku: "NGK-CPR8EAIX-9",
+          name: "NGK Iridium Spark Plug - CPR8EAIX-9",
+          quantity: 1,
+          unitPrice: 750,
+        },
+      ],
+    } as any);
+    vi.mocked(ProductRepository.findById).mockResolvedValueOnce({
+      _id: "6af181778ce2a255f3ce729a",
+      name: "NGK Iridium Spark Plug - CPR8EAIX-9",
+      categorySlugs: ["spark-plugs", "spares"],
+    } as any);
+
+    await expect(
+      OrderService.requestReturn(
+        "ord_spark_1",
+        "user_1",
+        "Type: Others (Specify details below) | Replacement: Nnnbbbbh | Note: Hhhhhshhshs",
+        undefined,
+        [
+          {
+            orderItemId: "itm_spark",
+            productId: "6af181778ce2a255f3ce729a",
+            sku: "NGK-CPR8EAIX-9",
+            name: "NGK Iridium Spark Plug - CPR8EAIX-9",
+            quantity: 1,
+          },
+        ]
+      )
+    ).rejects.toThrow(/spare parts|spark plugs/i);
+    expect(OrderRepository.updateExchangeDetails).not.toHaveBeenCalled();
+
+    // Legacy order-level request (without items array) for Sprocket Kit & Air Filter
+    vi.mocked(OrderRepository.findById).mockResolvedValueOnce({
+      _id: "ord_spares_2",
+      orderNumber: "OD-S4R-SPARES",
+      userId: "user_1",
+      status: "delivered",
+      deliveredAt: new Date().toISOString(),
+      items: [
+        { productId: "p_sprocket", sku: "ROL-01", name: "Rolon Chain Sprocket Kit", quantity: 1 },
+        { productId: "p_air", sku: "KN-01", name: "K&N Bike Air Filter", quantity: 1 },
+      ],
+    } as any);
+    vi.mocked(ProductRepository.findById).mockResolvedValue(null);
+
+    await expect(
+      OrderService.requestReturn(
+        "ord_spares_2",
+        "user_1",
+        "Type: Others | Replacement: Something else | Note: Want exchange"
+      )
+    ).rejects.toThrow(/spare parts/i);
+    expect(OrderRepository.updateExchangeDetails).not.toHaveBeenCalled();
+  });
+
+  it("blocks exchange for hygiene, Sale/Final Clearance, and decals while allowing eligible gear on mixed orders", async () => {
+    vi.mocked(OrderRepository.findById).mockResolvedValueOnce({
+      _id: "ord_hygiene_1",
+      orderNumber: "OD-S4R-HYG",
+      userId: "user_1",
+      status: "delivered",
+      deliveredAt: new Date().toISOString(),
+      items: [
+        { _id: "i_bal", productId: "p_bal", sku: "BAL-1", name: "Rynox Vaporshell Balaclava", quantity: 1 },
+        { _id: "i_jkt", productId: "p_jkt", sku: "JKT-1", name: "Rynox Tornado Pro Jacket", quantity: 1 },
+      ],
+    } as any);
+    vi.mocked(ProductRepository.findById).mockResolvedValueOnce({
+      _id: "p_bal",
+      name: "Rynox Vaporshell Balaclava",
+      categorySlugs: ["balaclavas"],
+    } as any);
+
+    await expect(
+      OrderService.requestReturn(
+        "ord_hygiene_1",
+        "user_1",
+        "Type: Size Too Small | Replacement: XL | Note: Need larger size",
+        undefined,
+        [{ orderItemId: "i_bal", productId: "p_bal", sku: "BAL-1", name: "Rynox Vaporshell Balaclava", quantity: 1 }]
+      )
+    ).rejects.toThrow(/hygiene/i);
+
+    // Sale/Final Clearance product blocked via category/tag even if name looks like a jacket
+    vi.mocked(OrderRepository.findById).mockResolvedValueOnce({
+      _id: "ord_sale_1",
+      orderNumber: "OD-S4R-SALE",
+      userId: "user_1",
+      status: "delivered",
+      deliveredAt: new Date().toISOString(),
+      items: [{ _id: "i_clr", productId: "p_clr", sku: "CLR-1", name: "Touring Jacket", quantity: 1 }],
+    } as any);
+    vi.mocked(ProductRepository.findById).mockResolvedValueOnce({
+      _id: "p_clr",
+      name: "Touring Jacket",
+      categorySlugs: ["riding-jackets", "final-clearance"],
+    } as any);
+
+    await expect(
+      OrderService.requestReturn(
+        "ord_sale_1",
+        "user_1",
+        "Type: Size Too Small | Replacement: XL | Note: Need larger size",
+        undefined,
+        [{ orderItemId: "i_clr", productId: "p_clr", sku: "CLR-1", name: "Touring Jacket", quantity: 1 }]
+      )
+    ).rejects.toThrow(/Sale.*Final Clearance/i);
+
+    // Regular jacket on same order with only specialPrice discount off MRP (NOT marked Sale/Clearance) IS eligible
+    vi.mocked(OrderRepository.findById).mockResolvedValueOnce({
+      _id: "ord_hygiene_1",
+      orderNumber: "OD-S4R-HYG",
+      userId: "user_1",
+      status: "delivered",
+      deliveredAt: new Date().toISOString(),
+      items: [
+        { _id: "i_bal", productId: "p_bal", sku: "BAL-1", name: "Rynox Vaporshell Balaclava", quantity: 1 },
+        { _id: "i_jkt", productId: "p_jkt", sku: "JKT-1", name: "Rynox Tornado Pro Jacket", quantity: 1 },
+      ],
+    } as any);
+    vi.mocked(ProductRepository.findById).mockResolvedValueOnce({
+      _id: "p_jkt",
+      name: "Rynox Tornado Pro Jacket",
+      categorySlugs: ["riding-jackets"],
+      basePrice: 8000,
+      specialPrice: 7200,
+    } as any);
+    vi.mocked(OrderRepository.updateExchangeDetails).mockResolvedValueOnce({ status: "return_requested" } as any);
+
+    await OrderService.requestReturn(
+      "ord_hygiene_1",
+      "user_1",
+      "Type: Size Too Small | Replacement: XL | Note: Tight across shoulders",
+      undefined,
+      [{ orderItemId: "i_jkt", productId: "p_jkt", sku: "JKT-1", name: "Rynox Tornado Pro Jacket", quantity: 1 }]
+    );
+
+    expect(OrderRepository.updateExchangeDetails).toHaveBeenCalledWith(
+      "ord_hygiene_1",
+      expect.objectContaining({
+        stage: "requested",
+        shippingFee: 0,
+        shippingFeeStatus: "pending",
+      }),
+      "return_requested",
+      expect.any(Object)
+    );
+  });
+
+  it("keeps shippingFee 0 and pending (not waived, not auto-500) on approve without explicit fee, and requires explicit fee on QC online/cod", async () => {
+    vi.mocked(SettingRepository.getSettings).mockResolvedValue({
+      exchangeShippingFee: 500,
+    } as any);
+    vi.mocked(OrderRepository.findById).mockResolvedValueOnce({
+      _id: "ord_no_autofee",
+      orderNumber: "OD-S4R-NOFEE",
+      status: "return_requested",
+      exchangeDetails: {
+        stage: "requested",
+        reasonType: "Size Too Small",
+        desiredReplacement: "XL",
+        customerNote: "Tight",
+        qcStatus: "pending",
+        shippingFee: 0,
+        shippingFeeStatus: "pending",
+      },
+    } as any);
+    vi.mocked(OrderRepository.updateExchangeDetails).mockResolvedValueOnce({ status: "return_approved" } as any);
+
+    await OrderService.adminHandleReturn("ord_no_autofee", "approve", "Approved XL", {
+      triggerCourier: "none",
+    });
+
+    expect(OrderRepository.updateExchangeDetails).toHaveBeenCalledWith(
+      "ord_no_autofee",
+      expect.objectContaining({
+        stage: "approved",
+        shippingFee: 0,
+        shippingFeeStatus: "pending",
+      }),
+      "return_approved",
+      expect.any(Object)
+    );
+
+    vi.mocked(OrderRepository.findById).mockResolvedValueOnce({
+      _id: "ord_no_autofee",
+      orderNumber: "OD-S4R-NOFEE",
+      status: "return_picked",
+      exchangeDetails: {
+        stage: "picked_up",
+        qcStatus: "pending",
+        shippingFee: 0,
+        shippingFeeStatus: "pending",
+      },
+    } as any);
+
+    await expect(
+      OrderService.adminSubmitExchangeQc("ord_no_autofee", "admin_1", {
+        result: "passed",
+        tagsIntact: true,
+        unusedCondition: true,
+        packagingIntact: true,
+        qcNotes: "Verified unused",
+        feeCollectionMode: "online",
+      })
+    ).rejects.toThrow(/greater than Rs\. 0/i);
   });
 });

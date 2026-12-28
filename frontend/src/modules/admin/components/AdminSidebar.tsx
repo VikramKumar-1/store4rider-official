@@ -39,6 +39,7 @@ import {
   CornerUpRight,
   Mail,
   Compass,
+  XCircle,
 } from "lucide-react";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useLogout } from "@/core/hooks/useAuth";
@@ -73,6 +74,8 @@ const navItems: NavItem[] = [
     allowedRoles: ["super_admin", "admin", "logistic", "order_manager"],
     subItems: [
       { name: "All Placed Orders", href: "/admin/orders", icon: ShoppingCart },
+      { name: "Cancel Requests", href: "/admin/orders?status=cancel_requested", icon: XCircle },
+      { name: "Cancelled Orders", href: "/admin/orders?status=cancelled", icon: XCircle },
       { name: "Failed Transactions", href: "/admin/orders/failed", icon: AlertTriangle },
       { name: "Exchange Requests", href: "/admin/orders/exchanges", icon: RefreshCw },
     ],
@@ -284,6 +287,10 @@ export function isSidebarLinkActive(
     return pathname === "/admin" && currentTab === "orders";
   }
   if (href === "/admin/orders") {
+    const statusParam = searchParams.get("status");
+    if (pathname === "/admin/orders" && (statusParam === "cancel_requested" || statusParam === "cancelled")) {
+      return false;
+    }
     return pathname === "/admin/orders" || /^\/admin\/orders\/[0-9a-fA-F-]+$/.test(pathname);
   }
 

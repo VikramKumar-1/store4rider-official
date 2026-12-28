@@ -4,7 +4,7 @@ import { OrderRepository } from "./order.repository";
 import { OrderValidator } from "./order.validator";
 import { ApiResponse } from "../../core/response/ApiResponse";
 import { ENV } from "../../core/config/env";
-import { ValidationError, ForbiddenError } from "../../core/errors/AppError";
+import { ValidationError, ForbiddenError, UnauthorizedError } from "../../core/errors/AppError";
 import { UserService } from "../user/user.service";
 import { getClientIp } from "../../core/utils/clientIp";
 import { logger } from "../../core/utils/logger";
@@ -102,6 +102,112 @@ export class OrderController {
     return ApiResponse.success(enrichedOrder, "Order fetched successfully");
   }
 
+  /**
+   * Customer Order Live Stream (SSE)
+   * Pushes instant status/shipment updates ONLY for the authenticated owner's order
+   * using the existing adminEventHub (EventEmitter + Redis Pub/Sub).
+   * Zero polling and zero idle DB queries.
+   */
+  static async orderLiveStream(req: NextRequest, id: string) {
+    const { CUSTOMER_ACCESS_COOKIE, verifySessionState } = await import("../../core/middlewares/auth");
+    const token = req.headers.get("authorization")?.startsWith("Bearer ")
+      ? req.headers.get("authorization")?.split(" ")[1]?.trim()
+      : req.cookies.get(CUSTOMER_ACCESS_COOKIE)?.value ||
+        req.nextUrl.searchParams.get("token");
+
+    if (!token) {
+      throw new UnauthorizedError("Authentication required for live order updates");
+    }
+
+    const { verifyToken } = await import("../../core/utils/jwt");
+    let decoded: import("../../core/utils/jwt").AuthTokenPayload;
+    try {
+      decoded = verifyToken(token, false, "customer");
+    } catch {
+      throw new UnauthorizedError("Invalid or expired access token");
+    }
+
+    if (decoded.scope && decoded.scope !== "customer") {
+      throw new ForbiddenError("Customer session required for order live stream");
+    }
+
+    if (decoded.jti || typeof decoded.tokenVersion === "number") {
+      await verifySessionState(decoded, { requiredScope: "customer" });
+    }
+
+    const order = await OrderRepository.findById(id);
+    if (!order || !order.userId || String(order.userId) !== String(decoded.userId)) {
+      return ApiResponse.error("Order not found", 404);
+    }
+
+    const targetDbId = String((order as any)._id || order.id || id);
+    const targetOrderNumber = String(order.orderNumber || "").trim();
+    const { adminEventHub } = await import("../../core/events/adminEventHub");
+    const encoder = new TextEncoder();
+
+    const stream = new ReadableStream({
+      start(controller) {
+        const initial = `event: connected\ndata: ${JSON.stringify({ connected: true, orderId: targetDbId, timestamp: Date.now() })}\n\n`;
+        controller.enqueue(encoder.encode(initial));
+
+        const unsubscribe = adminEventHub.subscribe((event) => {
+          try {
+            if (
+              event.type !== "ORDER_UPDATED" &&
+              event.type !== "ORDER_STATUS_CHANGED" &&
+              event.type !== "SHIPMENT_CREATED" &&
+              event.type !== "SHIPMENT_UPDATED"
+            ) {
+              return;
+            }
+            const evOrderId = event.payload?.orderId ? String(event.payload.orderId) : "";
+            const evOrderNum = event.payload?.orderNumber ? String(event.payload.orderNumber).trim() : "";
+            const matches =
+              (evOrderId && (evOrderId === targetDbId || (targetOrderNumber && evOrderId === targetOrderNumber))) ||
+              (evOrderNum && targetOrderNumber && evOrderNum === targetOrderNumber);
+            if (!matches) return;
+
+            // Emit minimal safe payload — never leak internal/admin fields to customers
+            const safePayload = {
+              type: event.type,
+              orderId: targetDbId,
+              timestamp: event.timestamp,
+            };
+            const chunk = `event: order_update\ndata: ${JSON.stringify(safePayload)}\n\n`;
+            controller.enqueue(encoder.encode(chunk));
+          } catch {
+            // Stream already closed
+          }
+        });
+
+        const heartbeat = setInterval(() => {
+          try {
+            controller.enqueue(encoder.encode(`: ping\n\n`));
+          } catch {
+            clearInterval(heartbeat);
+          }
+        }, 25000);
+
+        req.signal.addEventListener("abort", () => {
+          clearInterval(heartbeat);
+          unsubscribe();
+          try {
+            controller.close();
+          } catch {}
+        });
+      },
+    });
+
+    return new NextResponse(stream, {
+      headers: {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform, no-store",
+        Connection: "keep-alive",
+        "X-Accel-Buffering": "no",
+      },
+    });
+  }
+
   static async cancelOrder(req: NextRequest, id: string) {
     const userId = OrderValidator.extractUserId(req);
     const { reason } = await OrderValidator.validateCustomerCancel(req);
@@ -109,9 +215,9 @@ export class OrderController {
     try {
       const { AuditLogService } = await import("../audit-log/audit-log.service");
       await AuditLogService.record({
-        category: result.refundAmount > 0 ? "PAYMENT" : "SYSTEM",
-        action: "ORDER_CANCELLED_BY_CUSTOMER",
-        severity: result.refundStatus === "pending_manual_review" ? "warning" : "info",
+        category: "SYSTEM",
+        action: "ORDER_CANCELLATION_REQUESTED_BY_CUSTOMER",
+        severity: "info",
         actorUserId: userId,
         resource: {
           type: "Order",
@@ -120,18 +226,56 @@ export class OrderController {
         },
         changes: {
           after: {
-            status: "cancelled",
+            status: (result.order as any)?.status,
             reason,
-            refundStatus: result.refundStatus,
-            refundAmount: result.refundAmount,
-            refundId: result.refundId,
+            cancellationRequestStatus: "pending",
           },
         },
         req,
-        message: `Customer cancelled order ${(result.order as any)?.orderNumber || id} (${result.refundStatus})`,
+        message: `Customer requested cancellation for order ${(result.order as any)?.orderNumber || id} (pending admin review)`,
       });
     } catch {}
     return ApiResponse.success(result, result.message);
+  }
+
+  static async adminHandleCancelRequest(req: NextRequest, id: string) {
+    const userId = OrderValidator.extractUserId(req);
+    const role = await UserService.getRole(userId);
+    const allowed = ["super_admin", "admin", "customer_care", "order_manager"];
+    if (!allowed.includes(role)) {
+      throw new ForbiddenError("Staff access required to approve or reject cancellation requests");
+    }
+    const { action, adminNote } = await OrderValidator.validateAdminHandleCancelRequest(req);
+    const updated = await OrderService.adminHandleCancelRequest(id, action, userId, adminNote);
+    try {
+      const { AuditLogService } = await import("../audit-log/audit-log.service");
+      await AuditLogService.record({
+        category: "ADMIN",
+        action: action === "approve" ? "ORDER_CANCEL_REQUEST_APPROVED" : "ORDER_CANCEL_REQUEST_REJECTED",
+        severity: action === "approve" ? "warning" : "info",
+        actorUserId: userId,
+        resource: {
+          type: "Order",
+          id,
+          label: (updated as any)?.orderNumber || id,
+        },
+        changes: {
+          after: {
+            action,
+            status: (updated as any)?.status,
+            adminNote,
+          },
+        },
+        req,
+        message: `${action === "approve" ? "Approved" : "Rejected"} cancellation request for order ${(updated as any)?.orderNumber || id}`,
+      });
+    } catch {}
+    return ApiResponse.success(
+      updated,
+      action === "approve"
+        ? "Cancellation request approved and order marked Cancelled. Process any eligible refund manually via Issue Refund."
+        : "Cancellation request rejected. Order status unchanged."
+    );
   }
 
   static async webhook(req: NextRequest, routePath?: string[]) {
@@ -720,6 +864,17 @@ export class OrderController {
       });
     } catch {}
     return ApiResponse.success(null, "Order deleted successfully");
+  }
+
+  static async adminGetRefunds(req: NextRequest) {
+    const userId = OrderValidator.extractUserId(req);
+    const role = await UserService.getRole(userId);
+    if (role !== "admin" && role !== "super_admin") {
+      throw new ForbiddenError("Only Admins can view refund history logs");
+    }
+    const query = OrderValidator.validateAdminRefundsQuery(req);
+    const result = await OrderService.getAdminRefunds(query);
+    return ApiResponse.paginated(result.items, result.totalCount, query.page, query.limit);
   }
 
   static async adminRefundOrder(req: NextRequest, id: string) {
