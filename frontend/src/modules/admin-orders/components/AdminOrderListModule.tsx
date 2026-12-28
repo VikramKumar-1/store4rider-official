@@ -568,7 +568,8 @@ export const AdminOrderListModule = () => {
                               WA: Replied
                             </span>
                           )}
-                          {(order as any).whatsappVerificationStatus === "sent" && (
+                          {((order as any).whatsappVerificationStatus === "sent" ||
+                            (!(order as any).whatsappVerificationStatus && Boolean((order as any).confirmedWaSentAt))) && (
                             <span
                               className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-100 text-amber-800 border border-amber-200 whitespace-nowrap"
                               title={
@@ -581,6 +582,7 @@ export const AdminOrderListModule = () => {
                             </span>
                           )}
                           {!(order as any).whatsappVerificationStatus &&
+                            !(order as any).confirmedWaSentAt &&
                             (order as any).notificationIssues?.confirmed_wa?.reason && (
                               <span
                                 className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border whitespace-nowrap cursor-help ${

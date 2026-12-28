@@ -140,4 +140,80 @@ describe("catalogPayload — SSR slimming & category hierarchy safety", () => {
     expect(payload.items).toHaveLength(1);
     expect(payload.items[0].minCartQty).toBe(2);
   });
+
+  it("enriches heroCategories href with canonical full ancestor path and safely handles stale/non-tree/null items", () => {
+    const tree = [
+      {
+        _id: "507f1f77bcf86cd799439201",
+        name: "Motorcycle Helmets",
+        slug: "motorcycle-helmets",
+        children: [
+          {
+            _id: "507f1f77bcf86cd799439202",
+            name: "Full Face Helmets",
+            slug: "full-face-helmets",
+            parentId: "507f1f77bcf86cd799439201",
+            children: [
+              {
+                _id: "507f1f77bcf86cd799439203",
+                name: "Helmets Between Rs.5000-6000",
+                slug: "helmets-between-rs-5000-6000",
+                parentId: "507f1f77bcf86cd799439202",
+                children: [],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        _id: "507f1f77bcf86cd799439211",
+        name: "Riding Gear For Women",
+        slug: "riding-gear-for-women",
+        children: [],
+      },
+    ];
+
+    const categoryNode = {
+      _id: "507f1f77bcf86cd799439202",
+      name: "Full Face Helmets",
+      slug: "full-face-helmets",
+      heroCategoryIds: ["507f1f77bcf86cd799439203"],
+      heroCategories: [
+        {
+          _id: "507f1f77bcf86cd799439203",
+          name: "Helmets Between Rs.5000-6000",
+          slug: "helmets-between-rs-5000-6000",
+          // Simulate stale truncated href — must be overridden by canonical tree path
+          href: "/motorcycle-helmets/helmets-between-rs-5000-6000",
+        },
+        {
+          _id: "507f1f77bcf86cd799439211",
+          name: "Riding Gear For Women",
+          slug: "riding-gear-for-women",
+        },
+        {
+          _id: "brand_axor",
+          name: "Axor Brand",
+          slug: "axor-brand-promo",
+          href: "/brands/axor-helmet",
+        },
+        null,
+        undefined,
+      ],
+    };
+
+    const slimmed = slimCategoryNodeForClient(categoryNode, tree);
+    expect(slimmed.heroCategories).toHaveLength(3);
+    expect(slimmed.heroCategories[0].href).toBe(
+      "/motorcycle-helmets/full-face-helmets/helmets-between-rs-5000-6000"
+    );
+    expect(slimmed.heroCategories[1].href).toBe("/riding-gear-for-women");
+    expect(slimmed.heroCategories[2].href).toBe("/brands/axor-helmet");
+
+    // Empty tree fails open safely without throwing
+    const slimmedEmptyTree = slimCategoryNodeForClient(categoryNode, []);
+    expect(slimmedEmptyTree.heroCategories[0].href).toBe(
+      "/motorcycle-helmets/helmets-between-rs-5000-6000"
+    );
+  });
 });

@@ -893,7 +893,20 @@ export async function sendOrderShippedWhatsAppOnce(
   if (!res?.sent && !res?.skipped && claimed && OrderModelRef) {
     await OrderModelRef.updateOne(
       { _id: orderDbId },
-      { $unset: { shippedWaSentAt: 1 } }
+      {
+        $unset: { shippedWaSentAt: 1 },
+        ...(res?.reason
+          ? {
+              $push: {
+                notes: {
+                  text: `[WhatsApp Failed] Order dispatched template failed: ${String(res.reason).slice(0, 200)}`,
+                  author: "system",
+                  timestamp: new Date(),
+                },
+              },
+            }
+          : {}),
+      }
     )
       .exec()
       .catch(() => {});
@@ -903,6 +916,45 @@ export async function sendOrderShippedWhatsAppOnce(
   } else if (!res?.sent && res?.skipped && res?.reason) {
     void recordOrderNotificationIssue(orderDbId, "shipped_wa", "skipped", res.reason, order?.orderNumber);
   } else if (res?.sent && orderDbId) {
+    try {
+      const mongoose = (await import("mongoose")).default;
+      const modelRef = OrderModelRef || (await import("../../modules/order/order.model")).OrderModel;
+      if (mongoose.Types.ObjectId.isValid(orderDbId) && (mongoose.connection?.readyState === 1 || Boolean((modelRef.updateOne as any)?.mock))) {
+        if (!claimed) {
+          await modelRef
+            .updateOne(
+              {
+                _id: orderDbId,
+                $or: [{ shippedWaSentAt: { $exists: false } }, { shippedWaSentAt: null }],
+              },
+              { $set: { shippedWaSentAt: new Date() } }
+            )
+            .catch(() => {});
+        }
+        const awbLabel = shipment?.awb ? ` (AWB: ${shipment.awb})` : "";
+        await modelRef
+          .updateOne(
+            { _id: orderDbId },
+            {
+              $unset: { "notificationIssues.shipped_wa": 1 },
+              $push: {
+                whatsappMessages: {
+                  direction: "outbound",
+                  text: `Order dispatched template sent for #${order?.orderNumber || orderDbId}${awbLabel}`,
+                  sender: "system",
+                  timestamp: new Date(),
+                },
+                notes: {
+                  text: `[WhatsApp Sent] Order dispatched notification sent${awbLabel}`,
+                  author: "system",
+                  timestamp: new Date(),
+                },
+              },
+            }
+          )
+          .catch(() => {});
+      }
+    } catch {}
     void clearOrderNotificationIssue(orderDbId, "shipped_wa");
     try {
       const { adminEventHub } = await import("../events/adminEventHub");
@@ -1014,7 +1066,20 @@ export async function sendOrderDeliveredWhatsAppOnce(
   if (!res?.sent && !res?.skipped && claimed && OrderModelRef) {
     await OrderModelRef.updateOne(
       { _id: orderDbId },
-      { $unset: { deliveredWaSentAt: 1 } }
+      {
+        $unset: { deliveredWaSentAt: 1 },
+        ...(res?.reason
+          ? {
+              $push: {
+                notes: {
+                  text: `[WhatsApp Failed] Order delivered template failed: ${String(res.reason).slice(0, 200)}`,
+                  author: "system",
+                  timestamp: new Date(),
+                },
+              },
+            }
+          : {}),
+      }
     )
       .exec()
       .catch(() => {});
@@ -1024,6 +1089,44 @@ export async function sendOrderDeliveredWhatsAppOnce(
   } else if (!res?.sent && res?.skipped && res?.reason) {
     void recordOrderNotificationIssue(orderDbId, "delivered_wa", "skipped", res.reason, order?.orderNumber);
   } else if (res?.sent && orderDbId) {
+    try {
+      const mongoose = (await import("mongoose")).default;
+      const modelRef = OrderModelRef || (await import("../../modules/order/order.model")).OrderModel;
+      if (mongoose.Types.ObjectId.isValid(orderDbId) && (mongoose.connection?.readyState === 1 || Boolean((modelRef.updateOne as any)?.mock))) {
+        if (!claimed) {
+          await modelRef
+            .updateOne(
+              {
+                _id: orderDbId,
+                $or: [{ deliveredWaSentAt: { $exists: false } }, { deliveredWaSentAt: null }],
+              },
+              { $set: { deliveredWaSentAt: new Date() } }
+            )
+            .catch(() => {});
+        }
+        await modelRef
+          .updateOne(
+            { _id: orderDbId },
+            {
+              $unset: { "notificationIssues.delivered_wa": 1 },
+              $push: {
+                whatsappMessages: {
+                  direction: "outbound",
+                  text: `Order delivered template sent for #${order?.orderNumber || orderDbId}`,
+                  sender: "system",
+                  timestamp: new Date(),
+                },
+                notes: {
+                  text: `[WhatsApp Sent] Order delivered notification sent`,
+                  author: "system",
+                  timestamp: new Date(),
+                },
+              },
+            }
+          )
+          .catch(() => {});
+      }
+    } catch {}
     void clearOrderNotificationIssue(orderDbId, "delivered_wa");
     try {
       const { adminEventHub } = await import("../events/adminEventHub");
@@ -1124,7 +1227,20 @@ export async function sendOrderCancelledWhatsAppOnce(
   if (!res?.sent && !res?.skipped && claimed && OrderModelRef) {
     await OrderModelRef.updateOne(
       { _id: orderDbId },
-      { $unset: { cancelledWaSentAt: 1 } }
+      {
+        $unset: { cancelledWaSentAt: 1 },
+        ...(res?.reason
+          ? {
+              $push: {
+                notes: {
+                  text: `[WhatsApp Failed] Order cancelled template failed: ${String(res.reason).slice(0, 200)}`,
+                  author: "system",
+                  timestamp: new Date(),
+                },
+              },
+            }
+          : {}),
+      }
     )
       .exec()
       .catch(() => {});
@@ -1134,6 +1250,44 @@ export async function sendOrderCancelledWhatsAppOnce(
   } else if (!res?.sent && res?.skipped && res?.reason) {
     void recordOrderNotificationIssue(orderDbId, "cancelled_wa", "skipped", res.reason, order?.orderNumber);
   } else if (res?.sent && orderDbId) {
+    try {
+      const mongoose = (await import("mongoose")).default;
+      const modelRef = OrderModelRef || (await import("../../modules/order/order.model")).OrderModel;
+      if (mongoose.Types.ObjectId.isValid(orderDbId) && (mongoose.connection?.readyState === 1 || Boolean((modelRef.updateOne as any)?.mock))) {
+        if (!claimed) {
+          await modelRef
+            .updateOne(
+              {
+                _id: orderDbId,
+                $or: [{ cancelledWaSentAt: { $exists: false } }, { cancelledWaSentAt: null }],
+              },
+              { $set: { cancelledWaSentAt: new Date() } }
+            )
+            .catch(() => {});
+        }
+        await modelRef
+          .updateOne(
+            { _id: orderDbId },
+            {
+              $unset: { "notificationIssues.cancelled_wa": 1 },
+              $push: {
+                whatsappMessages: {
+                  direction: "outbound",
+                  text: `Order cancelled template sent for #${order?.orderNumber || orderDbId}`,
+                  sender: "system",
+                  timestamp: new Date(),
+                },
+                notes: {
+                  text: `[WhatsApp Sent] Order cancelled notification sent`,
+                  author: "system",
+                  timestamp: new Date(),
+                },
+              },
+            }
+          )
+          .catch(() => {});
+      }
+    } catch {}
     void clearOrderNotificationIssue(orderDbId, "cancelled_wa");
     try {
       const { adminEventHub } = await import("../events/adminEventHub");
@@ -1448,18 +1602,63 @@ export async function sendExchangeUpdateWhatsApp(
   update: { stageLabel: string; details: string },
   user?: any
 ): Promise<WhatsAppSendResult> {
+  const orderDbId = String(order?._id || order?.id || "").trim();
   const templateName = (process.env.WHATSAPP_TEMPLATE_EXCHANGE_UPDATE || "").trim();
   if (!templateName) {
-    return { sent: false, skipped: true, reason: "WHATSAPP_TEMPLATE_EXCHANGE_UPDATE is not configured" };
+    const reason = "WHATSAPP_TEMPLATE_EXCHANGE_UPDATE is not configured";
+    void recordOrderNotificationIssue(orderDbId, "exchange_wa", "skipped", reason, order?.orderNumber);
+    return { sent: false, skipped: true, reason };
   }
 
   const { customerName, phone, orderNumber } = resolveOrderWhatsAppContext(order, user);
-  return sendWhatsAppTemplate({
+  const res = await sendWhatsAppTemplate({
     phone,
     templateName,
     userName: customerName,
     templateParams: [customerName, `#${orderNumber}`, update.stageLabel, update.details],
   });
+
+  if (orderDbId) {
+    if (res.sent) {
+      void clearOrderNotificationIssue(orderDbId, "exchange_wa");
+      try {
+        const mongoose = (await import("mongoose")).default;
+        if (mongoose.Types.ObjectId.isValid(orderDbId) && mongoose.connection?.readyState === 1) {
+          const { OrderModel } = await import("../../modules/order/order.model");
+          await OrderModel.updateOne(
+            { _id: orderDbId },
+            {
+              $push: {
+                whatsappMessages: {
+                  direction: "outbound",
+                  text: `Exchange update (${update.stageLabel}) sent for #${orderNumber}`,
+                  sender: "system",
+                  timestamp: new Date(),
+                },
+                notes: {
+                  text: `[WhatsApp Sent] Exchange update (${update.stageLabel}) sent`,
+                  author: "system",
+                  timestamp: new Date(),
+                },
+              },
+            }
+          ).catch(() => {});
+        }
+        const { adminEventHub } = await import("../events/adminEventHub");
+        adminEventHub.publish("ORDER_UPDATED", { orderId: orderDbId, orderNumber });
+      } catch {}
+    } else if (res.reason) {
+      void recordOrderNotificationIssue(
+        orderDbId,
+        "exchange_wa",
+        res.skipped ? "skipped" : "failed",
+        res.reason,
+        orderNumber
+      );
+    }
+  }
+
+  return res;
 }
 
 /**

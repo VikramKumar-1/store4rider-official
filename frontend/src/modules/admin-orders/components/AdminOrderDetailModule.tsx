@@ -1266,6 +1266,18 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                   emailIssue: !o.productReviewEmailSentAt ? getIssue("product_review_email") : null,
                 },
               ];
+              const lastExchangeWaMsg = [...waMessages]
+                .reverse()
+                .find((m) => m?.direction === "outbound" && String(m?.text || "").includes("Exchange update ("));
+              const exchangeIssue = getIssue("exchange_wa");
+              if (o.exchangeDetails || (Array.isArray(o.exchanges) && o.exchanges.length > 0) || lastExchangeWaMsg || exchangeIssue) {
+                rows.push({
+                  key: "exchange",
+                  label: "Exchange Update",
+                  waAt: fmtIst(lastExchangeWaMsg?.timestamp),
+                  waIssue: !lastExchangeWaMsg ? exchangeIssue : null,
+                });
+              }
               const waSentCount = rows.filter((r) => Boolean(r.waAt || r.waFallbackLabel)).length;
               const emailSentCount = rows.filter((r) => Boolean(r.emailAt)).length;
               return (

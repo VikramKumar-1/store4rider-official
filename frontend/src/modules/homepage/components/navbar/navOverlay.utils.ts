@@ -3,7 +3,9 @@ import { NavItem } from "../../types/homepage.types";
 import {
   CORE_PRODUCT_PARENTS,
   areCategorySlugsEquivalent,
+  getStoreNavbarCategoryTree,
   isLegacyNonMenuCategory,
+  resolveCanonicalCategoryHref,
 } from "@/core/utils/navCategories";
 
 function isSafeInternalHref(href?: string): href is string {
@@ -372,9 +374,12 @@ export function resolveStorefrontNavItems(
     if (linkLeaf) deletedSlugs.add(linkLeaf);
   };
 
+  const visitedTraverseNodes = new Set<any>();
   const traverse = (nodes: any[], ancestorHidden = false, ancestorDeleted = false) => {
     if (!Array.isArray(nodes)) return;
     for (const n of nodes) {
+      if (!n || typeof n !== "object" || visitedTraverseNodes.has(n)) continue;
+      visitedTraverseNodes.add(n);
       flatDbCategories.push(n);
       const nodeDeleted = ancestorDeleted || n?.isDeleted === true;
       const nodeHidden = ancestorHidden || nodeDeleted || isCategoryHiddenFromMenu(n);
@@ -470,6 +475,29 @@ export function resolveStorefrontNavItems(
             (b.menuGroup && b.menuGroup.toLowerCase().includes("popular")))
       )
     : [];
+
+  // Lazily build the merged storefront tree at most once so custom L2+/L3 submenu items
+  // always link to their full canonical hierarchy path (matching validateCategoryUrlPath).
+  let cachedMergedCategoryTree: any[] | null = null;
+  const getCanonicalHrefForMenuCategory = (cat: any, topLevelHref: string, catSlug: string): string => {
+    const cleanCatSlug = catSlug.replace(/\.html$/i, "").replace(/^\/+|\/+$/g, "");
+    if (Array.isArray(dbCategories) && dbCategories.length > 0) {
+      if (cachedMergedCategoryTree === null) {
+        cachedMergedCategoryTree = getStoreNavbarCategoryTree(dbCategories);
+      }
+      const canonicalPath = resolveCanonicalCategoryHref(dbCategories, cat, {
+        mergedTree: cachedMergedCategoryTree,
+      });
+      if (canonicalPath) {
+        return canonicalPath;
+      }
+    }
+    if (isSafeInternalHref(cat?.linkUrl)) {
+      return cat.linkUrl.trim();
+    }
+    const cleanTopBase = String(topLevelHref || "").replace(/^\/+|\/+$/g, "");
+    return cleanTopBase ? `/${cleanTopBase}/${cleanCatSlug}` : `/${cleanCatSlug}`;
+  };
 
   const resolvedBaseItems = baseItems
     .map((item, origIdx) => ({ item, origIdx }))
@@ -632,7 +660,7 @@ export function resolveStorefrontNavItems(
           if (!alreadyRepresentedInGroup && !alreadyRepresentedInMenu) {
             visibleItems.push({
               label: cat.menuLabel || cat.name,
-              href: cat.linkUrl || `/${item.href.replace(/^\//, "")}/${cat.slug}`,
+              href: getCanonicalHrefForMenuCategory(cat, item.href, catSlug),
               badge: cat.badge || undefined,
               badgeColor: cat.badgeColor || undefined,
             });

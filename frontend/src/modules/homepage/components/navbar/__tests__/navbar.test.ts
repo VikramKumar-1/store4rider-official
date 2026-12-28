@@ -6,7 +6,10 @@ import {
   isLegacyOrSuppressedNavCategory,
 } from "../navOverlay.utils";
 import { generateNavItems } from "../../../utils/navigation.utils";
-import { isLegacyNonMenuCategory } from "@/core/utils/navCategories";
+import {
+  isLegacyNonMenuCategory,
+  validateCategoryUrlPath,
+} from "@/core/utils/navCategories";
 
 describe("Navbar & Submenu Navigation Integrity Suite", () => {
   it("should have all primary navigation items defined with valid labels and hrefs", () => {
@@ -904,6 +907,7 @@ describe("Navbar & Submenu Navigation Integrity Suite", () => {
       expect(typesWithout.some((x) => x.href.includes("ls2-ff800-storm-ii-helmets-touring-range"))).toBe(false);
 
       // Once AdminCategories assigns inferred menuNavSection, it appears cleanly under Helmets -> Types
+      // with its FULL canonical 3-segment URL (matching validateCategoryUrlPath, zero 404).
       const withSectionCats = [
         dbCategories[0],
         dbCategories[1],
@@ -913,7 +917,138 @@ describe("Navbar & Submenu Navigation Integrity Suite", () => {
       const typesWith = withSection
         .find((i) => i.id === "helmets")
         ?.megaMenuItems?.find((g) => g.group === "Types")?.items || [];
-      expect(typesWith.some((x) => x.href.includes("ls2-ff800-storm-ii-helmets-touring-range"))).toBe(true);
+      const ls2Item = typesWith.find((x) => x.href.includes("ls2-ff800-storm-ii-helmets-touring-range"));
+      expect(ls2Item?.href).toBe(
+        "/motorcycle-helmets/full-face-helmets/ls2-ff800-storm-ii-helmets-touring-range"
+      );
+      expect(
+        validateCategoryUrlPath(
+          withSectionCats,
+          ls2Item!.href.split("/").filter(Boolean),
+          { _id: "ls2_ff800", slug: "ls2-ff800-storm-ii-helmets-touring-range" }
+        ).status
+      ).toBe("valid");
+    });
+
+    it("resolves canonical nested URLs for price-range L2 & L3 categories and guards stale/unsafe linkUrl overrides", () => {
+      const dbCategoriesFlat = [
+        {
+          _id: "507f1f77bcf86cd799439101",
+          name: "Motorcycle Helmets",
+          slug: "motorcycle-helmets",
+          includeInMenu: true,
+        },
+        {
+          _id: "507f1f77bcf86cd799439102",
+          name: "Full Face Helmets",
+          slug: "full-face-helmets",
+          parentId: "507f1f77bcf86cd799439101",
+          includeInMenu: true,
+        },
+        {
+          _id: "507f1f77bcf86cd799439103",
+          name: "Helmets Between Rs.5000-6000",
+          slug: "helmets-between-rs-5000-6000",
+          parentId: "507f1f77bcf86cd799439102",
+          includeInMenu: true,
+          menuNavSection: "helmets:Types",
+          // Simulate a stale/truncated linkUrl — MUST be overridden by the live tree path
+          linkUrl: "/motorcycle-helmets/helmets-between-rs-5000-6000",
+        },
+        {
+          _id: "507f1f77bcf86cd799439104",
+          name: "Best helmets under Rs.5000",
+          slug: "best-helmets-under-rs-5000",
+          parentId: "full-face-helmets",
+          includeInMenu: true,
+          menuNavSection: "helmets:Types",
+          // Simulate unsafe linkUrl — MUST be overridden safely
+          linkUrl: "javascript:alert(1)",
+        },
+        {
+          _id: "507f1f77bcf86cd799439105",
+          name: "Carbon Under 6000",
+          slug: "carbon-under-6000",
+          parentId: "507f1f77bcf86cd799439103",
+          includeInMenu: true,
+          menuNavSection: "helmets:Types",
+        },
+        {
+          _id: "507f1f77bcf86cd799439106",
+          name: "Deleted Parent",
+          slug: "deleted-parent-helmets",
+          parentId: "507f1f77bcf86cd799439101",
+          isDeleted: true,
+        },
+        {
+          _id: "507f1f77bcf86cd799439107",
+          name: "Child Of Deleted",
+          slug: "child-of-deleted-helmet",
+          parentId: "507f1f77bcf86cd799439106",
+          includeInMenu: true,
+          menuNavSection: "helmets:Types",
+        },
+      ];
+
+      const resolved = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, [], dbCategoriesFlat as any);
+      const typesItems =
+        resolved
+          .find((i) => i.id === "helmets")
+          ?.megaMenuItems?.find((g) => g.group === "Types")?.items || [];
+
+      const between5k6k = typesItems.find((x) => x.label === "Helmets Between Rs.5000-6000");
+      const under5k = typesItems.find((x) => x.label === "Best helmets under Rs.5000");
+      const deepL3 = typesItems.find((x) => x.label === "Carbon Under 6000");
+      const childOfDeleted = typesItems.find((x) => x.label === "Child Of Deleted");
+
+      expect(between5k6k?.href).toBe(
+        "/motorcycle-helmets/full-face-helmets/helmets-between-rs-5000-6000"
+      );
+      expect(under5k?.href).toBe(
+        "/motorcycle-helmets/full-face-helmets/best-helmets-under-rs-5000"
+      );
+      expect(deepL3?.href).toBe(
+        "/motorcycle-helmets/full-face-helmets/helmets-between-rs-5000-6000/carbon-under-6000"
+      );
+      expect(childOfDeleted).toBeUndefined();
+
+      // Every resolved L2/L3 URL MUST pass validateCategoryUrlPath with status "valid"
+      for (const [item, id, slug] of [
+        [between5k6k, "507f1f77bcf86cd799439103", "helmets-between-rs-5000-6000"],
+        [under5k, "507f1f77bcf86cd799439104", "best-helmets-under-rs-5000"],
+        [deepL3, "507f1f77bcf86cd799439105", "carbon-under-6000"],
+      ] as const) {
+        expect(
+          validateCategoryUrlPath(
+            dbCategoriesFlat,
+            item!.href.split("/").filter(Boolean),
+            { _id: id, slug }
+          ).status
+        ).toBe("valid");
+      }
+
+      // Same behavior when dbCategories are passed as a nested tree
+      const dbCategoriesNested = [
+        {
+          ...dbCategoriesFlat[0],
+          children: [
+            {
+              ...dbCategoriesFlat[1],
+              children: [
+                { ...dbCategoriesFlat[2], linkUrl: undefined },
+              ],
+            },
+          ],
+        },
+      ];
+      const resolvedNested = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, [], dbCategoriesNested as any);
+      const nestedTypes =
+        resolvedNested
+          .find((i) => i.id === "helmets")
+          ?.megaMenuItems?.find((g) => g.group === "Types")?.items || [];
+      expect(
+        nestedTypes.find((x) => x.label === "Helmets Between Rs.5000-6000")?.href
+      ).toBe("/motorcycle-helmets/full-face-helmets/helmets-between-rs-5000-6000");
     });
   });
 });

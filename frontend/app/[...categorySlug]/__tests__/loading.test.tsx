@@ -43,4 +43,24 @@ describe("CategoryOrProductLoading — No White Flash on Navigation", () => {
     const { container } = render(<CategoryOrProductLoading />);
     expect(container.firstChild).not.toBeNull();
   });
+
+  it("renders ProductsLoading (not PDP skeleton) for nested custom & price-SEO category URLs", () => {
+    mockPathname = "/motorcycle-helmets/full-face-helmets/helmets-between-rs-5000-6000";
+    const { rerender } = render(<CategoryOrProductLoading />);
+    expect(screen.getByTestId("products-loading-skeleton")).toBeInTheDocument();
+    expect(screen.queryByTestId("pdp-loading-skeleton")).toBeNull();
+
+    mockPathname = "/riding-gear/riding-jackets/my-new-custom-l2";
+    rerender(<CategoryOrProductLoading />);
+    expect(screen.getByTestId("products-loading-skeleton")).toBeInTheDocument();
+
+    mockPathname = "/helmets-between-rs-5000-6000";
+    rerender(<CategoryOrProductLoading />);
+    expect(screen.getByTestId("products-loading-skeleton")).toBeInTheDocument();
+
+    // Direct 1-segment product URLs still show PDP skeleton
+    mockPathname = "/shoei-gt-air-3-helmet";
+    rerender(<CategoryOrProductLoading />);
+    expect(screen.getByTestId("pdp-loading-skeleton")).toBeInTheDocument();
+  });
 });

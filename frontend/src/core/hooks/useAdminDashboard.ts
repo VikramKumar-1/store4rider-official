@@ -77,6 +77,14 @@ export interface ILogisticsOrder {
   whatsappVerificationStatus?: "sent" | "confirmed" | "cancelled" | "replied";
   confirmedWaSentAt?: string;
   confirmedEmailSentAt?: string;
+  notificationIssues?: Record<
+    string,
+    {
+      status: "failed" | "skipped";
+      reason: string;
+      at?: string;
+    }
+  >;
   fulfillmentStatus: "NEW" | "PACKED" | "IN_TRANSIT" | "OUT_FOR_DELIVERY" | "DELIVERED" | "ISSUE";
   slaBreached: boolean;
   itemsCount: number;

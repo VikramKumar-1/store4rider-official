@@ -44,6 +44,7 @@ vi.mock("@/stores/useAuthStore", () => ({
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/admin/orders/failed",
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 vi.mock("@/components/ui/CartItemImage", () => ({

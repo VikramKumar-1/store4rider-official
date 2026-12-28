@@ -3,6 +3,15 @@ import { logger } from "../utils/logger";
 import { getQueueRedisConnection } from "./redis-connection";
 import { sendEmail, EmailAttachment } from "../email/ses";
 
+export interface EmailNotificationMeta {
+  orderId?: string;
+  orderNumber?: string;
+  shipmentId?: string;
+  issueKey: string;
+  sentAtField?: string;
+  label?: string;
+}
+
 export interface QueuedAttachment {
   filename: string;
   content: string; // Base64 encoded string for safe JSON serialization in Redis
@@ -79,14 +88,18 @@ export async function addEmailJob(
   subject: string,
   html: string,
   attachments?: QueuedAttachment[],
-  options?: { directSync?: boolean; throwOnFallbackError?: boolean }
-) {
+  options?: {
+    directSync?: boolean;
+    throwOnFallbackError?: boolean;
+    notificationMeta?: EmailNotificationMeta;
+  }
+): Promise<"queued" | "direct"> {
   // If direct sync requested, bypass queue immediately
   if (options?.directSync) {
     try {
       await sendEmail(to, subject, html, parseAttachments(attachments));
       logger.info(`[EmailQueue] Direct synchronous email sent to ${to}`);
-      return;
+      return "direct";
     } catch (err: any) {
       logger.error(`[EmailQueue] Direct synchronous send failed for ${to}:`, err);
       throw err;
@@ -105,7 +118,7 @@ export async function addEmailJob(
         `Redis not ready (status: ${client?.status || "unknown"}).`,
         options?.throwOnFallbackError
       );
-      return;
+      return "direct";
     }
 
     // Check if any worker is actively listening on emailQueue
@@ -126,14 +139,20 @@ export async function addEmailJob(
         "No BullMQ worker process active.",
         options?.throwOnFallbackError
       );
-      return;
+      return "direct";
     }
 
     // Worker is active: enqueue for asynchronous background processing
     await withTimeout(
       emailQueue.add(
         "sendEmail",
-        { to, subject, html, attachments },
+        {
+          to,
+          subject,
+          html,
+          attachments,
+          ...(options?.notificationMeta ? { notificationMeta: options.notificationMeta } : {}),
+        },
         {
           attempts: 3,
           backoff: {
@@ -148,6 +167,7 @@ export async function addEmailJob(
       "emailQueue.add"
     );
     logger.info(`[EmailQueue] Email job enqueued for ${to}`);
+    return "queued";
   } catch (queueErr: any) {
     // FAIL-SAFE: If Redis is completely unreachable or throws/times out, immediately send directly!
     await sendDirectFallback(
@@ -158,5 +178,6 @@ export async function addEmailJob(
       `Redis/Queue failed (${queueErr?.message || "Unavailable"}).`,
       options?.throwOnFallbackError
     );
+    return "direct";
   }
 }

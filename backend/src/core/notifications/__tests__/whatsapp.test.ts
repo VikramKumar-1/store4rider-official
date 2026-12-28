@@ -524,7 +524,23 @@ describe("WhatsApp Template Notification Service", () => {
         { new: true }
       );
       expect(sendSpy).toHaveBeenCalledTimes(1);
-      expect(releaseSpy).not.toHaveBeenCalled();
+      expect(releaseSpy).toHaveBeenCalledWith(
+        { _id: orderId },
+        expect.objectContaining({
+          $unset: { "notificationIssues.delivered_wa": 1 },
+          $push: expect.objectContaining({
+            whatsappMessages: expect.objectContaining({
+              direction: "outbound",
+              sender: "system",
+              text: "Order delivered template sent for #OD-DEL-2",
+            }),
+            notes: expect.objectContaining({
+              author: "system",
+              text: "[WhatsApp Sent] Order delivered notification sent",
+            }),
+          }),
+        })
+      );
 
       // Second concurrent call loses atomic claim -> skips sending
       claimSpy.mockReturnValueOnce({
@@ -555,7 +571,15 @@ describe("WhatsApp Template Notification Service", () => {
       expect(failRes).toEqual({ sent: false, skipped: false, reason: "HTTP 502" });
       expect(releaseSpy).toHaveBeenCalledWith(
         { _id: orderId },
-        { $unset: { deliveredWaSentAt: 1 } }
+        expect.objectContaining({
+          $unset: { deliveredWaSentAt: 1 },
+          $push: {
+            notes: expect.objectContaining({
+              author: "system",
+              text: "[WhatsApp Failed] Order delivered template failed: HTTP 502",
+            }),
+          },
+        })
       );
 
       claimSpy.mockRestore();
@@ -589,6 +613,24 @@ describe("WhatsApp Template Notification Service", () => {
         { new: true }
       );
 
+      expect(releaseSpy).toHaveBeenCalledWith(
+        { _id: orderId },
+        expect.objectContaining({
+          $unset: { "notificationIssues.shipped_wa": 1 },
+          $push: expect.objectContaining({
+            whatsappMessages: expect.objectContaining({
+              direction: "outbound",
+              sender: "system",
+              text: "Order dispatched template sent for #OD-SHP-1 (AWB: DLV999)",
+            }),
+            notes: expect.objectContaining({
+              author: "system",
+              text: "[WhatsApp Sent] Order dispatched notification sent (AWB: DLV999)",
+            }),
+          }),
+        })
+      );
+
       // Duplicate call loses atomic claim -> skips
       claimSpy.mockReturnValueOnce({
         lean: () => ({ exec: vi.fn().mockResolvedValue(null) }),
@@ -620,7 +662,15 @@ describe("WhatsApp Template Notification Service", () => {
       expect(failRes).toEqual({ sent: false, skipped: false, reason: "HTTP 502" });
       expect(releaseSpy).toHaveBeenCalledWith(
         { _id: orderId },
-        { $unset: { shippedWaSentAt: 1 } }
+        expect.objectContaining({
+          $unset: { shippedWaSentAt: 1 },
+          $push: {
+            notes: expect.objectContaining({
+              author: "system",
+              text: "[WhatsApp Failed] Order dispatched template failed: HTTP 502",
+            }),
+          },
+        })
       );
 
       claimSpy.mockRestore();
@@ -865,7 +915,15 @@ describe("WhatsApp Template Notification Service", () => {
       );
       expect(releaseSpy).toHaveBeenCalledWith(
         { _id: orderId },
-        { $unset: { cancelledWaSentAt: 1 } }
+        expect.objectContaining({
+          $unset: { cancelledWaSentAt: 1 },
+          $push: {
+            notes: expect.objectContaining({
+              author: "system",
+              text: "[WhatsApp Failed] Order cancelled template failed: HTTP 502",
+            }),
+          },
+        })
       );
 
       claimSpy.mockRestore();

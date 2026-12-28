@@ -2,6 +2,7 @@ import { resolveActiveSpecialPrice } from "@store4riders/shared-utils";
 import {
   areCategorySlugsEquivalent,
   getStoreNavbarCategoryTree,
+  resolveCanonicalCategoryHref,
 } from "@/core/utils/navCategories";
 
 /**
@@ -14,15 +15,18 @@ import {
 function findAncestorsByPredicate(
   nodes: any[],
   matches: (node: any) => boolean,
-  ancestors: any[] = []
+  ancestors: any[] = [],
+  branchVisited: Set<any> = new Set()
 ): any[] | null {
   for (const n of nodes) {
-    if (!n || n.isDeleted) continue;
+    if (!n || typeof n !== "object" || n.isDeleted || branchVisited.has(n)) continue;
     if (matches(n)) {
       return ancestors;
     }
     if (Array.isArray(n.children) && n.children.length > 0) {
-      const found = findAncestorsByPredicate(n.children, matches, [...ancestors, n]);
+      const nextVisited = new Set(branchVisited);
+      nextVisited.add(n);
+      const found = findAncestorsByPredicate(n.children, matches, [...ancestors, n], nextVisited);
       if (found) return found;
     }
   }
@@ -64,7 +68,11 @@ function findAncestorSizeChartInTree(tree: any[], categoryNode: any): string | u
   return ancestorWithChart?.sizeChart || ancestorWithChart?.size_chart;
 }
 
-function resolveInheritedSizeChart(categoryNode: any, tree: any[]): string | undefined {
+function resolveInheritedSizeChart(
+  categoryNode: any,
+  tree: any[],
+  getMergedTree: () => any[]
+): string | undefined {
   if (!categoryNode) return undefined;
   const direct = categoryNode.sizeChart || categoryNode.size_chart;
   if (direct) return direct;
@@ -72,16 +80,24 @@ function resolveInheritedSizeChart(categoryNode: any, tree: any[]): string | und
 
   return (
     findAncestorSizeChartInTree(tree, categoryNode) ||
-    findAncestorSizeChartInTree(getStoreNavbarCategoryTree(tree), categoryNode)
+    findAncestorSizeChartInTree(getMergedTree(), categoryNode)
   );
 }
 
 export function slimCategoryNodeForClient(categoryNode: any, tree: any[] = []): any {
   if (!categoryNode || typeof categoryNode !== "object") return categoryNode;
 
-  const resolvedSizeChart = resolveInheritedSizeChart(categoryNode, tree);
+  let cachedMergedTree: any[] | null = null;
+  const getMergedTree = (): any[] => {
+    if (cachedMergedTree === null) {
+      cachedMergedTree = Array.isArray(tree) && tree.length > 0 ? getStoreNavbarCategoryTree(tree) : [];
+    }
+    return cachedMergedTree;
+  };
+
+  const resolvedSizeChart = resolveInheritedSizeChart(categoryNode, tree, getMergedTree);
   const rawHeroCats = Array.isArray(categoryNode.heroCategories)
-    ? categoryNode.heroCategories
+    ? categoryNode.heroCategories.filter((hc: any) => hc && typeof hc === "object")
     : [];
 
   return {
@@ -97,20 +113,26 @@ export function slimCategoryNodeForClient(categoryNode: any, tree: any[] = []): 
     faqs: categoryNode.faqs,
     sizeChart: resolvedSizeChart || categoryNode.sizeChart || "",
     heroCategoryIds: categoryNode.heroCategoryIds,
-    heroCategories: rawHeroCats.map((hc: any) => ({
-      _id: hc?._id,
-      id: hc?.id,
-      name: hc?.name,
-      slug: hc?.slug,
-      image: hc?.image,
-      imageUrl: hc?.imageUrl,
-      thumbnailUrl: hc?.thumbnailUrl,
-      bannerImage: hc?.bannerImage,
-      badge: hc?.badge,
-      badgeColor: hc?.badgeColor,
-      href: hc?.href,
-      parentSlug: hc?.parentSlug,
-    })),
+    heroCategories: rawHeroCats.map((hc: any) => {
+      const canonicalHref =
+        Array.isArray(tree) && tree.length > 0
+          ? resolveCanonicalCategoryHref(tree, hc, { mergedTree: getMergedTree() })
+          : null;
+      return {
+        _id: hc._id,
+        id: hc.id,
+        name: hc.name,
+        slug: hc.slug,
+        image: hc.image,
+        imageUrl: hc.imageUrl,
+        thumbnailUrl: hc.thumbnailUrl,
+        bannerImage: hc.bannerImage,
+        badge: hc.badge,
+        badgeColor: hc.badgeColor,
+        href: canonicalHref || hc.href,
+        parentSlug: hc.parentSlug,
+      };
+    }),
   };
 }
 

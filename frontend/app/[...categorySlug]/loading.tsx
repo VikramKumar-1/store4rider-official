@@ -3,7 +3,11 @@
 import { usePathname } from "next/navigation";
 import ProductsLoading from "../products/loading";
 import ProductDetailLoading from "../products/[slug]/loading";
-import { ALL_CATEGORY_SLUGS, isKnownCategorySlug } from "@/core/utils/navCategories";
+import {
+  ALL_CATEGORY_SLUGS,
+  isKnownCategorySlug,
+  isLegacyNonMenuCategory,
+} from "@/core/utils/navCategories";
 import { getPendingNavigationPath } from "@/core/utils/navigationTarget";
 
 const NON_CATCHALL_PREFIXES = [
@@ -36,9 +40,9 @@ function isCategoryRoute(pathname: string): boolean {
   const segments = pathname.split("/").filter(Boolean);
   if (segments.length === 0) return false;
 
-  // Check last segment (candidate category slug)
+  // Check last segment (candidate category slug or known legacy/price-SEO category slug)
   const lastSegment = segments[segments.length - 1].replace(/\.html$/i, "").toLowerCase().trim();
-  if (isKnownCategorySlug(lastSegment)) {
+  if (isKnownCategorySlug(lastSegment) || isLegacyNonMenuCategory(lastSegment)) {
     return true;
   }
 
@@ -46,6 +50,15 @@ function isCategoryRoute(pathname: string): boolean {
   const fullPath = segments.join("/").replace(/\.html$/i, "").toLowerCase().trim();
   if (ALL_CATEGORY_SLUGS.has(fullPath)) {
     return true;
+  }
+
+  // Multi-segment paths starting with a known root category are nested categories
+  // (canonical product URLs are always 1-segment root paths)
+  if (segments.length > 1) {
+    const firstSegment = segments[0].replace(/\.html$/i, "").toLowerCase().trim();
+    if (isKnownCategorySlug(firstSegment)) {
+      return true;
+    }
   }
 
   return false;

@@ -796,7 +796,7 @@ export class AdminService {
         .sort(tableSort)
         .skip(skip)
         .limit(limit)
-        .select("orderNumber createdAt deliveredAt status shippingAddress paymentMethod pricing items whatsappVerificationStatus confirmedWaSentAt confirmedEmailSentAt edgistify cancellationRequest cancelReason cancelledBy userId guestEmail")
+        .select("orderNumber createdAt deliveredAt status shippingAddress paymentMethod pricing items whatsappVerificationStatus confirmedWaSentAt confirmedEmailSentAt notificationIssues edgistify cancellationRequest cancelReason cancelledBy userId guestEmail")
         .populate("userId", "email")
         .lean()
         .exec(),
@@ -970,6 +970,7 @@ export class AdminService {
         cancelledBy: (order as any).cancelledBy || undefined,
         confirmedWaSentAt: (order as any).confirmedWaSentAt || undefined,
         confirmedEmailSentAt: (order as any).confirmedEmailSentAt || undefined,
+        notificationIssues: (order as any).notificationIssues || undefined,
         ...(order.edgistify ? { edgistify: order.edgistify } : {}),
         fulfillmentStatus,
         slaBreached,

@@ -2566,7 +2566,10 @@ export class ShipmentService {
     try {
       if (order?.shippedEmailSentAt) return;
       const emailTarget = await this.resolveOrderEmailRecipient(order);
-      if (!emailTarget) return;
+      if (!emailTarget) {
+        void recordOrderNotificationIssue(orderDbId, "shipped_email", "skipped", "Customer email address is missing", orderNumber);
+        return;
+      }
 
       const canUseDbClaim =
         Boolean(orderDbId) &&
@@ -2641,14 +2644,43 @@ export class ShipmentService {
       });
 
       try {
-        await addEmailJob(emailTarget, subject, html, attachments.length > 0 ? attachments : undefined);
-      } catch (sendErr) {
+        const dispatchMode = await addEmailJob(emailTarget, subject, html, attachments.length > 0 ? attachments : undefined, {
+          throwOnFallbackError: true,
+          notificationMeta: {
+            orderId: orderDbId,
+            orderNumber,
+            issueKey: "shipped_email",
+            sentAtField: "shippedEmailSentAt",
+            label: "Order dispatched email",
+          },
+        });
+        void clearOrderNotificationIssue(orderDbId, "shipped_email");
+        if (dispatchMode === "direct" && orderDbId && mongoose.Types.ObjectId.isValid(orderDbId) && mongoose.connection?.readyState === 1) {
+          await OrderModel.updateOne(
+            { _id: orderDbId },
+            {
+              $push: {
+                notes: {
+                  text: `[Email Sent] Order dispatched email sent to ${emailTarget}${shipmentMeta.awb ? ` (AWB: ${shipmentMeta.awb})` : ""}`,
+                  author: "system",
+                  timestamp: new Date(),
+                },
+              },
+            }
+          ).catch(() => {});
+        }
+        try {
+          const { adminEventHub } = await import("../../core/events/adminEventHub");
+          adminEventHub.publish("ORDER_UPDATED", { orderId: orderDbId, orderNumber });
+        } catch {}
+      } catch (sendErr: any) {
         if (claimed) {
           await OrderModel.updateOne(
             { _id: orderDbId },
             { $unset: { shippedEmailSentAt: 1 } }
           ).exec();
         }
+        void recordOrderNotificationIssue(orderDbId, "shipped_email", "failed", sendErr?.message || "Order dispatched email failed", orderNumber);
         throw sendErr;
       }
     } catch (err: any) {
@@ -2704,9 +2736,15 @@ export class ShipmentService {
     const orderDbId = String(order?._id || order?.id || "").trim();
     try {
       if (!order || order.deliveredEmailSentAt) return;
-      if (!isEmailConfigured()) return;
+      if (!isEmailConfigured()) {
+        void recordOrderNotificationIssue(orderDbId, "delivered_email", "skipped", "AWS SES email is not configured", orderNumber);
+        return;
+      }
       const emailTarget = await this.resolveOrderEmailRecipient(order);
-      if (!emailTarget) return;
+      if (!emailTarget) {
+        void recordOrderNotificationIssue(orderDbId, "delivered_email", "skipped", "Customer email address is missing", orderNumber);
+        return;
+      }
 
       const canUseDbClaim =
         Boolean(orderDbId) &&
@@ -2736,14 +2774,43 @@ export class ShipmentService {
         orderUrl,
       });
       try {
-        await addEmailJob(emailTarget, EmailSubjects.orderDelivered(orderNumber), html);
-      } catch (sendErr) {
+        const dispatchMode = await addEmailJob(emailTarget, EmailSubjects.orderDelivered(orderNumber), html, undefined, {
+          throwOnFallbackError: true,
+          notificationMeta: {
+            orderId: orderDbId,
+            orderNumber,
+            issueKey: "delivered_email",
+            sentAtField: "deliveredEmailSentAt",
+            label: "Order delivered email",
+          },
+        });
+        void clearOrderNotificationIssue(orderDbId, "delivered_email");
+        if (dispatchMode === "direct" && orderDbId && mongoose.Types.ObjectId.isValid(orderDbId) && mongoose.connection?.readyState === 1) {
+          await OrderModel.updateOne(
+            { _id: orderDbId },
+            {
+              $push: {
+                notes: {
+                  text: `[Email Sent] Order delivered email sent to ${emailTarget}`,
+                  author: "system",
+                  timestamp: new Date(),
+                },
+              },
+            }
+          ).catch(() => {});
+        }
+        try {
+          const { adminEventHub } = await import("../../core/events/adminEventHub");
+          adminEventHub.publish("ORDER_UPDATED", { orderId: orderDbId, orderNumber });
+        } catch {}
+      } catch (sendErr: any) {
         if (claimed) {
           await OrderModel.updateOne(
             { _id: orderDbId },
             { $unset: { deliveredEmailSentAt: 1 } }
           ).exec();
         }
+        void recordOrderNotificationIssue(orderDbId, "delivered_email", "failed", sendErr?.message || "Order delivered email failed", orderNumber);
         throw sendErr;
       }
     } catch (err: any) {
@@ -2850,14 +2917,27 @@ export class ShipmentService {
             String(order?.orderNumber || "")
           );
         } else if (res.sent) {
-          void clearOrderNotificationIssue(
-            String(order?._id || order?.id || shipment.orderId || ""),
-            "destination_hub_wa"
-          );
+          const ordId = String(order?._id || order?.id || shipment.orderId || "");
+          void clearOrderNotificationIssue(ordId, "destination_hub_wa");
+          if (ordId && mongoose.Types.ObjectId.isValid(ordId) && mongoose.connection?.readyState === 1) {
+            await OrderModel.updateOne(
+              { _id: ordId },
+              {
+                $push: {
+                  whatsappMessages: {
+                    direction: "outbound",
+                    text: `Reached destination hub template sent for #${order?.orderNumber || ordId} (${resolvedCity})`,
+                    sender: "system",
+                    timestamp: new Date(),
+                  },
+                },
+              }
+            ).catch(() => {});
+          }
           try {
             const { adminEventHub } = await import("../../core/events/adminEventHub");
             adminEventHub.publish("SHIPMENT_UPDATED", {
-              orderId: String(order?._id || order?.id || shipment.orderId || ""),
+              orderId: ordId,
               orderNumber: String(order?.orderNumber || ""),
               shipmentId: shipmentIdStr,
               status: shipment.status,
@@ -2895,15 +2975,43 @@ export class ShipmentService {
             trackingUrl: shipment.trackingUrl,
           });
           try {
-            await addEmailJob(emailTarget, EmailSubjects.destinationHubReached(orderNumber, resolvedCity), html, undefined, { throwOnFallbackError: true });
-            void clearOrderNotificationIssue(
-              String(order?._id || order?.id || shipment.orderId || ""),
-              "destination_hub_email"
+            const ordId = String(order?._id || order?.id || shipment.orderId || "");
+            const dispatchMode = await addEmailJob(
+              emailTarget,
+              EmailSubjects.destinationHubReached(orderNumber, resolvedCity),
+              html,
+              undefined,
+              {
+                throwOnFallbackError: true,
+                notificationMeta: {
+                  orderId: ordId,
+                  orderNumber,
+                  shipmentId: shipmentIdStr,
+                  issueKey: "destination_hub_email",
+                  sentAtField: "destinationHubEmailSentAt",
+                  label: "Destination hub email",
+                },
+              }
             );
+            void clearOrderNotificationIssue(ordId, "destination_hub_email");
+            if (dispatchMode === "direct" && ordId && mongoose.Types.ObjectId.isValid(ordId) && mongoose.connection?.readyState === 1) {
+              await OrderModel.updateOne(
+                { _id: ordId },
+                {
+                  $push: {
+                    notes: {
+                      text: `[Email Sent] Destination hub email sent to ${emailTarget} (${resolvedCity})`,
+                      author: "system",
+                      timestamp: new Date(),
+                    },
+                  },
+                }
+              ).catch(() => {});
+            }
             try {
               const { adminEventHub } = await import("../../core/events/adminEventHub");
               adminEventHub.publish("SHIPMENT_UPDATED", {
-                orderId: String(order?._id || order?.id || shipment.orderId || ""),
+                orderId: ordId,
                 orderNumber,
                 shipmentId: shipmentIdStr,
                 status: shipment.status,
@@ -2945,7 +3053,38 @@ export class ShipmentService {
           const { InvoiceGenerator } = await import("../../core/utils/invoiceGenerator");
           const invoiceUrl = order?.invoiceUrl || (await InvoiceGenerator.generateAndSaveInvoice(order));
           if (invoiceUrl) {
-            await sendInvoicePdfWhatsApp(order, invoiceUrl);
+            const invRes = await sendInvoicePdfWhatsApp(order, invoiceUrl);
+            const ordId = String(order?._id || order?.id || "");
+            if (invRes?.sent) {
+              void clearOrderNotificationIssue(ordId, "invoice_wa");
+              if (ordId && mongoose.Types.ObjectId.isValid(ordId) && mongoose.connection?.readyState === 1) {
+                await OrderModel.updateOne(
+                  { _id: ordId },
+                  {
+                    $push: {
+                      whatsappMessages: {
+                        direction: "outbound",
+                        text: `Invoice PDF sent on WhatsApp (#${order?.orderNumber || ordId})`,
+                        sender: "system",
+                        timestamp: new Date(),
+                      },
+                    },
+                  }
+                ).catch(() => {});
+              }
+              try {
+                const { adminEventHub } = await import("../../core/events/adminEventHub");
+                adminEventHub.publish("ORDER_UPDATED", { orderId: ordId, orderNumber: order?.orderNumber });
+              } catch {}
+            } else if (invRes?.reason) {
+              void recordOrderNotificationIssue(
+                ordId,
+                "invoice_wa",
+                invRes.skipped ? "skipped" : "failed",
+                invRes.reason,
+                order?.orderNumber
+              );
+            }
           }
         } catch (err: any) {
           logger.warn(

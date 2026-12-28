@@ -45,6 +45,12 @@ function resolveCategoryHref(item: SubcategoryItem, currentPathname: string): st
     "helmet-visors", "balaclava", "bluetooth-intercoms", "helmet-cleaners", "helmet-accessories"
   ];
   if (helmetSlugs.includes(slug) || slug.includes("helmet")) {
+    const cleanParent = String(item.parentSlug || "").replace(/^\/+|\/+$/g, "").toLowerCase();
+    if (cleanParent && cleanParent !== "motorcycle-helmets" && cleanParent !== "helmets") {
+      return cleanParent.startsWith("motorcycle-helmets/")
+        ? `/${cleanParent}/${slug}`
+        : `/motorcycle-helmets/${cleanParent}/${slug}`;
+    }
     return `/motorcycle-helmets/${slug}`;
   }
 

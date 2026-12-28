@@ -8,6 +8,7 @@ import {
   isCanonicalCategoryPath,
   isKnownCategorySlug,
   areCategorySlugsEquivalent,
+  resolveCanonicalCategoryHref,
   validateCategoryUrlPath,
 } from "../navCategories";
 
@@ -761,6 +762,103 @@ describe("navCategories Suite — Storefront Navbar & Admin Categories Tree", ()
         { _id: "507f1f77bcf86cd799439007", slug: "smk-allterra-helmets" }
       );
       expect(wrongParent.status).toBe("invalid");
+    });
+
+    it("resolveCanonicalCategoryHref handles ID precedence, soft-deletes, cycles, raw fallback, and .html normalization", () => {
+      expect(resolveCanonicalCategoryHref([], { slug: "full-face-helmets" })).toBeNull();
+
+      const customRootNode: any = {
+        _id: "507f1f77bcf86cd799439301",
+        name: "Custom Root",
+        slug: "custom-root",
+        // Synthetic stale linkUrl on raw DB doc must NOT override real hierarchy
+        linkUrl: "/wrong-override",
+        children: [],
+      };
+      const customChildNode: any = {
+        _id: "507f1f77bcf86cd799439302",
+        name: "Custom Child",
+        slug: "custom-child",
+        linkUrl: "/truncated-child",
+        children: [],
+      };
+      customRootNode.children.push(customChildNode);
+      // Intentional cycle to ensure branchVisited guard prevents infinite recursion
+      customChildNode.children.push(customRootNode);
+
+      expect(
+        resolveCanonicalCategoryHref([customRootNode], {
+          _id: "507f1f77bcf86cd799439302",
+          slug: "CUSTOM-CHILD.html",
+        })
+      ).toBe("/custom-root/custom-child");
+
+      // Soft-deleted node returns null
+      expect(
+        resolveCanonicalCategoryHref(
+          [
+            {
+              _id: "507f1f77bcf86cd799439303",
+              name: "Gone Category",
+              slug: "gone-category",
+              isDeleted: true,
+              children: [],
+            },
+          ],
+          { _id: "507f1f77bcf86cd799439303", slug: "gone-category" }
+        )
+      ).toBeNull();
+
+      // Official root alias linkUrl is preserved
+      expect(
+        resolveCanonicalCategoryHref(sampleDbTree, {
+          _id: "507f1f77bcf86cd799439011",
+          slug: "riding-gear-for-women",
+        })
+      ).toBe("/riding-gear-for-women");
+
+      // Exact _id match beats slug collision
+      const collisionTree = [
+        {
+          _id: "507f1f77bcf86cd799439401",
+          name: "Motorcycle Helmets",
+          slug: "motorcycle-helmets",
+          children: [
+            {
+              _id: "507f1f77bcf86cd799439402",
+              name: "Full Face Helmets",
+              slug: "full-face-helmets",
+              children: [
+                {
+                  _id: "507f1f77bcf86cd799439403",
+                  name: "Dup Cat",
+                  slug: "dup-helmet-cat",
+                  children: [],
+                },
+              ],
+            },
+            {
+              _id: "507f1f77bcf86cd799439404",
+              name: "Modular Helmets",
+              slug: "modular-helmets",
+              children: [
+                {
+                  _id: "507f1f77bcf86cd799439405",
+                  name: "Dup Cat Modular",
+                  slug: "dup-helmet-cat",
+                  children: [],
+                },
+              ],
+            },
+          ],
+        },
+      ];
+      expect(
+        resolveCanonicalCategoryHref(collisionTree, {
+          _id: "507f1f77bcf86cd799439405",
+          slug: "dup-helmet-cat",
+        })
+      ).toBe("/motorcycle-helmets/modular-helmets/dup-helmet-cat");
     });
   });
 });

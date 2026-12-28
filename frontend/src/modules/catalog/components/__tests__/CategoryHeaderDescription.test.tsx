@@ -158,4 +158,37 @@ describe("Category Page — Mobile Tiles Banner, Title & Description", () => {
       mockPathname = "/riding-gear/riding-pants/knee-guards-bikers";
     }
   });
+
+  it("links mobile SubcategoryTiles to canonical 3-segment helmet URLs via href or nested parentSlug", () => {
+    const categoryNode = {
+      _id: "cat_ff",
+      name: "Full Face Helmets",
+      slug: "full-face-helmets",
+      heroCategoryIds: ["sub_5k6k", "sub_6k10k"],
+      heroCategories: [
+        {
+          _id: "sub_5k6k",
+          name: "Helmets Between Rs.5000-6000",
+          slug: "helmets-between-rs-5000-6000",
+          href: "/motorcycle-helmets/full-face-helmets/helmets-between-rs-5000-6000",
+        },
+        {
+          _id: "sub_6k10k",
+          name: "Helmets Between Rs.6000-10000",
+          slug: "helmets-between-rs-6000-10000",
+          parentSlug: "full-face-helmets",
+        },
+      ],
+    };
+
+    const { container } = render(
+      <CatalogModule products={[]} totalCount={0} categoryNode={categoryNode} />
+    );
+
+    const links = Array.from(container.querySelectorAll(".block.lg\\:hidden a")).map((a) =>
+      a.getAttribute("href")
+    );
+    expect(links).toContain("/motorcycle-helmets/full-face-helmets/helmets-between-rs-5000-6000");
+    expect(links).toContain("/motorcycle-helmets/full-face-helmets/helmets-between-rs-6000-10000");
+  });
 });

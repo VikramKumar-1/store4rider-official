@@ -80,4 +80,37 @@ describe("addEmailJob - Resilient Redis/BullMQ Fallback", () => {
 
     expect(mockSendEmail).toHaveBeenCalledTimes(1);
   });
+
+  it("returns 'queued' and forwards notificationMeta to BullMQ job data when workers are active", async () => {
+    const mode = await addEmailJob(
+      "rider@store4riders.com",
+      "Confirmed",
+      "<p>Order confirmed</p>",
+      undefined,
+      {
+        throwOnFallbackError: true,
+        notificationMeta: {
+          orderId: "65f1234567890abcdef12345",
+          orderNumber: "OD-S4R-101",
+          issueKey: "confirmed_email",
+          sentAtField: "confirmedEmailSentAt",
+          label: "Order confirmation email",
+        },
+      }
+    );
+
+    expect(mode).toBe("queued");
+    expect(mockAdd).toHaveBeenCalledWith(
+      "sendEmail",
+      expect.objectContaining({
+        to: "rider@store4riders.com",
+        notificationMeta: expect.objectContaining({
+          orderId: "65f1234567890abcdef12345",
+          issueKey: "confirmed_email",
+          sentAtField: "confirmedEmailSentAt",
+        }),
+      }),
+      expect.any(Object)
+    );
+  });
 });

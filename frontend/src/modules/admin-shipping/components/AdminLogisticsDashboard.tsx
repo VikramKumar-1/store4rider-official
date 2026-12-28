@@ -851,7 +851,8 @@ export function AdminLogisticsDashboard() {
                                 <span>WhatsApp Replied</span>
                               </span>
                             )}
-                            {order.whatsappVerificationStatus === "sent" && (
+                            {(order.whatsappVerificationStatus === "sent" ||
+                              (!order.whatsappVerificationStatus && Boolean(order.confirmedWaSentAt))) && (
                               <span
                                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-teal-50 text-teal-700 border border-teal-200 whitespace-nowrap"
                                 title={
@@ -864,6 +865,25 @@ export function AdminLogisticsDashboard() {
                                 <span>WhatsApp Confirm Your Order Message Sent</span>
                               </span>
                             )}
+                            {!order.whatsappVerificationStatus &&
+                              !order.confirmedWaSentAt &&
+                              order.notificationIssues?.confirmed_wa?.reason && (
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border whitespace-nowrap cursor-help ${
+                                    order.notificationIssues.confirmed_wa.status === "skipped"
+                                      ? "bg-amber-50 text-amber-700 border-amber-200"
+                                      : "bg-red-50 text-red-700 border-red-200"
+                                  }`}
+                                  title={order.notificationIssues.confirmed_wa.reason}
+                                >
+                                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                                  <span>
+                                    {order.notificationIssues.confirmed_wa.status === "skipped"
+                                      ? "WA: Skipped"
+                                      : "WA: Failed"}
+                                  </span>
+                                </span>
+                              )}
                             {isPacked && (() => {
                               const shSt = String(order.shipment?.status || "").toUpperCase();
                               const hasAwb = Boolean(order.shipment?.awb);

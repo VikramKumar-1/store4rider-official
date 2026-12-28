@@ -319,10 +319,35 @@ export class OrderService {
     });
 
     try {
-      if (attachments.length > 0) {
-        await addEmailJob(emailTarget, subject, html, attachments, { throwOnFallbackError: true });
-      } else {
-        await addEmailJob(emailTarget, subject, html, undefined, { throwOnFallbackError: true });
+      const dispatchMode = await addEmailJob(
+        emailTarget,
+        subject,
+        html,
+        attachments.length > 0 ? attachments : undefined,
+        {
+          throwOnFallbackError: true,
+          notificationMeta: {
+            orderId: orderDbId,
+            orderNumber,
+            issueKey: "confirmed_email",
+            sentAtField: "confirmedEmailSentAt",
+            label: "Order confirmation email",
+          },
+        }
+      );
+      if (dispatchMode === "direct" && orderDbId && mongoose.Types.ObjectId.isValid(orderDbId) && mongoose.connection?.readyState === 1 && OrderModelRef) {
+        await OrderModelRef.updateOne(
+          { _id: orderDbId },
+          {
+            $push: {
+              notes: {
+                text: `[Email Sent] Order confirmation email sent to ${emailTarget}`,
+                author: "system",
+                timestamp: new Date(),
+              },
+            },
+          }
+        ).catch(() => {});
       }
       if (claimed && orderDbId) {
         void clearOrderNotificationIssue(orderDbId, "confirmed_email");
@@ -404,13 +429,50 @@ export class OrderService {
       if (!res.sent && !res.skipped && claimed) {
         await OrderModel.updateOne(
           { _id: orderDbId },
-          { $unset: { paymentFailedWaSentAt: 1 } }
+          {
+            $unset: { paymentFailedWaSentAt: 1 },
+            ...(res.reason
+              ? {
+                  $push: {
+                    notes: {
+                      text: `[WhatsApp Failed] Payment failed template failed: ${String(res.reason).slice(0, 200)}`,
+                      author: "system",
+                      timestamp: new Date(),
+                    },
+                  },
+                }
+              : {}),
+          }
         ).exec();
         void recordOrderNotificationIssue(orderDbId, "payment_failed_wa", "failed", res.reason || "Payment failed WhatsApp could not be sent", order?.orderNumber);
       } else if (!res.sent && res.skipped && res.reason) {
         void recordOrderNotificationIssue(orderDbId, "payment_failed_wa", "skipped", res.reason, order?.orderNumber);
       } else if (res.sent) {
         void clearOrderNotificationIssue(orderDbId, "payment_failed_wa");
+        if (orderDbId && mongoose.Types.ObjectId.isValid(orderDbId) && mongoose.connection?.readyState === 1) {
+          await OrderModel.updateOne(
+            { _id: orderDbId },
+            {
+              $push: {
+                whatsappMessages: {
+                  direction: "outbound",
+                  text: `Payment failed notification sent for #${order?.orderNumber || orderDbId}`,
+                  sender: "system",
+                  timestamp: new Date(),
+                },
+                notes: {
+                  text: `[WhatsApp Sent] Payment failed notification sent`,
+                  author: "system",
+                  timestamp: new Date(),
+                },
+              },
+            }
+          ).catch(() => {});
+        }
+        try {
+          const { adminEventHub } = await import("../../core/events/adminEventHub");
+          adminEventHub.publish("ORDER_UPDATED", { orderId: orderDbId, orderNumber: order?.orderNumber });
+        } catch {}
       }
     } catch {
       // Non-blocking notification
@@ -475,7 +537,30 @@ export class OrderService {
       });
 
       try {
-        await addEmailJob(emailTarget, EmailSubjects.paymentFailed(failOrderRef), failHtml, undefined, { throwOnFallbackError: true });
+        const dispatchMode = await addEmailJob(emailTarget, EmailSubjects.paymentFailed(failOrderRef), failHtml, undefined, {
+          throwOnFallbackError: true,
+          notificationMeta: {
+            orderId: orderDbId,
+            orderNumber: failOrderRef,
+            issueKey: "payment_failed_email",
+            sentAtField: "paymentFailedEmailSentAt",
+            label: "Payment failed email",
+          },
+        });
+        if (dispatchMode === "direct" && orderDbId && mongoose.Types.ObjectId.isValid(orderDbId) && mongoose.connection?.readyState === 1) {
+          await OrderModel.updateOne(
+            { _id: orderDbId },
+            {
+              $push: {
+                notes: {
+                  text: `[Email Sent] Payment failed email sent to ${emailTarget}`,
+                  author: "system",
+                  timestamp: new Date(),
+                },
+              },
+            }
+          ).catch(() => {});
+        }
         void clearOrderNotificationIssue(orderDbId, "payment_failed_email");
         if (claimed && orderDbId) {
           try {
@@ -604,13 +689,36 @@ export class OrderService {
       });
 
       try {
-        await addEmailJob(
+        const dispatchMode = await addEmailJob(
           emailTarget,
           EmailSubjects.shipmentDispatched(orderNumber, shipmentMeta.awb, invoiceAttached),
           html,
           attachments.length > 0 ? attachments : undefined,
-          { throwOnFallbackError: true }
+          {
+            throwOnFallbackError: true,
+            notificationMeta: {
+              orderId: orderDbId,
+              orderNumber,
+              issueKey: "shipped_email",
+              sentAtField: "shippedEmailSentAt",
+              label: "Order dispatched email",
+            },
+          }
         );
+        if (dispatchMode === "direct" && orderDbId && mongoose.Types.ObjectId.isValid(orderDbId) && mongoose.connection?.readyState === 1) {
+          await OrderModel.updateOne(
+            { _id: orderDbId },
+            {
+              $push: {
+                notes: {
+                  text: `[Email Sent] Order dispatched email sent to ${emailTarget}${shipmentMeta.awb ? ` (AWB: ${shipmentMeta.awb})` : ""}`,
+                  author: "system",
+                  timestamp: new Date(),
+                },
+              },
+            }
+          ).catch(() => {});
+        }
         void clearOrderNotificationIssue(orderDbId, "shipped_email");
         if (claimed && orderDbId) {
           try {
@@ -684,7 +792,30 @@ export class OrderService {
       });
 
       try {
-        await addEmailJob(emailTarget, EmailSubjects.orderDelivered(orderNumber), html, undefined, { throwOnFallbackError: true });
+        const dispatchMode = await addEmailJob(emailTarget, EmailSubjects.orderDelivered(orderNumber), html, undefined, {
+          throwOnFallbackError: true,
+          notificationMeta: {
+            orderId: orderDbId,
+            orderNumber,
+            issueKey: "delivered_email",
+            sentAtField: "deliveredEmailSentAt",
+            label: "Order delivered email",
+          },
+        });
+        if (dispatchMode === "direct" && orderDbId && mongoose.Types.ObjectId.isValid(orderDbId) && mongoose.connection?.readyState === 1) {
+          await OrderModel.updateOne(
+            { _id: orderDbId },
+            {
+              $push: {
+                notes: {
+                  text: `[Email Sent] Order delivered email sent to ${emailTarget}`,
+                  author: "system",
+                  timestamp: new Date(),
+                },
+              },
+            }
+          ).catch(() => {});
+        }
         void clearOrderNotificationIssue(orderDbId, "delivered_email");
         if (claimed && orderDbId) {
           try {
@@ -766,7 +897,30 @@ export class OrderService {
       });
 
       try {
-        await addEmailJob(emailTarget, EmailSubjects.orderCancelled(orderNumber), html, undefined, { throwOnFallbackError: true });
+        const dispatchMode = await addEmailJob(emailTarget, EmailSubjects.orderCancelled(orderNumber), html, undefined, {
+          throwOnFallbackError: true,
+          notificationMeta: {
+            orderId: orderDbId,
+            orderNumber,
+            issueKey: "cancelled_email",
+            sentAtField: "cancelledEmailSentAt",
+            label: "Order cancelled email",
+          },
+        });
+        if (dispatchMode === "direct" && orderDbId && mongoose.Types.ObjectId.isValid(orderDbId) && mongoose.connection?.readyState === 1) {
+          await OrderModel.updateOne(
+            { _id: orderDbId },
+            {
+              $push: {
+                notes: {
+                  text: `[Email Sent] Order cancelled email sent to ${emailTarget}`,
+                  author: "system",
+                  timestamp: new Date(),
+                },
+              },
+            }
+          ).catch(() => {});
+        }
         void clearOrderNotificationIssue(orderDbId, "cancelled_email");
         if (claimed && orderDbId) {
           try {
@@ -4123,7 +4277,38 @@ export class OrderService {
                   const { InvoiceGenerator } = await import("../../core/utils/invoiceGenerator");
                   const invoiceUrl = await InvoiceGenerator.generateAndSaveInvoice(order);
                   if (invoiceUrl) {
-                    await sendInvoicePdfWhatsApp(order, invoiceUrl, resolvedUser);
+                    const invRes = await sendInvoicePdfWhatsApp(order, invoiceUrl, resolvedUser);
+                    if (invRes?.sent) {
+                      void clearOrderNotificationIssue(dbId, "invoice_wa");
+                      if (mongoose.Types.ObjectId.isValid(dbId) && mongoose.connection?.readyState === 1) {
+                        const { OrderModel } = await import("./order.model");
+                        await OrderModel.updateOne(
+                          { _id: dbId },
+                          {
+                            $push: {
+                              whatsappMessages: {
+                                direction: "outbound",
+                                text: `Invoice PDF sent on WhatsApp (#${order?.orderNumber || dbId})`,
+                                sender: "system",
+                                timestamp: new Date(),
+                              },
+                            },
+                          }
+                        ).catch(() => {});
+                      }
+                      try {
+                        const { adminEventHub } = await import("../../core/events/adminEventHub");
+                        adminEventHub.publish("ORDER_UPDATED", { orderId: dbId, orderNumber: order?.orderNumber });
+                      } catch {}
+                    } else if (invRes?.reason) {
+                      void recordOrderNotificationIssue(
+                        dbId,
+                        "invoice_wa",
+                        invRes.skipped ? "skipped" : "failed",
+                        invRes.reason,
+                        order?.orderNumber
+                      );
+                    }
                   }
                 } catch (err: any) {
                   logger.warn(
@@ -6387,8 +6572,39 @@ export class OrderService {
             const res = await sendServiceReviewRequestWhatsApp(order, resolvedUser);
             if (res.sent) {
               metrics.serviceReviewSent++;
+              void clearOrderNotificationIssue(orderDbId, "service_review_wa");
+              if (mongoose.Types.ObjectId.isValid(orderDbId) && mongoose.connection?.readyState === 1) {
+                const { OrderModel } = await import("./order.model");
+                await OrderModel.updateOne(
+                  { _id: orderDbId },
+                  {
+                    $push: {
+                      whatsappMessages: {
+                        direction: "outbound",
+                        text: `Service review reminder sent for #${order.orderNumber || orderDbId}`,
+                        sender: "system",
+                        timestamp: new Date(),
+                      },
+                      notes: {
+                        text: "[WhatsApp Sent] Service review reminder sent",
+                        author: "system",
+                        timestamp: new Date(),
+                      },
+                    },
+                  }
+                ).catch(() => {});
+              }
+              try {
+                const { adminEventHub } = await import("../../core/events/adminEventHub");
+                adminEventHub.publish("ORDER_UPDATED", { orderId: orderDbId, orderNumber: order.orderNumber });
+              } catch {}
             } else if (!res.skipped && typeof OrderRepository.releaseReviewReminder === "function") {
               await OrderRepository.releaseReviewReminder(orderDbId, "serviceReviewWaSentAt").catch(() => {});
+              if (res.reason) {
+                void recordOrderNotificationIssue(orderDbId, "service_review_wa", "failed", res.reason, order.orderNumber);
+              }
+            } else if (res.skipped && res.reason) {
+              void recordOrderNotificationIssue(orderDbId, "service_review_wa", "skipped", res.reason, order.orderNumber);
             }
           } catch (err: any) {
             logger.warn(
@@ -6425,11 +6641,37 @@ export class OrderService {
               googleReviewUrl: GOOGLE_REVIEW_URL,
             });
             try {
-              await addEmailJob(emailTarget, EmailSubjects.serviceReviewRequest(orderNumber), html);
-            } catch (sendErr) {
+              const dispatchMode = await addEmailJob(emailTarget, EmailSubjects.serviceReviewRequest(orderNumber), html, undefined, {
+                throwOnFallbackError: true,
+                notificationMeta: {
+                  orderId: orderDbId,
+                  orderNumber,
+                  issueKey: "service_review_email",
+                  sentAtField: "serviceReviewEmailSentAt",
+                  label: "Service review reminder email",
+                },
+              });
+              void clearOrderNotificationIssue(orderDbId, "service_review_email");
+              if (dispatchMode === "direct" && mongoose.Types.ObjectId.isValid(orderDbId) && mongoose.connection?.readyState === 1) {
+                const { OrderModel } = await import("./order.model");
+                await OrderModel.updateOne(
+                  { _id: orderDbId },
+                  {
+                    $push: {
+                      notes: {
+                        text: `[Email Sent] Service review reminder email sent to ${emailTarget}`,
+                        author: "system",
+                        timestamp: new Date(),
+                      },
+                    },
+                  }
+                ).catch(() => {});
+              }
+            } catch (sendErr: any) {
               if (typeof OrderRepository.releaseReviewReminder === "function") {
                 await OrderRepository.releaseReviewReminder(orderDbId, "serviceReviewEmailSentAt").catch(() => {});
               }
+              void recordOrderNotificationIssue(orderDbId, "service_review_email", "failed", sendErr?.message || "Service review email failed", orderNumber);
               throw sendErr;
             }
           } catch (err: any) {
@@ -6474,8 +6716,39 @@ export class OrderService {
               });
               if (res.sent) {
                 metrics.productReviewSent++;
+                void clearOrderNotificationIssue(orderDbId, "product_review_wa");
+                if (mongoose.Types.ObjectId.isValid(orderDbId) && mongoose.connection?.readyState === 1) {
+                  const { OrderModel } = await import("./order.model");
+                  await OrderModel.updateOne(
+                    { _id: orderDbId },
+                    {
+                      $push: {
+                        whatsappMessages: {
+                          direction: "outbound",
+                          text: `Product review reminder sent for #${order.orderNumber || orderDbId}`,
+                          sender: "system",
+                          timestamp: new Date(),
+                        },
+                        notes: {
+                          text: "[WhatsApp Sent] Product review reminder sent",
+                          author: "system",
+                          timestamp: new Date(),
+                        },
+                      },
+                    }
+                  ).catch(() => {});
+                }
+                try {
+                  const { adminEventHub } = await import("../../core/events/adminEventHub");
+                  adminEventHub.publish("ORDER_UPDATED", { orderId: orderDbId, orderNumber: order.orderNumber });
+                } catch {}
               } else if (!res.skipped && typeof OrderRepository.releaseReviewReminder === "function") {
                 await OrderRepository.releaseReviewReminder(orderDbId, "productReviewWaSentAt").catch(() => {});
+                if (res.reason) {
+                  void recordOrderNotificationIssue(orderDbId, "product_review_wa", "failed", res.reason, order.orderNumber);
+                }
+              } else if (res.skipped && res.reason) {
+                void recordOrderNotificationIssue(orderDbId, "product_review_wa", "skipped", res.reason, order.orderNumber);
               }
             } catch (err: any) {
               logger.warn(
@@ -6523,15 +6796,43 @@ export class OrderService {
                 items: emailItems,
               });
               try {
-                await addEmailJob(
+                const dispatchMode = await addEmailJob(
                   emailTarget,
                   EmailSubjects.productReviewRequest(orderNumber, emailItems[0].name, emailItems.length),
-                  html
+                  html,
+                  undefined,
+                  {
+                    throwOnFallbackError: true,
+                    notificationMeta: {
+                      orderId: orderDbId,
+                      orderNumber,
+                      issueKey: "product_review_email",
+                      sentAtField: "productReviewEmailSentAt",
+                      label: "Product review reminder email",
+                    },
+                  }
                 );
-              } catch (sendErr) {
+                void clearOrderNotificationIssue(orderDbId, "product_review_email");
+                if (dispatchMode === "direct" && mongoose.Types.ObjectId.isValid(orderDbId) && mongoose.connection?.readyState === 1) {
+                  const { OrderModel } = await import("./order.model");
+                  await OrderModel.updateOne(
+                    { _id: orderDbId },
+                    {
+                      $push: {
+                        notes: {
+                          text: `[Email Sent] Product review reminder email sent to ${emailTarget}`,
+                          author: "system",
+                          timestamp: new Date(),
+                        },
+                      },
+                    }
+                  ).catch(() => {});
+                }
+              } catch (sendErr: any) {
                 if (typeof OrderRepository.releaseReviewReminder === "function") {
                   await OrderRepository.releaseReviewReminder(orderDbId, "productReviewEmailSentAt").catch(() => {});
                 }
+                void recordOrderNotificationIssue(orderDbId, "product_review_email", "failed", sendErr?.message || "Product review email failed", orderNumber);
                 throw sendErr;
               }
             } catch (err: any) {
