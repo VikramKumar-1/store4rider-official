@@ -35,6 +35,108 @@ export const footerConfigSchema = z.object({
   bottomLinks: z.array(footerLinkSchema).optional(),
 });
 
+const safeInternalNavPathSchema = z
+  .string()
+  .trim()
+  .min(1, "URL path is required")
+  .max(300, "URL path is too long")
+  .refine(
+    (val) =>
+      val.startsWith("/") &&
+      !val.startsWith("//") &&
+      !/\s/.test(val) &&
+      !/[\u0000-\u001f\u007f]/.test(val),
+    "URL must be a valid internal path starting with /"
+  );
+
+const optionalSafeInternalNavPathSchema = safeInternalNavPathSchema
+  .optional()
+  .or(z.literal(""));
+
+const safeBadgeColorSchema = z
+  .string()
+  .trim()
+  .max(60)
+  .refine(
+    (val) => val === "" || /^bg-[a-z0-9-]+(?:\/\d+)?$/.test(val),
+    "Invalid badge color class"
+  )
+  .optional();
+
+export const navbarSubItemConfigSchema = z.object({
+  label: z.string().trim().min(1, "Submenu label is required").max(100, "Label is too long"),
+  href: safeInternalNavPathSchema,
+  isVisible: z.boolean().optional(),
+  sortOrder: z.number().finite().min(-1000).max(10000).optional(),
+  badge: z.string().trim().max(30, "Badge text is too long").optional().or(z.literal("")),
+  badgeColor: safeBadgeColorSchema,
+  categorySlug: z.string().trim().max(150).optional().or(z.literal("")),
+});
+
+export const navbarGroupConfigSchema = z.object({
+  group: z.string().trim().max(100, "Group title is too long"),
+  groupHref: optionalSafeInternalNavPathSchema,
+  isVisible: z.boolean().optional(),
+  sortOrder: z.number().finite().min(-1000).max(10000).optional(),
+  items: z.array(navbarSubItemConfigSchema).max(60, "Maximum 60 links per group"),
+});
+
+export const navbarSlotConfigSchema = z
+  .object({
+    id: z
+      .string()
+      .trim()
+      .min(1, "Slot ID is required")
+      .max(100, "Slot ID is too long")
+      .regex(/^[a-z0-9-]+$/i, "Slot ID may only contain letters, numbers, and hyphens"),
+    isVisible: z.boolean().optional(),
+    sortOrder: z.number().finite().min(-1000).max(10000).optional(),
+    isCustom: z.boolean().optional(),
+    label: z.string().trim().max(60, "Label is too long").optional().or(z.literal("")),
+    href: optionalSafeInternalNavPathSchema,
+    categorySlug: z.string().trim().max(150).optional().or(z.literal("")),
+    categoryId: z.string().trim().max(100).optional().or(z.literal("")),
+    hasDropdown: z.boolean().optional(),
+    megaMenuGroups: z.array(navbarGroupConfigSchema).max(8, "Maximum 8 submenu groups").optional(),
+  })
+  .superRefine((slot, ctx) => {
+    if (slot.isCustom) {
+      if (!slot.label || slot.label.trim().length === 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["label"],
+          message: "Custom navbar slot requires a label",
+        });
+      }
+      if (!slot.href || slot.href.trim().length === 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["href"],
+          message: "Custom navbar slot requires an internal URL starting with /",
+        });
+      }
+    }
+  });
+
+export const navbarConfigSchema = z
+  .object({
+    items: z.array(navbarSlotConfigSchema).max(30, "Maximum 30 navbar slots allowed"),
+  })
+  .superRefine((cfg, ctx) => {
+    const seen = new Set<string>();
+    cfg.items.forEach((slot, idx) => {
+      const key = slot.id.trim().toLowerCase();
+      if (seen.has(key)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["items", idx, "id"],
+          message: `Duplicate navbar slot ID "${slot.id}"`,
+        });
+      }
+      seen.add(key);
+    });
+  });
+
 export const policyPageSchema = z.object({
   slug: z.string().min(1, "Slug is required"),
   title: z.string().min(1, "Title is required"),
@@ -96,6 +198,7 @@ export const updateSettingSchema = z.object({
   guidesHeroTitle: z.string().max(200).optional().or(z.literal("")),
   guidesHeroDescription: z.string().max(1000).optional().or(z.literal("")),
   footerConfig: footerConfigSchema.optional(),
+  navbarConfig: navbarConfigSchema.optional(),
   policyPages: z.array(policyPageSchema).optional(),
   googleRating: z.number().min(1).max(5).optional(),
   googleReviewCount: z.union([z.string(), z.number()]).optional(),

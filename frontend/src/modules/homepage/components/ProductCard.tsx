@@ -40,7 +40,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
       onMouseEnter={() => setIntentPrefetch(true)}
       onTouchStart={() => setIntentPrefetch(true)}
       onFocus={() => setIntentPrefetch(true)}
-      className={`bg-white/90 shadow-[0_8px_30px_rgb(0,0,0,0.12)] rounded-2xl p-3 flex items-center gap-4 w-[260px] md:w-[300px] group transition-transform duration-300 hover:-translate-y-1 will-change-transform border border-white/60 ${className}`}
+      className={`bg-white/95 shadow-[0_8px_24px_rgb(0,0,0,0.12)] rounded-2xl p-3 flex items-center gap-4 w-[260px] md:w-[300px] group transition-transform duration-200 ease-out hover:-translate-y-1 border border-white/60 ${className}`}
     >
       {/* Clean Square Image Thumbnail */}
       <div className="relative w-20 h-20 md:w-24 md:h-24 rounded-xl overflow-hidden bg-neutral-100 flex-shrink-0 shadow-inner">
@@ -51,7 +51,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           sizes="(max-width: 1024px) 1px, 100px"
           loading="lazy"
           onError={() => setImgFailed(true)}
-          className="object-cover group-hover:scale-105 transition-transform duration-300 will-change-transform"
+          className="object-cover group-hover:scale-105 transition-transform duration-200 ease-out"
         />
       </div>
 

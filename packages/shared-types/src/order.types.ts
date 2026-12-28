@@ -279,6 +279,8 @@ export interface IOrder {
   paymentSignature?: string;
   idempotencyKey?: string;
   notes?: IOrderNote[];
+  confirmedWaSentAt?: Date | string;
+  confirmedEmailSentAt?: Date | string;
   shippedWaSentAt?: Date | string;
   shippedEmailSentAt?: Date | string;
   deliveredAt?: Date | string;
@@ -293,6 +295,14 @@ export interface IOrder {
   paymentFailedWaSentAt?: Date | string;
   paymentFailedEmailSentAt?: Date | string;
   whatsappVerificationStatus?: "sent" | "confirmed" | "cancelled" | "replied";
+  notificationIssues?: Record<
+    string,
+    {
+      status: "failed" | "skipped";
+      reason: string;
+      at: Date | string;
+    }
+  >;
   whatsappMessages?: Array<{
     direction: "outbound" | "inbound";
     text: string;

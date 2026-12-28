@@ -38,6 +38,7 @@ import {
   Activity,
   CornerUpRight,
   Mail,
+  Compass,
 } from "lucide-react";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useLogout } from "@/core/hooks/useAuth";
@@ -221,6 +222,7 @@ const navItems: NavItem[] = [
       { name: "About Us Content", href: "/admin/settings?tab=policies&page=about-us", icon: Info },
       { name: "Contact Us Content", href: "/admin/settings?tab=policies&page=contact-us", icon: Phone },
       { name: "Policy & Page Content", href: "/admin/settings?tab=policies", icon: FileText },
+      { name: "Navbar Navigation", href: "/admin/settings?tab=navbar", icon: Compass },
       { name: "Footer Navigation", href: "/admin/settings?tab=footer", icon: Layers },
       { name: "Shipping & Delivery", href: "/admin/settings?tab=shipping", icon: Truck },
       { name: "Payment & COD", href: "/admin/settings?tab=payments", icon: CreditCard },

@@ -648,17 +648,17 @@ export const HomepageModule: React.FC<{
         </header>
       )}
 
+      {/* 2. Header Navigation (placed outside <main> so native sticky top-0 spans the full page height without JS lag) */}
+      <Navbar
+        logoText="Store4Riders"
+        theme="dark"
+        hasTopBanner={homepageConfig?.sections?.topBanner?.isEnabled !== false}
+      />
+
       {/* Main Content Area */}
       <main className="flex-1 w-full">
         {/* Hero Container with Header overlay */}
         <div className="relative w-full bg-neutral-200">
-          {/* 2. Header Navigation */}
-          <Navbar
-            logoText="Store4Riders"
-            theme="dark"
-            hasTopBanner={homepageConfig?.sections?.topBanner?.isEnabled !== false}
-          />
-
           <HeroSection
             subtitle={homepageConfig?.hero?.subtitle || "BROWSE THE COLLECTION"}
             title={homepageConfig?.hero?.title || "RIDING GEAR THAT KEEPS YOU SAFE"}

@@ -89,4 +89,146 @@ describe("NavDesktopLinks — No 1-Second Hidden Item Flash During DB Sync", () 
     expect(screen.queryAllByTestId("nav-submenu-skeleton")).toHaveLength(0);
     expect(screen.getByText("Choosing correct Riding Gear")).toBeDefined();
   });
+
+  it("skips DB skeletons for custom slots while preserving original NavDesktopLinks positioning", () => {
+    const reorderedItems = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, [], [], {
+      items: [
+        { id: "guides", isVisible: true, sortOrder: 1 },
+        {
+          id: "custom-merch",
+          isCustom: true,
+          isVisible: true,
+          sortOrder: 2,
+          label: "Merch",
+          href: "/merch",
+          megaMenuGroups: [
+            {
+              group: "",
+              isVisible: true,
+              items: [{ label: "T-Shirts", href: "/merch/t-shirts", isVisible: true }],
+            },
+          ],
+        },
+        { id: "helmets", isVisible: true, sortOrder: 3 },
+      ],
+    });
+
+    render(
+      <NavDesktopLinks
+        items={reorderedItems}
+        isLight={true}
+        hoveredNavId="custom-merch"
+        hoveredMenuId="custom-merch"
+        isCategoriesSyncing={true}
+        isBrandsSyncing={true}
+        onNavEnter={vi.fn()}
+        onNavLeave={vi.fn()}
+      />
+    );
+    expect(screen.queryAllByTestId("nav-submenu-skeleton")).toHaveLength(0);
+    expect(screen.getByText("T-Shirts")).toBeDefined();
+  });
+
+  it("keeps original relative pill bar and centers Shop By Brand when Guides is hidden", () => {
+    const itemsWithoutGuides = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, undefined, [], {
+      items: [{ id: "guides", isVisible: false }],
+    });
+
+    const { container } = render(
+      <NavDesktopLinks
+        items={itemsWithoutGuides}
+        isLight={false}
+        hoveredNavId="shop-by-brand"
+        hoveredMenuId="shop-by-brand"
+        isCategoriesSyncing={false}
+        isBrandsSyncing={false}
+        onNavEnter={vi.fn()}
+        onNavLeave={vi.fn()}
+      />
+    );
+
+    const pillBar = container.querySelector(".backdrop-blur-md");
+    expect(pillBar?.className).toContain("relative");
+    expect(container.querySelector(".left-1\\/2")).not.toBeNull();
+    expect(container.querySelector(".right-0")).toBeNull();
+  });
+
+  it("enables slightly compact spacing and keeps dropdown arrows on submenu items when 10+ items are visible", () => {
+    const tenItems = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, undefined, [], {
+      items: [
+        {
+          id: "custom-merch",
+          isCustom: true,
+          isVisible: true,
+          sortOrder: 10,
+          label: "Merchandise",
+          href: "/merchandise",
+          megaMenuGroups: [
+            {
+              group: "",
+              isVisible: true,
+              items: [{ label: "T-Shirts", href: "/merchandise/t-shirts", isVisible: true }],
+            },
+          ],
+        },
+      ],
+    });
+    expect(tenItems.length).toBeGreaterThanOrEqual(10);
+
+    const { container, rerender } = render(
+      <NavDesktopLinks
+        items={tenItems}
+        isLight={false}
+        hoveredNavId={null}
+        hoveredMenuId={null}
+        isCategoriesSyncing={false}
+        isBrandsSyncing={false}
+        onNavEnter={vi.fn()}
+        onNavLeave={vi.fn()}
+      />
+    );
+    expect(container.querySelector(".backdrop-blur-md")?.className).toContain("relative");
+    const expectedDropdownCount = tenItems.filter((i) => i.hasDropdown).length;
+    expect(container.querySelectorAll("svg")).toHaveLength(expectedDropdownCount);
+    expect(container.querySelector("a")?.className).toContain("2xl:text-[10.5px]");
+
+    // Back to 9 items -> original spacing restored
+    rerender(
+      <NavDesktopLinks
+        items={DEFAULT_NAV_ITEMS}
+        isLight={false}
+        hoveredNavId={null}
+        hoveredMenuId={null}
+        isCategoriesSyncing={false}
+        isBrandsSyncing={false}
+        onNavEnter={vi.fn()}
+        onNavLeave={vi.fn()}
+      />
+    );
+    expect(container.querySelectorAll("svg").length).toBe(
+      DEFAULT_NAV_ITEMS.filter((i) => i.hasDropdown).length
+    );
+    expect(container.querySelector("a")?.className).toContain("2xl:text-[11px]");
+  });
+
+  it("uses GPU-friendly rounded-full hover pills without transition-all on links or mega-menu container", () => {
+    const { container } = render(
+      <NavDesktopLinks
+        items={DEFAULT_NAV_ITEMS}
+        isLight={true}
+        hoveredNavId="helmets"
+        hoveredMenuId="helmets"
+        isCategoriesSyncing={false}
+        isBrandsSyncing={false}
+        onNavEnter={vi.fn()}
+        onNavLeave={vi.fn()}
+      />
+    );
+
+    const firstLink = container.querySelector("a");
+    expect(firstLink?.className).toContain("rounded-full");
+    expect(firstLink?.className).not.toContain("transition-all");
+    const megaCard = container.querySelector(".animate-mega-menu");
+    expect(megaCard?.className).toContain("rounded-[20px]");
+  });
 });

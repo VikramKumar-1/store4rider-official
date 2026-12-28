@@ -373,4 +373,45 @@ describe("AdminLogisticsDashboard - UI Unpaid Order Safety Guards", () => {
     );
     expect(screen.queryByText("Today: 3")).toBeNull();
   });
+
+  it("renders WhatsApp Confirm Your Order Message Sent badge with IST timestamp tooltip when confirmedWaSentAt is present", () => {
+    const sentIso = "2026-12-28T09:30:00.000Z";
+    mockLogisticsData = {
+      orders: [
+        {
+          id: "ord_wa_123",
+          orderNumber: "OD-S4R-WA1",
+          createdAt: "2026-12-28T09:29:00.000Z",
+          customer: {
+            fullName: "Vikram Kumar",
+            phone: "9876543210",
+            city: "Pune",
+            state: "Maharashtra",
+            pincode: "411001",
+          },
+          paymentMethod: "payu",
+          paymentStatus: "paid",
+          orderStatus: "confirmed",
+          whatsappVerificationStatus: "sent",
+          confirmedWaSentAt: sentIso,
+          fulfillmentStatus: "NEW",
+          totalAmount: 5000,
+          pricing: { total: 5000 },
+          itemsCount: 1,
+          items: [{ name: "Rynox Jacket", sku: "RYX-1", quantity: 1 }],
+          shipment: null,
+        },
+      ],
+      pagination: { totalCount: 1, page: 1, limit: 15, totalPages: 1 },
+      last24Summary: { newOrders: 1, packedOrders: 0, inTransit: 0, delivered: 0, issues: 0 },
+      overallPipeline: { pendingPackingTotal: 1, packedReadyTotal: 0, inTransitTotal: 0 },
+    };
+
+    render(<AdminLogisticsDashboard />);
+
+    const badgeText = screen.getByText("WhatsApp Confirm Your Order Message Sent");
+    expect(badgeText).toBeDefined();
+    const badgeEl = badgeText.closest("span[title]");
+    expect(badgeEl?.getAttribute("title")).toContain("IST");
+  });
 });

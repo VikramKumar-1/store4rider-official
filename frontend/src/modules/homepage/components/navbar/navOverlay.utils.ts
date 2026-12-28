@@ -1,10 +1,25 @@
-import { IBrand } from "@store4riders/shared-types";
+import { IBrand, INavbarConfig, INavbarSlotConfig } from "@store4riders/shared-types";
 import { NavItem } from "../../types/homepage.types";
 import {
   CORE_PRODUCT_PARENTS,
   areCategorySlugsEquivalent,
   isLegacyNonMenuCategory,
 } from "@/core/utils/navCategories";
+
+function isSafeInternalHref(href?: string): href is string {
+  if (typeof href !== "string") return false;
+  const trimmed = href.trim();
+  return (
+    trimmed.startsWith("/") &&
+    !trimmed.startsWith("//") &&
+    !/\s/.test(trimmed) &&
+    !/[\u0000-\u001f\u007f]/.test(trimmed)
+  );
+}
+
+function getFiniteSortOrder(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
 
 const BRAND_MATCH_SUFFIX_REGEX =
   /\s+(helmets|gear|gears|boots|protection|protectors|parts|performance|air filter|spark plugs|chains|exhaust)\b/gi;
@@ -271,6 +286,44 @@ const LEGACY_AUTO_ROUTE_SUPPRESSED_SLUGS = new Set<string>([
   "crash-guards-leg-guards-saddle-stays",
 ]);
 
+export function isLegacyOrSuppressedNavCategory(slug?: string): boolean {
+  if (!slug) return false;
+  const clean = slug.toLowerCase().trim();
+  return isLegacyNonMenuCategory(clean) || LEGACY_AUTO_ROUTE_SUPPRESSED_SLUGS.has(clean);
+}
+
+/**
+ * Resolves the canonical `navId:Group Name` submenu section key (matching `DEFAULT_NAV_ITEMS`
+ * casing, e.g. `"helmets:Types"`) for a category by checking its `parentId` chain.
+ */
+export function inferMenuNavSectionFromParent(
+  category: any,
+  flatDbCategories: any[],
+  baseItems: NavItem[]
+): string {
+  if (!category?.parentId) return "";
+
+  const rawSecKey = resolveSectionKeyFromParent(category, flatDbCategories, baseItems);
+  if (!rawSecKey || !rawSecKey.includes(":")) return "";
+
+  const [navIdPart, ...groupParts] = rawSecKey.split(":");
+  const targetNavId = navIdPart.trim().toLowerCase();
+  const targetGroupLower = groupParts.join(":").trim().toLowerCase();
+
+  const matchingNav = baseItems.find((b) => b.id.toLowerCase() === targetNavId);
+  if (!matchingNav?.megaMenuItems?.length) return "";
+
+  const matchingGroup = matchingNav.megaMenuItems.find(
+    (g) => (g.group || "").trim().toLowerCase() === targetGroupLower
+  );
+  if (!matchingGroup) return "";
+
+  const canonicalGroupName =
+    (matchingGroup.group || "").trim() ||
+    (matchingNav.id.toLowerCase() === "gadgets" ? "Gadgets" : matchingNav.label);
+  return `${matchingNav.id}:${canonicalGroupName}`;
+}
+
 function isCategoryHiddenFromMenu(c: any): boolean {
   return (
     c?.includeInMenu === false ||
@@ -288,16 +341,20 @@ function isCategoryExplicitlyIncludedInMenu(c: any): boolean {
 
 /**
  * Resolves the storefront navigation items by preserving the strict DEFAULT_NAV_ITEMS
- * skeleton while applying DB-driven brand badges, hidden items, and custom subcategories.
+ * skeleton while applying DB-driven brand badges, hidden items, custom subcategories,
+ * and optional Admin navbar slot visibility/order/custom top-level slots.
  */
 export function resolveStorefrontNavItems(
   baseItems: NavItem[],
   dbBrands?: IBrand[],
-  dbCategories?: any[]
+  dbCategories?: any[],
+  navbarConfig?: INavbarConfig
 ): NavItem[] {
   const flatDbCategories: any[] = [];
   const hiddenCategoryIds = new Set<string>();
   const hiddenSlugs = new Set<string>();
+  const deletedCategoryIds = new Set<string>();
+  const deletedSlugs = new Set<string>();
 
   const markCategoryHidden = (c: any) => {
     const id = String(c?._id || c?.id || "").trim().toLowerCase();
@@ -307,19 +364,29 @@ export function resolveStorefrontNavItems(
     if (linkLeaf) hiddenSlugs.add(linkLeaf);
   };
 
-  const traverse = (nodes: any[], ancestorHidden = false) => {
+  const markCategoryDeleted = (c: any) => {
+    const id = String(c?._id || c?.id || "").trim().toLowerCase();
+    if (id) deletedCategoryIds.add(id);
+    if (c?.slug) deletedSlugs.add(String(c.slug).trim().toLowerCase());
+    const linkLeaf = extractLeafSlug(c?.linkUrl);
+    if (linkLeaf) deletedSlugs.add(linkLeaf);
+  };
+
+  const traverse = (nodes: any[], ancestorHidden = false, ancestorDeleted = false) => {
     if (!Array.isArray(nodes)) return;
     for (const n of nodes) {
       flatDbCategories.push(n);
-      const nodeHidden = ancestorHidden || isCategoryHiddenFromMenu(n);
+      const nodeDeleted = ancestorDeleted || n?.isDeleted === true;
+      const nodeHidden = ancestorHidden || nodeDeleted || isCategoryHiddenFromMenu(n);
+      if (nodeDeleted) markCategoryDeleted(n);
       if (nodeHidden) markCategoryHidden(n);
       if (Array.isArray(n.children) && n.children.length > 0) {
-        traverse(n.children, nodeHidden);
+        traverse(n.children, nodeHidden, nodeDeleted);
       }
     }
   };
   if (Array.isArray(dbCategories)) {
-    traverse(dbCategories, false);
+    traverse(dbCategories, false, false);
   }
 
   // Propagate hidden state along flat parentId chains in case categories are passed unnested
@@ -338,6 +405,29 @@ export function resolveStorefrontNavItems(
     }
   }
 
+  const slotItems = Array.isArray(navbarConfig?.items) ? navbarConfig!.items : [];
+  const hasNavbarConfig = slotItems.length > 0;
+  const slotConfigMap = new Map<string, INavbarSlotConfig>();
+  if (hasNavbarConfig) {
+    for (const slot of slotItems) {
+      const key = String(slot?.id || "").trim().toLowerCase();
+      if (key && !slotConfigMap.has(key)) {
+        slotConfigMap.set(key, slot);
+      }
+    }
+  }
+
+  const isCategorySoftDeleted = (slug?: string, id?: string, href?: string): boolean => {
+    const cleanId = String(id || "").trim().toLowerCase();
+    const cleanSlug = String(slug || "").trim().toLowerCase();
+    const leaf = extractLeafSlug(href);
+    return Boolean(
+      (cleanId && deletedCategoryIds.has(cleanId)) ||
+        (cleanSlug && deletedSlugs.has(cleanSlug)) ||
+        (leaf && deletedSlugs.has(leaf))
+    );
+  };
+
   const isEffectiveHiddenCategory = (c: any): boolean => {
     if (isCategoryHiddenFromMenu(c)) return true;
     const id = String(c?._id || c?.id || "").trim().toLowerCase();
@@ -355,7 +445,7 @@ export function resolveStorefrontNavItems(
     const explicitSection = typeof c.menuNavSection === "string" ? c.menuNavSection.trim() : "";
 
     // Keep legacy non-menu / unplaced sub-categories out unless explicitly placed into a menu section
-    if ((isLegacyNonMenuCategory(catSlug) || LEGACY_AUTO_ROUTE_SUPPRESSED_SLUGS.has(catSlug)) && !explicitSection) return;
+    if (isLegacyOrSuppressedNavCategory(catSlug) && !explicitSection) return;
 
     const secKey = explicitSection
       ? normalizeExplicitSectionKey(explicitSection, baseItems)
@@ -381,8 +471,11 @@ export function resolveStorefrontNavItems(
       )
     : [];
 
-  return baseItems
-    .filter((item) => {
+  const resolvedBaseItems = baseItems
+    .map((item, origIdx) => ({ item, origIdx }))
+    .filter(({ item }) => {
+      const slotCfg = slotConfigMap.get(item.id.toLowerCase());
+      if (slotCfg?.isVisible === false) return false;
       if (isBrandNavItem(item)) return true;
       const topLeaf = extractLeafSlug(item.href);
       const coreParentSlug = CORE_PRODUCT_PARENTS[item.id]?.slug?.toLowerCase();
@@ -391,8 +484,8 @@ export function resolveStorefrontNavItems(
         (!coreParentSlug || !hiddenSlugs.has(coreParentSlug))
       );
     })
-    .map((item) => {
-      if (!item.megaMenuItems) return item;
+    .map(({ item, origIdx }) => {
+      if (!item.megaMenuItems) return { item, origIdx };
 
       const isBrandNav = isBrandNavItem(item);
       const existingItemSlugsInMenu = item.megaMenuItems.flatMap((g) => [
@@ -581,11 +674,129 @@ export function resolveStorefrontNavItems(
         updatedMegaMenuItems.length > 0 || Boolean(megaMenuFeatured);
 
       return {
-        ...item,
-        hasDropdown: hasDropdownContent ? item.hasDropdown : false,
-        megaMenuItems:
-          updatedMegaMenuItems.length > 0 ? updatedMegaMenuItems : undefined,
-        megaMenuFeatured,
+        item: {
+          ...item,
+          hasDropdown: hasDropdownContent ? item.hasDropdown : false,
+          megaMenuItems:
+            updatedMegaMenuItems.length > 0 ? updatedMegaMenuItems : undefined,
+          megaMenuFeatured,
+        },
+        origIdx,
       };
     });
+
+  if (!hasNavbarConfig) {
+    return resolvedBaseItems.map((entry) => entry.item);
+  }
+
+  const baseIdSet = new Set(baseItems.map((b) => b.id.trim().toLowerCase()));
+  const seenCustomIds = new Set<string>();
+
+  type OrderedNavEntry = {
+    item: NavItem;
+    order: number;
+    explicitRank: number;
+    isCustomRank: number;
+    origIdx: number;
+  };
+
+  const combinedEntries: OrderedNavEntry[] = resolvedBaseItems.map(({ item, origIdx }) => {
+    const slotCfg = slotConfigMap.get(item.id.trim().toLowerCase());
+    const hasExplicitOrder =
+      typeof slotCfg?.sortOrder === "number" && Number.isFinite(slotCfg.sortOrder);
+    return {
+      item,
+      order: hasExplicitOrder ? slotCfg!.sortOrder! : origIdx + 1,
+      explicitRank: hasExplicitOrder ? 0 : 1,
+      isCustomRank: 0,
+      origIdx,
+    };
+  });
+
+  slotItems.forEach((slot, slotIdx) => {
+    if (!slot?.isCustom) return;
+    if (slot.isVisible === false) return;
+
+    const cleanId = String(slot.id || "").trim().toLowerCase();
+    if (!cleanId || baseIdSet.has(cleanId) || seenCustomIds.has(cleanId)) return;
+
+    const label = String(slot.label || "").trim();
+    const href = String(slot.href || "").trim();
+    if (!label || !isSafeInternalHref(href)) return;
+
+    if (isCategorySoftDeleted(slot.categorySlug, slot.categoryId, href)) return;
+
+    seenCustomIds.add(cleanId);
+
+    const groupsRaw = Array.isArray(slot.megaMenuGroups) ? slot.megaMenuGroups : [];
+    const megaMenuItems = groupsRaw
+      .map((grp, gIdx) => ({
+        grp,
+        gIdx,
+        order: getFiniteSortOrder(grp?.sortOrder, gIdx + 1),
+      }))
+      .filter(({ grp }) => grp && grp.isVisible !== false)
+      .sort((a, b) => a.order - b.order || a.gIdx - b.gIdx)
+      .map(({ grp }) => {
+        const cleanGroupHref =
+          grp.groupHref && isSafeInternalHref(grp.groupHref)
+            ? grp.groupHref.trim()
+            : undefined;
+        const itemsRaw = Array.isArray(grp.items) ? grp.items : [];
+        const visibleSubItems = itemsRaw
+          .map((sub, sIdx) => ({
+            sub,
+            sIdx,
+            order: getFiniteSortOrder(sub?.sortOrder, sIdx + 1),
+          }))
+          .filter(({ sub }) => {
+            if (!sub || sub.isVisible === false) return false;
+            const subLabel = String(sub.label || "").trim();
+            const subHref = String(sub.href || "").trim();
+            if (!subLabel || !isSafeInternalHref(subHref)) return false;
+            if (isCategorySoftDeleted(sub.categorySlug, undefined, subHref)) return false;
+            return true;
+          })
+          .sort((a, b) => a.order - b.order || a.sIdx - b.sIdx)
+          .map(({ sub }) => ({
+            label: String(sub.label).trim(),
+            href: String(sub.href).trim(),
+            badge: sub.badge?.trim() || undefined,
+            badgeColor: sub.badgeColor?.trim() || undefined,
+          }));
+
+        return {
+          group: String(grp.group || "").trim(),
+          groupHref: cleanGroupHref,
+          items: visibleSubItems,
+        };
+      })
+      .filter((grp) => grp.items.length > 0);
+
+    combinedEntries.push({
+      item: {
+        id: cleanId,
+        label,
+        href,
+        hasDropdown: megaMenuItems.length > 0,
+        isCustom: true,
+        megaMenuItems: megaMenuItems.length > 0 ? megaMenuItems : undefined,
+      },
+      order: getFiniteSortOrder(slot.sortOrder, 1000 + slotIdx),
+      explicitRank:
+        typeof slot.sortOrder === "number" && Number.isFinite(slot.sortOrder) ? 0 : 1,
+      isCustomRank: 1,
+      origIdx: slotIdx,
+    });
+  });
+
+  return combinedEntries
+    .sort(
+      (a, b) =>
+        a.order - b.order ||
+        a.explicitRank - b.explicitRank ||
+        a.isCustomRank - b.isCustomRank ||
+        a.origIdx - b.origIdx
+    )
+    .map((entry) => entry.item);
 }

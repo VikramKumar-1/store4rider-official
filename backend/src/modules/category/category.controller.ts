@@ -20,7 +20,11 @@ export class CategoryController {
       await CategoryService.invalidateCache();
     }
     const tree = await CategoryService.getCategoryTree(mode);
-    return ApiResponse.success(tree, "Category tree fetched successfully");
+    const response = ApiResponse.success(tree, "Category tree fetched successfully");
+    if (mode === "nav" || refresh) {
+      response.headers.set("Cache-Control", "no-store, max-age=0");
+    }
+    return response;
   }
 
   static async getBySlug(req: NextRequest, slug: string) {

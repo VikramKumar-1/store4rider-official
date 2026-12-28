@@ -377,12 +377,15 @@ export function useAdminDeleteOrder() {
 }
 
 export function useAdminResendInvoiceEmail() {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (orderId: string) => {
       const response = await apiClient.post(`/orders/admin/${orderId}/resend-invoice-email`);
       return response.data.data;
     },
-    onSuccess: (data) => {
+    onSuccess: (data, orderId) => {
+      queryClient.invalidateQueries({ queryKey: ["admin-order", orderId] });
+      queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
       toast.success(`Tax invoice emailed to ${data?.recipientEmail || "customer"}`);
     },
     onError: (error: any) => {
@@ -440,6 +443,8 @@ export function useAdminSendWhatsAppConfirm() {
     },
     onSuccess: (_, orderId) => {
       queryClient.invalidateQueries({ queryKey: ["admin-order", orderId] });
+      queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "logistics-stats"] });
       toast.success("WhatsApp order confirmation check sent");
     },
     onError: (error: any) => {
@@ -474,6 +479,8 @@ export function useAdminSendInvoiceWhatsApp() {
     },
     onSuccess: (_, orderId) => {
       queryClient.invalidateQueries({ queryKey: ["admin-order", orderId] });
+      queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "logistics-stats"] });
       toast.success("Invoice PDF sent via WhatsApp");
     },
     onError: (error: any) => {

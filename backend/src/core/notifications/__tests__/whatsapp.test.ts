@@ -872,4 +872,129 @@ describe("WhatsApp Template Notification Service", () => {
       releaseSpy.mockRestore();
     });
   });
+
+  describe("sendOrderConfirmedWhatsApp atomic claim, audit log, and failure rollback", () => {
+    it("claims confirmedWaSentAt, pushes system outbound message, updates verification status safely, and skips duplicates", async () => {
+      const { OrderModel } = await import("../../../modules/order/order.model");
+      const { adminEventHub } = await import("../../events/adminEventHub");
+      process.env.WHATSAPP_PROVIDER = "meta";
+      process.env.WHATSAPP_META_PHONE_NUMBER_ID = "1234567890";
+      process.env.WHATSAPP_META_ACCESS_TOKEN = "meta-live-token";
+      process.env.WHATSAPP_TEMPLATE_ORDER_CONFIRMED = "order_confirmed";
+
+      const orderId = "65f1234567890abcdef77777";
+      const dupRes = await sendOrderConfirmedWhatsApp({
+        _id: orderId,
+        orderNumber: "OD-CNF-DUP",
+        confirmedWaSentAt: new Date(),
+        shippingAddress: { fullName: "Vikram", phone: "9876543210" },
+      });
+      expect(dupRes).toEqual({
+        sent: false,
+        skipped: true,
+        reason: "Order confirmed WhatsApp already sent",
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      fetchMock.mockResolvedValue({ ok: true, status: 200 });
+      const claimSpy = vi
+        .spyOn(OrderModel, "findOneAndUpdate")
+        .mockReturnValueOnce({
+          lean: () => ({ exec: vi.fn().mockResolvedValue({ _id: orderId }) }),
+        } as any)
+        .mockReturnValueOnce({
+          lean: () => ({ exec: vi.fn().mockResolvedValue({ _id: orderId }) }),
+        } as any);
+      const updateOneSpy = vi.spyOn(OrderModel, "updateOne").mockResolvedValue({ acknowledged: true } as any);
+      const publishSpy = vi.spyOn(adminEventHub, "publish").mockImplementation(() => {});
+
+      const res = await sendOrderConfirmedWhatsApp({
+        _id: orderId,
+        orderNumber: "OD-CNF-1",
+        items: [{ name: "Rynox Jacket", quantity: 1 }],
+        pricing: { total: 8500 },
+        shippingAddress: { fullName: "Vikram Kumar", phone: "9876543210" },
+      });
+
+      expect(res).toEqual({ sent: true, provider: "meta" });
+      expect(claimSpy).toHaveBeenNthCalledWith(
+        1,
+        {
+          _id: orderId,
+          $or: [{ confirmedWaSentAt: { $exists: false } }, { confirmedWaSentAt: null }],
+        },
+        { $set: { confirmedWaSentAt: expect.any(Date) } },
+        { new: true }
+      );
+      expect(updateOneSpy).toHaveBeenCalledWith(
+        { _id: orderId },
+        {
+          $unset: { "notificationIssues.confirmed_wa": 1 },
+          $push: {
+            whatsappMessages: expect.objectContaining({
+              direction: "outbound",
+              sender: "system",
+              text: "Order confirmed template sent for #OD-CNF-1",
+            }),
+          },
+        }
+      );
+      expect(claimSpy).toHaveBeenNthCalledWith(
+        2,
+        {
+          _id: orderId,
+          whatsappVerificationStatus: { $nin: ["confirmed", "cancelled", "replied", "sent"] },
+        },
+        { $set: { whatsappVerificationStatus: "sent" } }
+      );
+      expect(publishSpy).toHaveBeenCalledWith("ORDER_UPDATED", {
+        orderId,
+        orderNumber: "OD-CNF-1",
+      });
+
+      claimSpy.mockRestore();
+      updateOneSpy.mockRestore();
+      publishSpy.mockRestore();
+    });
+
+    it("releases confirmedWaSentAt and pushes failure note when API fails or throws", async () => {
+      const { OrderModel } = await import("../../../modules/order/order.model");
+      process.env.WHATSAPP_PROVIDER = "meta";
+      process.env.WHATSAPP_META_PHONE_NUMBER_ID = "1234567890";
+      process.env.WHATSAPP_META_ACCESS_TOKEN = "meta-live-token";
+      process.env.WHATSAPP_TEMPLATE_ORDER_CONFIRMED = "order_confirmed";
+
+      const orderId = "65f1234567890abcdef88888";
+      fetchMock.mockRejectedValueOnce(new Error("Network timeout"));
+      const claimSpy = vi.spyOn(OrderModel, "findOneAndUpdate").mockReturnValueOnce({
+        lean: () => ({ exec: vi.fn().mockResolvedValue({ _id: orderId }) }),
+      } as any);
+      const updateOneSpy = vi.spyOn(OrderModel, "updateOne").mockResolvedValue({ acknowledged: true } as any);
+
+      const res = await sendOrderConfirmedWhatsApp({
+        _id: orderId,
+        orderNumber: "OD-CNF-FAIL",
+        items: [{ name: "Gloves", quantity: 1 }],
+        pricing: { total: 1500 },
+        shippingAddress: { fullName: "Vikram Kumar", phone: "9876543210" },
+      });
+
+      expect(res.sent).toBe(false);
+      expect(updateOneSpy).toHaveBeenCalledWith(
+        { _id: orderId },
+        expect.objectContaining({
+          $unset: { confirmedWaSentAt: 1 },
+          $push: {
+            notes: expect.objectContaining({
+              author: "system",
+              text: expect.stringContaining("[WhatsApp Failed] Order confirmed template failed:"),
+            }),
+          },
+        })
+      );
+
+      claimSpy.mockRestore();
+      updateOneSpy.mockRestore();
+    });
+  });
 });

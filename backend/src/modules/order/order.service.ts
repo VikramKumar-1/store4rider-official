@@ -30,6 +30,8 @@ import {
 } from "../../core/email/emailTemplates";
 import {
   buildOrderItemsSummary,
+  clearOrderNotificationIssue,
+  recordOrderNotificationIssue,
   sendExchangeUpdateWhatsApp,
   sendInvoicePdfWhatsApp,
   sendOrderCancelledWhatsApp,
@@ -254,8 +256,41 @@ export class OrderService {
     emailTargetOverride?: string
   ): Promise<void> {
     void this.dispatchMetaPurchaseEvent(order, user).catch(() => {});
+    if (!order || order.confirmedEmailSentAt) return;
+    const orderDbId = String(order?._id || order?.id || "").trim();
+    const orderNumber = String(order?.orderNumber || orderDbId);
     const emailTarget = emailTargetOverride || this.resolveOrderEmailRecipient(order, user);
-    if (!emailTarget) return;
+    if (!emailTarget) {
+      void recordOrderNotificationIssue(orderDbId, "confirmed_email", "skipped", "Customer email address is missing", orderNumber);
+      return;
+    }
+    let claimed = false;
+    let OrderModelRef: any = null;
+    try {
+      const mongoose = (await import("mongoose")).default;
+      const { OrderModel } = await import("./order.model");
+      OrderModelRef = OrderModel;
+      const canUseDbClaim =
+        Boolean(orderDbId) &&
+        mongoose.Types.ObjectId.isValid(orderDbId) &&
+        (mongoose.connection?.readyState === 1 || Boolean((OrderModel.findOneAndUpdate as any)?.mock));
+      if (canUseDbClaim) {
+        const claimedDoc = await OrderModel.findOneAndUpdate(
+          {
+            _id: orderDbId,
+            $or: [{ confirmedEmailSentAt: { $exists: false } }, { confirmedEmailSentAt: null }],
+          },
+          { $set: { confirmedEmailSentAt: new Date() } },
+          { new: true }
+        )
+          .lean()
+          .exec();
+        if (!claimedDoc) return;
+        claimed = true;
+      }
+    } catch {
+      // Non-blocking claim guard
+    }
 
     const attachments: Array<{
       filename: string;
@@ -283,10 +318,34 @@ export class OrderService {
       logoSrcOverride,
     });
 
-    if (attachments.length > 0) {
-      await addEmailJob(emailTarget, subject, html, attachments);
-    } else {
-      await addEmailJob(emailTarget, subject, html);
+    try {
+      if (attachments.length > 0) {
+        await addEmailJob(emailTarget, subject, html, attachments, { throwOnFallbackError: true });
+      } else {
+        await addEmailJob(emailTarget, subject, html, undefined, { throwOnFallbackError: true });
+      }
+      if (claimed && orderDbId) {
+        void clearOrderNotificationIssue(orderDbId, "confirmed_email");
+        try {
+          const { adminEventHub } = await import("../../core/events/adminEventHub");
+          adminEventHub.publish("ORDER_UPDATED", { orderId: orderDbId, orderNumber });
+        } catch {}
+      }
+    } catch (err: any) {
+      if (claimed && OrderModelRef && orderDbId) {
+        await OrderModelRef.updateOne(
+          { _id: orderDbId },
+          { $unset: { confirmedEmailSentAt: 1 } }
+        ).catch(() => {});
+      }
+      void recordOrderNotificationIssue(
+        orderDbId,
+        "confirmed_email",
+        "failed",
+        err?.message || "Order confirmation email failed",
+        orderNumber
+      );
+      logger.warn(`[OrderService] order_confirmed email dispatch failed: ${err?.message || "Unknown error"}`);
     }
   }
 
@@ -347,6 +406,11 @@ export class OrderService {
           { _id: orderDbId },
           { $unset: { paymentFailedWaSentAt: 1 } }
         ).exec();
+        void recordOrderNotificationIssue(orderDbId, "payment_failed_wa", "failed", res.reason || "Payment failed WhatsApp could not be sent", order?.orderNumber);
+      } else if (!res.sent && res.skipped && res.reason) {
+        void recordOrderNotificationIssue(orderDbId, "payment_failed_wa", "skipped", res.reason, order?.orderNumber);
+      } else if (res.sent) {
+        void clearOrderNotificationIssue(orderDbId, "payment_failed_wa");
       }
     } catch {
       // Non-blocking notification
@@ -411,14 +475,22 @@ export class OrderService {
       });
 
       try {
-        await addEmailJob(emailTarget, EmailSubjects.paymentFailed(failOrderRef), failHtml);
-      } catch (sendErr) {
+        await addEmailJob(emailTarget, EmailSubjects.paymentFailed(failOrderRef), failHtml, undefined, { throwOnFallbackError: true });
+        void clearOrderNotificationIssue(orderDbId, "payment_failed_email");
+        if (claimed && orderDbId) {
+          try {
+            const { adminEventHub } = await import("../../core/events/adminEventHub");
+            adminEventHub.publish("ORDER_UPDATED", { orderId: orderDbId, orderNumber: failOrderRef });
+          } catch {}
+        }
+      } catch (sendErr: any) {
         if (claimed) {
           await OrderModel.updateOne(
             { _id: orderDbId },
             { $unset: { paymentFailedEmailSentAt: 1 } }
           ).exec();
         }
+        void recordOrderNotificationIssue(orderDbId, "payment_failed_email", "failed", sendErr?.message || "Payment failed email could not be sent", failOrderRef);
         throw sendErr;
       }
     } catch (err: any) {
@@ -536,15 +608,24 @@ export class OrderService {
           emailTarget,
           EmailSubjects.shipmentDispatched(orderNumber, shipmentMeta.awb, invoiceAttached),
           html,
-          attachments.length > 0 ? attachments : undefined
+          attachments.length > 0 ? attachments : undefined,
+          { throwOnFallbackError: true }
         );
-      } catch (sendErr) {
+        void clearOrderNotificationIssue(orderDbId, "shipped_email");
+        if (claimed && orderDbId) {
+          try {
+            const { adminEventHub } = await import("../../core/events/adminEventHub");
+            adminEventHub.publish("ORDER_UPDATED", { orderId: orderDbId, orderNumber });
+          } catch {}
+        }
+      } catch (sendErr: any) {
         if (claimed) {
           await OrderModel.updateOne(
             { _id: orderDbId },
             { $unset: { shippedEmailSentAt: 1 } }
           ).exec();
         }
+        void recordOrderNotificationIssue(orderDbId, "shipped_email", "failed", sendErr?.message || "Shipped email failed", orderNumber);
         throw sendErr;
       }
     } catch (err: any) {
@@ -603,14 +684,22 @@ export class OrderService {
       });
 
       try {
-        await addEmailJob(emailTarget, EmailSubjects.orderDelivered(orderNumber), html);
-      } catch (sendErr) {
+        await addEmailJob(emailTarget, EmailSubjects.orderDelivered(orderNumber), html, undefined, { throwOnFallbackError: true });
+        void clearOrderNotificationIssue(orderDbId, "delivered_email");
+        if (claimed && orderDbId) {
+          try {
+            const { adminEventHub } = await import("../../core/events/adminEventHub");
+            adminEventHub.publish("ORDER_UPDATED", { orderId: orderDbId, orderNumber });
+          } catch {}
+        }
+      } catch (sendErr: any) {
         if (claimed) {
           await OrderModel.updateOne(
             { _id: orderDbId },
             { $unset: { deliveredEmailSentAt: 1 } }
           ).exec();
         }
+        void recordOrderNotificationIssue(orderDbId, "delivered_email", "failed", sendErr?.message || "Delivered email failed", orderNumber);
         throw sendErr;
       }
     } catch (err: any) {
@@ -677,14 +766,22 @@ export class OrderService {
       });
 
       try {
-        await addEmailJob(emailTarget, EmailSubjects.orderCancelled(orderNumber), html);
-      } catch (sendErr) {
+        await addEmailJob(emailTarget, EmailSubjects.orderCancelled(orderNumber), html, undefined, { throwOnFallbackError: true });
+        void clearOrderNotificationIssue(orderDbId, "cancelled_email");
+        if (claimed && orderDbId) {
+          try {
+            const { adminEventHub } = await import("../../core/events/adminEventHub");
+            adminEventHub.publish("ORDER_UPDATED", { orderId: orderDbId, orderNumber });
+          } catch {}
+        }
+      } catch (sendErr: any) {
         if (claimed) {
           await OrderModel.updateOne(
             { _id: orderDbId },
             { $unset: { cancelledEmailSentAt: 1 } }
           ).exec();
         }
+        void recordOrderNotificationIssue(orderDbId, "cancelled_email", "failed", sendErr?.message || "Cancelled email failed", orderNumber);
         throw sendErr;
       }
     } catch (err: any) {
@@ -5416,17 +5513,33 @@ export class OrderService {
       logger.warn("[OrderService] Could not generate PDF attachment for invoice email", pdfErr);
     }
 
+    let invoiceEmailSent = false;
     try {
       const { addEmailJob } = require("../../core/queue/email.queue");
-      await addEmailJob(recipientEmail, emailSubject, emailBody, queuedAttachments);
+      await addEmailJob(recipientEmail, emailSubject, emailBody, queuedAttachments, { throwOnFallbackError: true });
+      invoiceEmailSent = true;
     } catch {
       try {
         const { sendEmail } = require("../../core/email/ses");
         await sendEmail(recipientEmail, emailSubject, emailBody, rawAttachments);
+        invoiceEmailSent = true;
       } catch (err: any) {
         logger.error("[OrderService] Failed to queue or send invoice email", err);
       }
     }
+
+    if (!invoiceEmailSent) {
+      void recordOrderNotificationIssue(
+        String((order as any)._id || order.id || orderId),
+        "invoice_email",
+        "failed",
+        "Invoice email could not be sent (check SES configuration)",
+        order.orderNumber
+      );
+      throw new ValidationError("Invoice email could not be sent. Please check email server configuration.");
+    }
+
+    void clearOrderNotificationIssue(String((order as any)._id || order.id || orderId), "invoice_email");
 
     // Add note on order
     await OrderRepository.addNote(orderId, {
@@ -5434,6 +5547,14 @@ export class OrderService {
       author: "admin",
       timestamp: new Date(),
     });
+
+    try {
+      const { adminEventHub } = await import("../../core/events/adminEventHub");
+      adminEventHub.publish("ORDER_UPDATED", {
+        orderId: String((order as any)._id || order.id || orderId),
+        orderNumber: order.orderNumber,
+      });
+    } catch {}
 
     return { invoiceUrl, recipientEmail };
   }
@@ -7312,17 +7433,32 @@ export class OrderService {
     const res = await sendOrderVerificationWhatsApp(order, resolvedUser);
 
     if (!res.sent) {
+      void recordOrderNotificationIssue(
+        String((order as any)._id || order.id || orderId),
+        "confirmed_wa",
+        res.skipped ? "skipped" : "failed",
+        res.reason || "WhatsApp verification message could not be sent",
+        order.orderNumber
+      );
       throw new ValidationError(res.reason || "WhatsApp verification message could not be sent");
     }
 
     const dbOrderId = String((order as any)._id || order.id || orderId);
+    void clearOrderNotificationIssue(dbOrderId, "confirmed_wa");
     const { OrderModel } = await import("./order.model");
     const currentWaStatus = (order as any).whatsappVerificationStatus;
     const nextWaStatus =
       currentWaStatus === "confirmed" || currentWaStatus === "cancelled" ? currentWaStatus : "sent";
 
+    const updateSet: Record<string, any> = {
+      whatsappVerificationStatus: nextWaStatus,
+    };
+    if (!(order as any).confirmedWaSentAt) {
+      updateSet.confirmedWaSentAt = new Date();
+    }
+
     await OrderModel.findByIdAndUpdate(dbOrderId, {
-      $set: { whatsappVerificationStatus: nextWaStatus },
+      $set: updateSet,
       $push: {
         whatsappMessages: {
           direction: "outbound",
@@ -7337,6 +7473,11 @@ export class OrderService {
         },
       },
     });
+
+    try {
+      const { adminEventHub } = await import("../../core/events/adminEventHub");
+      adminEventHub.publish("ORDER_UPDATED", { orderId: dbOrderId, orderNumber: order.orderNumber });
+    } catch {}
 
     return { sent: true };
   }
@@ -7361,10 +7502,18 @@ export class OrderService {
     const res = await sendInvoicePdfWhatsApp(order, invoiceUrl, resolvedUser);
 
     if (!res.sent) {
+      void recordOrderNotificationIssue(
+        String((order as any)._id || order.id || orderId),
+        "invoice_wa",
+        res.skipped ? "skipped" : "failed",
+        res.reason || "Failed to send invoice PDF on WhatsApp",
+        order.orderNumber
+      );
       throw new ValidationError(res.reason || "Failed to send invoice PDF on WhatsApp");
     }
 
     const dbOrderId = String((order as any)._id || order.id || orderId);
+    void clearOrderNotificationIssue(dbOrderId, "invoice_wa");
     const { OrderModel } = await import("./order.model");
     await OrderModel.findByIdAndUpdate(dbOrderId, {
       $push: {
@@ -7384,7 +7533,7 @@ export class OrderService {
 
     try {
       const { adminEventHub } = await import("../../core/events/adminEventHub");
-      adminEventHub.publish("ORDER_UPDATED", { orderId: dbOrderId });
+      adminEventHub.publish("ORDER_UPDATED", { orderId: dbOrderId, orderNumber: order.orderNumber });
     } catch {}
 
     return { sent: true, invoiceUrl };
@@ -7435,7 +7584,7 @@ export class OrderService {
 
     try {
       const { adminEventHub } = await import("../../core/events/adminEventHub");
-      adminEventHub.publish("ORDER_UPDATED", { orderId: dbOrderId });
+      adminEventHub.publish("ORDER_UPDATED", { orderId: dbOrderId, orderNumber: order.orderNumber });
     } catch {}
 
     return { sent: true };
@@ -7478,13 +7627,43 @@ export class OrderService {
     }
 
     const { OrderModel } = await import("./order.model");
-    const matchingOrder: any = await OrderModel.findOne({
-      "shippingAddress.phone": { $regex: `${last10}$` },
-    })
-      .sort({ createdAt: -1 })
-      .select("_id orderNumber whatsappVerificationStatus")
-      .lean()
-      .exec();
+    const phoneSuffixRegex = `${last10}\\s*$`;
+    // 1. If the reply explicitly mentions an order number (e.g. #OD-S4R-123), match that exact order first.
+    const orderNumMatch = replyText.match(/\b(OD[-A-Z0-9]+)\b/i);
+    let matchingOrder: any = null;
+    if (orderNumMatch?.[1]) {
+      matchingOrder = await OrderModel.findOne({
+        orderNumber: orderNumMatch[1].toUpperCase(),
+        "shippingAddress.phone": { $regex: phoneSuffixRegex },
+      })
+        .select("_id orderNumber status whatsappVerificationStatus")
+        .lean()
+        .exec();
+    }
+
+    // 2. Otherwise prefer the latest active (non-terminal) order awaiting verification ("sent").
+    if (!matchingOrder) {
+      matchingOrder = await OrderModel.findOne({
+        "shippingAddress.phone": { $regex: phoneSuffixRegex },
+        whatsappVerificationStatus: "sent",
+        status: { $nin: ["cancelled", "failed", "refunded", "delivered"] },
+      })
+        .sort({ createdAt: -1 })
+        .select("_id orderNumber status whatsappVerificationStatus")
+        .lean()
+        .exec();
+    }
+
+    // 3. Fallback to the latest order for that phone number.
+    if (!matchingOrder) {
+      matchingOrder = await OrderModel.findOne({
+        "shippingAddress.phone": { $regex: phoneSuffixRegex },
+      })
+        .sort({ createdAt: -1 })
+        .select("_id orderNumber status whatsappVerificationStatus")
+        .lean()
+        .exec();
+    }
 
     if (!matchingOrder) {
       logger.info("[AiSensyWebhook] Received reply for unmatched phone", { phoneSuffix: last10.slice(-4) });
@@ -7492,17 +7671,24 @@ export class OrderService {
     }
 
     const lowerReply = replyText.toLowerCase();
+    const isNegatedCancel = /\b(don'?t|dont|do\s+not|not\s+going\s+to|never)\s+(want\s+to\s+)?cancel\b/i.test(lowerReply);
+    const isNegatedConfirm = /\b(don'?t|dont|do\s+not|not|never|no)\s+(want\s+to\s+)?confirm(ed)?\b/i.test(lowerReply);
     let nextWaStatus = matchingOrder.whatsappVerificationStatus || "replied";
     if (
-      lowerReply.includes("yes, confirm") ||
-      lowerReply.includes("yes. confirm") ||
-      lowerReply.includes("yes. order confirm") ||
-      lowerReply.includes("order confirmed") ||
-      lowerReply === "confirm" ||
-      lowerReply === "yes"
+      !isNegatedConfirm &&
+      (lowerReply.includes("yes, confirm") ||
+        lowerReply.includes("yes. confirm") ||
+        lowerReply.includes("yes confirm") ||
+        lowerReply.includes("yes. order confirm") ||
+        lowerReply.includes("order confirmed") ||
+        lowerReply.includes("confirm order") ||
+        lowerReply.includes("confirm my order") ||
+        lowerReply === "confirm" ||
+        lowerReply === "confirmed" ||
+        lowerReply === "yes")
     ) {
       nextWaStatus = "confirmed";
-    } else if (lowerReply.includes("cancel")) {
+    } else if (!isNegatedCancel && lowerReply.includes("cancel")) {
       nextWaStatus = "cancelled";
     } else if (!matchingOrder.whatsappVerificationStatus || matchingOrder.whatsappVerificationStatus === "sent") {
       nextWaStatus = "replied";
@@ -7528,7 +7714,7 @@ export class OrderService {
 
     try {
       const { adminEventHub } = await import("../../core/events/adminEventHub");
-      adminEventHub.publish("ORDER_UPDATED", { orderId: orderIdStr });
+      adminEventHub.publish("ORDER_UPDATED", { orderId: orderIdStr, orderNumber: matchingOrder.orderNumber });
     } catch {}
 
     return { matched: true, orderId: orderIdStr };

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "../api/client";
-import { IFooterConfig, IPolicyPageConfig, IPackagePreset } from "@store4riders/shared-types";
+import { IFooterConfig, INavbarConfig, IPolicyPageConfig, IPackagePreset } from "@store4riders/shared-types";
 
 export interface IPublicSettings {
   enabledGateways: string[];
@@ -36,6 +36,7 @@ export interface IPublicSettings {
   packagePresets?: IPackagePreset[];
   snapmintMinOrderValue?: number;
   footerConfig?: IFooterConfig;
+  navbarConfig?: INavbarConfig;
   policyPages?: IPolicyPageConfig[];
   googleRating?: number;
   googleReviewCount?: string | number;
@@ -51,7 +52,11 @@ export interface IPublicSettings {
   googleSiteVerification?: string;
 }
 
-export function usePublicSettings(options?: { staleTime?: number; includePolicyPages?: boolean }) {
+export function usePublicSettings(options?: {
+  staleTime?: number;
+  includePolicyPages?: boolean;
+  refetchOnWindowFocus?: boolean;
+}) {
   const includePolicyPages = options?.includePolicyPages !== false;
   return useQuery({
     queryKey: includePolicyPages ? ["publicSettings"] : ["publicSettings", "shell"],
@@ -59,6 +64,7 @@ export function usePublicSettings(options?: { staleTime?: number; includePolicyP
       const res = await apiClient.get<{ data: IPublicSettings }>("/settings/public");
       return res.data.data;
     },
-    staleTime: options?.staleTime ?? 30 * 60 * 1000, // 30 minutes default for footer/contact UI; pass shorter staleTime on checkout
+    staleTime: options?.staleTime ?? 30 * 60 * 1000, // 30 minutes default for footer/contact UI; pass shorter staleTime on checkout/navbar
+    refetchOnWindowFocus: options?.refetchOnWindowFocus,
   });
 }

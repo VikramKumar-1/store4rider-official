@@ -285,6 +285,8 @@ const orderSchema = new Schema<IOrder>(
         timestamp: { type: Date, default: Date.now },
       },
     ],
+    confirmedWaSentAt: { type: Date },
+    confirmedEmailSentAt: { type: Date },
     shippedWaSentAt: { type: Date },
     shippedEmailSentAt: { type: Date },
     deliveredAt: { type: Date },
@@ -301,6 +303,10 @@ const orderSchema = new Schema<IOrder>(
     whatsappVerificationStatus: {
       type: String,
       enum: ["sent", "confirmed", "cancelled", "replied"],
+      required: false,
+    },
+    notificationIssues: {
+      type: Schema.Types.Mixed,
       required: false,
     },
     whatsappMessages: [
@@ -345,6 +351,9 @@ if ((cachedOrderModel as any)?.schema && typeof (cachedOrderModel as any).schema
       },
     });
   }
+  if (!cachedSchema.path("notificationIssues")) {
+    cachedSchema.add({ notificationIssues: { type: Schema.Types.Mixed, required: false } });
+  }
   if (!cachedSchema.path("whatsappMessages")) {
     cachedSchema.add({
       whatsappMessages: [
@@ -377,6 +386,12 @@ if ((cachedOrderModel as any)?.schema && typeof (cachedOrderModel as any).schema
   }
   if (!cachedSchema.path("exchanges")) {
     cachedSchema.add({ exchanges: { type: [exchangeDetailsSchema], required: false } });
+  }
+  if (!cachedSchema.path("confirmedWaSentAt")) {
+    cachedSchema.add({ confirmedWaSentAt: { type: Date } });
+  }
+  if (!cachedSchema.path("confirmedEmailSentAt")) {
+    cachedSchema.add({ confirmedEmailSentAt: { type: Date } });
   }
   if (!cachedSchema.path("shippedWaSentAt")) {
     cachedSchema.add({ shippedWaSentAt: { type: Date } });

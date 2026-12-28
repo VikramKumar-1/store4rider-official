@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useMemo, Suspense } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback, Suspense } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import Image from "next/image";
@@ -14,6 +14,7 @@ import { useUIStore } from "@/stores/useUIStore";
 import { useLogout } from "@/core/hooks/useAuth";
 import { useNavBrands } from "@/core/hooks/useBrands";
 import { useNavCategoryTree } from "@/core/hooks/useCategories";
+import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
 import { SearchAutocomplete } from "@/modules/search/components/SearchAutocomplete";
 import { DEFAULT_NAV_ITEMS } from "./navbar/nav.constants";
 import { resolveStorefrontNavItems } from "./navbar/navOverlay.utils";
@@ -53,7 +54,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   };
 
   const [mounted, setMounted] = useState(false);
-  const [isScrolled, setIsScrolled] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const isMobileMenuOpen = useUIStore((state) => state.isMobileMenuOpen);
   const setIsMobileMenuOpen = useUIStore((state) => state.setIsMobileMenuOpen);
@@ -68,25 +68,25 @@ export const Navbar: React.FC<NavbarProps> = ({
   const userMenuRef = useRef<HTMLDivElement>(null!);
   const navCloseTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
-  const handleNavEnter = (id: string, hasMega: boolean) => {
-    setShouldLoadNavData(true);
+  const handleNavEnter = useCallback((id: string, hasMega: boolean) => {
+    setShouldLoadNavData((prev) => (prev ? prev : true));
     if (navCloseTimeoutRef.current) {
       clearTimeout(navCloseTimeoutRef.current);
       navCloseTimeoutRef.current = null;
     }
     setHoveredNavId(id);
     setHoveredMenuId(hasMega ? id : null);
-  };
+  }, []);
 
-  const handleNavLeave = () => {
+  const handleNavLeave = useCallback(() => {
     if (navCloseTimeoutRef.current) {
       clearTimeout(navCloseTimeoutRef.current);
     }
     navCloseTimeoutRef.current = setTimeout(() => {
       setHoveredNavId(null);
       setHoveredMenuId(null);
-    }, 200);
-  };
+    }, 180);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -101,23 +101,6 @@ export const Navbar: React.FC<NavbarProps> = ({
     document.body.style.overflow = isMobileMenuOpen ? "hidden" : "";
     return () => { document.body.style.overflow = ""; };
   }, [isMobileMenuOpen]);
-
-  // Optimized scroll listener (rAF-based, zero jitter)
-  useEffect(() => {
-    let ticking = false;
-    const onScroll = () => {
-      if (!ticking) {
-        window.requestAnimationFrame(() => {
-          setIsScrolled(window.scrollY > 20);
-          ticking = false;
-        });
-        ticking = true;
-      }
-    };
-    window.addEventListener("scroll", onScroll, { passive: true });
-    onScroll();
-    return () => window.removeEventListener("scroll", onScroll);
-  }, []);
 
   // Close user menu on outside click
   useEffect(() => {
@@ -144,66 +127,87 @@ export const Navbar: React.FC<NavbarProps> = ({
       cancelIdleCallback?: (id: number) => void;
     };
     if (typeof win.requestIdleCallback === "function") {
-      const idleId = win.requestIdleCallback(() => setShouldLoadNavData(true), { timeout: 1500 });
+      const idleId = win.requestIdleCallback(() => setShouldLoadNavData(true), { timeout: 2500 });
       return () => {
         if (typeof win.cancelIdleCallback === "function") {
           win.cancelIdleCallback(idleId);
         }
       };
     }
-    const timer = setTimeout(() => setShouldLoadNavData(true), 1200);
+    const timer = setTimeout(() => setShouldLoadNavData(true), 2000);
     return () => clearTimeout(timer);
   }, []);
 
   const totalItemCount = mounted ? items.reduce((sum, i) => sum + (i.quantity || 1), 0) : 0;
-  const isLight = theme === "light" || (theme !== "dark-solid" && isScrolled);
+  const isLight = theme === "light";
   
   const { data: dbBrands, isError: isBrandsError } = useNavBrands(true, { enabled: shouldLoadNavData });
   const { data: dbCategories, isError: isCategoriesError } = useNavCategoryTree({ enabled: shouldLoadNavData });
+  const { data: publicSettings } = usePublicSettings({
+    includePolicyPages: false,
+    staleTime: 60 * 1000,
+    refetchOnWindowFocus: true,
+  });
 
   // Prevent flashing unfiltered DEFAULT_NAV_ITEMS while initial DB visibility state is still loading
   const isBrandsSyncing = !navItems && dbBrands === undefined && !isBrandsError;
   const isCategoriesSyncing = !navItems && dbCategories === undefined && !isCategoriesError;
 
-  // Preserves strict DEFAULT_NAV_ITEMS structure, overlaying dynamic subcategories, badges & visibility from DB
+  // Preserves strict DEFAULT_NAV_ITEMS structure, overlaying dynamic subcategories, badges, visibility & Admin navbar slot config from DB
   const activeNavItems = useMemo(() => {
     const baseItems = navItems || DEFAULT_NAV_ITEMS;
-    return resolveStorefrontNavItems(baseItems, dbBrands, dbCategories);
-  }, [navItems, dbBrands, dbCategories]);
+    return resolveStorefrontNavItems(
+      baseItems,
+      dbBrands,
+      dbCategories,
+      !navItems ? publicSettings?.navbarConfig : undefined
+    );
+  }, [navItems, dbBrands, dbCategories, publicSettings?.navbarConfig]);
 
-  return (
-    <>
+  const isCompactNav = activeNavItems.length >= 10;
+
+  const headerElement = (
       <header
-        onMouseEnter={() => setShouldLoadNavData(true)}
-        onFocus={() => setShouldLoadNavData(true)}
-        onTouchStart={() => setShouldLoadNavData(true)}
+        onMouseEnter={() => setShouldLoadNavData((prev) => (prev ? prev : true))}
+        onFocus={() => setShouldLoadNavData((prev) => (prev ? prev : true))}
+        onTouchStart={() => setShouldLoadNavData((prev) => (prev ? prev : true))}
         className={`w-full z-50 ${theme === "dark-solid"
             ? "sticky top-0 bg-[#161616]"
             : theme === "light"
               ? "sticky top-0"
-              : `fixed left-0 right-0 transition-all duration-300 ${isScrolled ? "top-0" : hasTopBanner ? "top-[36px] sm:top-[40px]" : "top-0"}`
+              : "relative pointer-events-auto s4r-hero-header"
           }`}
       >
-        {/* Glassmorphic backdrop */}
+        {/* Scroll backdrop driven by html[data-nav-scrolled="1"] (instant pre-hydration, zero React re-renders) */}
         <div
-          className={`absolute inset-0 transition-all duration-300 ease-in-out pointer-events-none ${theme === "dark-solid"
+          className={`absolute inset-0 pointer-events-none ${theme === "dark-solid"
               ? "bg-[#161616] border-b border-[#2a2a2a] shadow-sm"
               : theme === "light"
-                ? "bg-white/95 backdrop-blur-md border-b border-neutral-200/80 shadow-[0_1px_8px_rgba(0,0,0,0.04)]"
-                : isScrolled
-                  ? "opacity-100 bg-white/90 backdrop-blur-md border-b border-neutral-200/60 shadow-sm"
-                  : "opacity-0 bg-white/0"
+                ? "bg-white/[0.97] border-b border-neutral-200/80 shadow-[0_1px_8px_rgba(0,0,0,0.04)]"
+                : "s4r-hero-backdrop bg-white/[0.97] border-b"
             }`}
         />
 
-        <nav className="relative z-10 w-full max-w-[1600px] 2xl:max-w-[1720px] mx-auto px-3 sm:px-4 lg:px-2.5 xl:px-4 2xl:px-6 py-2 sm:py-2.5 xl:py-3 flex items-center justify-between gap-1.5 lg:gap-2 xl:gap-3 2xl:gap-5">
+        <nav
+          className={`relative z-10 w-full max-w-[1600px] 2xl:max-w-[1720px] mx-auto px-3 sm:px-4 lg:px-2.5 xl:px-4 2xl:px-6 py-2 sm:py-2.5 xl:py-3 flex items-center justify-between ${
+            isCompactNav
+              ? "gap-1 lg:gap-1.5 xl:gap-2 2xl:gap-3"
+              : "gap-1.5 lg:gap-2 xl:gap-3 2xl:gap-5"
+          }`}
+        >
                     {/* Logo (Fades out on mobile when search is open) */}
           <Link
             href="/"
-            className={`shrink-0 items-center group transition-all duration-200 cursor-pointer ${isMobileSearchOpen ? "opacity-0 pointer-events-none lg:flex lg:opacity-100 lg:pointer-events-auto" : "flex opacity-100"
+            className={`shrink-0 items-center group transition-opacity duration-200 cursor-pointer ${isMobileSearchOpen ? "opacity-0 pointer-events-none lg:flex lg:opacity-100 lg:pointer-events-auto" : "flex opacity-100"
               }`}
           >
-            <div className="relative h-[31.74px] w-[119.6px] sm:h-[36.8px] sm:w-[138px] md:h-[41.4px] md:w-[155px] lg:h-[34px] lg:w-[128px] xl:h-[42px] xl:w-[158px] 2xl:h-[46px] 2xl:w-[175px] transition-transform duration-300 group-hover:scale-105 will-change-transform rounded-xs overflow-hidden">
+            <div
+              className={`relative h-[31.74px] w-[119.6px] sm:h-[36.8px] sm:w-[138px] md:h-[41.4px] md:w-[155px] transition-transform duration-200 ease-out group-hover:scale-[1.03] rounded-xs overflow-hidden ${
+                isCompactNav
+                  ? "lg:h-[32px] lg:w-[120px] xl:h-[40px] xl:w-[150px] 2xl:h-[44px] 2xl:w-[166px]"
+                  : "lg:h-[34px] lg:w-[128px] xl:h-[42px] xl:w-[158px] 2xl:h-[46px] 2xl:w-[175px]"
+              }`}
+            >
               <Image
                 src="/Store4riders-Logo.webp"
                 alt={logoText || "Store4Riders Logo"}
@@ -234,7 +238,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             }`}>
 
             {/* Desktop Search Input (Shown on lg+ desktop/tablet-landscape) */}
-            <div className="hidden lg:block shrink-0">
+            <div className={`hidden lg:block shrink-0 ${theme === "dark" ? "s4r-hero-search" : ""}`}>
               <Suspense fallback={<div className="w-28 sm:w-32 md:w-36 lg:w-32 xl:w-40 2xl:w-44 h-9" />}>
                 <SearchAutocomplete isLight={isLight} />
               </Suspense>
@@ -246,9 +250,9 @@ export const Navbar: React.FC<NavbarProps> = ({
               onClick={() => setIsMobileSearchOpen(true)}
               aria-label="Search"
               suppressHydrationWarning
-              className={`lg:hidden p-2 rounded-full transition-all duration-200 cursor-pointer active:scale-90 ${isLight
-                  ? "text-neutral-700 hover:text-neutral-950 hover:bg-neutral-900/[0.06]"
-                  : "text-white bg-black/45 backdrop-blur-md border border-white/20 hover:bg-black/70 shadow-md"
+              className={`lg:hidden p-2 rounded-full border cursor-pointer active:scale-90 ${isLight
+                  ? "text-neutral-700 border-transparent bg-transparent hover:text-neutral-950 hover:bg-neutral-900/[0.06] transition-colors duration-150"
+                  : "s4r-hero-icon text-white bg-black/55 border-white/20 hover:bg-black/75 shadow-md"
                 }`}
             >
               <MagnifyingGlassIcon className="w-5 h-5 stroke-[1.75]" />
@@ -259,11 +263,11 @@ export const Navbar: React.FC<NavbarProps> = ({
               href="/cart"
               prefetch={false}
               aria-label="Shopping Cart"
-              className={`relative p-2 xl:p-2.5 rounded-full transition-all duration-200 cursor-pointer active:scale-95 ${theme === "dark-solid"
-                  ? "text-white hover:text-white hover:bg-neutral-800"
+              className={`relative p-2 xl:p-2.5 rounded-full border cursor-pointer active:scale-95 ${theme === "dark-solid"
+                  ? "text-white border-transparent hover:text-white hover:bg-neutral-800 transition-colors duration-150"
                   : isLight
-                  ? "text-neutral-700 hover:text-neutral-950 hover:bg-neutral-900/[0.06]"
-                  : "text-white bg-black/45 backdrop-blur-md border border-white/20 hover:bg-black/70 shadow-md ring-1 ring-white/10"
+                  ? "text-neutral-700 border-transparent bg-transparent hover:text-neutral-950 hover:bg-neutral-900/[0.06] transition-colors duration-150"
+                  : "s4r-hero-icon text-white bg-black/55 border-white/20 hover:bg-black/75 shadow-md ring-1 ring-white/10"
                 }`}
             >
               <ShoppingBagIcon className="w-5 h-5 stroke-[1.75]" />
@@ -280,11 +284,11 @@ export const Navbar: React.FC<NavbarProps> = ({
               prefetch={false}
               aria-label="User Account"
               suppressHydrationWarning
-              className={`lg:hidden relative p-2 rounded-full transition-all duration-200 cursor-pointer active:scale-95 ${theme === "dark-solid"
-                  ? "text-white hover:text-white hover:bg-neutral-800"
+              className={`lg:hidden relative p-2 rounded-full border cursor-pointer active:scale-95 ${theme === "dark-solid"
+                  ? "text-white border-transparent hover:text-white hover:bg-neutral-800 transition-colors duration-150"
                   : isLight
-                  ? "text-neutral-700 hover:text-neutral-950 hover:bg-neutral-900/[0.06]"
-                  : "text-white bg-black/45 backdrop-blur-md border border-white/20 hover:bg-black/70 shadow-md"
+                  ? "text-neutral-700 border-transparent bg-transparent hover:text-neutral-950 hover:bg-neutral-900/[0.06] transition-colors duration-150"
+                  : "s4r-hero-icon text-white bg-black/55 border-white/20 hover:bg-black/75 shadow-md"
                 }`}
             >
               <UserIcon className="w-5 h-5 stroke-[1.75]" />
@@ -316,11 +320,11 @@ export const Navbar: React.FC<NavbarProps> = ({
               onClick={() => setIsMobileMenuOpen(true)}
               aria-label="Open menu"
               suppressHydrationWarning
-              className={`lg:hidden p-2.5 rounded-full transition-all active:scale-95 ${theme === "dark-solid"
-                  ? "text-white hover:bg-neutral-800"
+              className={`lg:hidden p-2.5 rounded-full border active:scale-95 ${theme === "dark-solid"
+                  ? "text-white border-transparent hover:bg-neutral-800 transition-colors duration-150"
                   : isLight
-                  ? "text-neutral-700 hover:bg-neutral-900/[0.06]"
-                  : "text-white bg-black/55 backdrop-blur-xl border border-white/20 hover:bg-black/70 shadow-md"
+                  ? "text-neutral-700 border-transparent bg-transparent hover:bg-neutral-900/[0.06] transition-colors duration-150"
+                  : "s4r-hero-icon text-white bg-black/60 border-white/20 hover:bg-black/80 shadow-md"
                 }`}
             >
               <Bars3Icon className="w-5 h-5 stroke-[2]" />
@@ -344,6 +348,17 @@ export const Navbar: React.FC<NavbarProps> = ({
             )}
         </nav>
       </header>
+  );
+
+  return (
+    <>
+      {theme === "dark" ? (
+        <div className="sticky top-0 z-50 h-0 w-full overflow-visible pointer-events-none">
+          {headerElement}
+        </div>
+      ) : (
+        headerElement
+      )}
 
       {/* Mobile drawer (lazy-loaded on first menu open so framer-motion stays out of initial bundle) */}
       {hasOpenedMobileMenu && (

@@ -1,6 +1,7 @@
 import { SettingRepository } from "./setting.repository";
 import { AppError } from "../../core/errors/AppError";
 import { clearProductCaches } from "../../core/cache/redis";
+import { triggerStorefrontRevalidation } from "../../core/utils/storefrontRevalidate";
 
 export class SettingService {
   /**
@@ -21,6 +22,9 @@ export class SettingService {
       data?.autoBestsellerTopN !== undefined
     ) {
       await clearProductCaches(false);
+    }
+    if (data?.navbarConfig !== undefined || data?.footerConfig !== undefined) {
+      triggerStorefrontRevalidation(["/"]);
     }
     return updated;
   }

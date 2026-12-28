@@ -81,7 +81,8 @@ export function useNavBrands(includeInactive: boolean = true, options?: { enable
       return response.data.data as IBrand[];
     },
     enabled: options?.enabled ?? true,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 15 * 1000,
+    refetchOnWindowFocus: true,
   });
 }
 

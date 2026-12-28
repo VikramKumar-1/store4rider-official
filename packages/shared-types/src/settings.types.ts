@@ -35,6 +35,41 @@ export interface IFooterConfig {
   bottomLinks?: IFooterLink[];
 }
 
+export interface INavbarSubItemConfig {
+  label: string;
+  href: string;
+  isVisible?: boolean;
+  sortOrder?: number;
+  badge?: string;
+  badgeColor?: string;
+  categorySlug?: string;
+}
+
+export interface INavbarGroupConfig {
+  group: string;
+  groupHref?: string;
+  isVisible?: boolean;
+  sortOrder?: number;
+  items: INavbarSubItemConfig[];
+}
+
+export interface INavbarSlotConfig {
+  id: string;
+  isVisible?: boolean;
+  sortOrder?: number;
+  isCustom?: boolean;
+  label?: string;
+  href?: string;
+  categorySlug?: string;
+  categoryId?: string;
+  hasDropdown?: boolean;
+  megaMenuGroups?: INavbarGroupConfig[];
+}
+
+export interface INavbarConfig {
+  items: INavbarSlotConfig[];
+}
+
 export interface IPolicyPageConfig {
   slug: string;
   title: string;
@@ -84,6 +119,7 @@ export interface ISetting {
   exchangeShippingFee?: number;
   popularSearches?: string[];
   footerConfig?: IFooterConfig;
+  navbarConfig?: INavbarConfig;
   policyPages?: IPolicyPageConfig[];
   googleRating?: number;
   googleReviewCount?: string | number;
@@ -143,6 +179,7 @@ export interface IPublicSettings {
   exchangeShippingFee?: number;
   packagePresets?: IPackagePreset[];
   footerConfig?: IFooterConfig;
+  navbarConfig?: INavbarConfig;
   policyPages?: IPolicyPageConfig[];
   googleRating?: number;
   googleReviewCount?: string | number;

@@ -4,7 +4,7 @@
  * Stores global configurations controlled by the Admin panel.
  */
 import mongoose, { Schema, Document } from "mongoose";
-import { IFooterConfig, IPolicyPageConfig } from "@store4riders/shared-types";
+import { IFooterConfig, INavbarConfig, IPolicyPageConfig } from "@store4riders/shared-types";
 
 export interface ISetting extends Document {
   taxRate: number;
@@ -53,6 +53,7 @@ export interface ISetting extends Document {
   guidesHeroTitle?: string;
   guidesHeroDescription?: string;
   footerConfig?: IFooterConfig;
+  navbarConfig?: INavbarConfig;
   policyPages?: IPolicyPageConfig[];
   googleRating?: number;
   googleReviewCount?: string | number;
@@ -166,6 +167,53 @@ const footerConfigMongooseSchema = new Schema(
   { _id: false }
 );
 
+const navbarSubItemMongooseSchema = new Schema(
+  {
+    label: { type: String, required: true },
+    href: { type: String, required: true },
+    isVisible: { type: Boolean, default: true },
+    sortOrder: { type: Number },
+    badge: { type: String, default: "" },
+    badgeColor: { type: String, default: "" },
+    categorySlug: { type: String, default: "" },
+  },
+  { _id: false }
+);
+
+const navbarGroupMongooseSchema = new Schema(
+  {
+    group: { type: String, default: "" },
+    groupHref: { type: String, default: "" },
+    isVisible: { type: Boolean, default: true },
+    sortOrder: { type: Number },
+    items: { type: [navbarSubItemMongooseSchema], default: [] },
+  },
+  { _id: false }
+);
+
+const navbarSlotMongooseSchema = new Schema(
+  {
+    id: { type: String, required: true },
+    isVisible: { type: Boolean, default: true },
+    sortOrder: { type: Number },
+    isCustom: { type: Boolean, default: false },
+    label: { type: String, default: "" },
+    href: { type: String, default: "" },
+    categorySlug: { type: String, default: "" },
+    categoryId: { type: String, default: "" },
+    hasDropdown: { type: Boolean, default: false },
+    megaMenuGroups: { type: [navbarGroupMongooseSchema], default: [] },
+  },
+  { _id: false }
+);
+
+const navbarConfigMongooseSchema = new Schema(
+  {
+    items: { type: [navbarSlotMongooseSchema], default: [] },
+  },
+  { _id: false }
+);
+
 const settingSchema = new Schema<ISetting>(
   {
     taxRate: { type: Number, required: true, default: 18 },
@@ -228,6 +276,10 @@ const settingSchema = new Schema<ISetting>(
       type: footerConfigMongooseSchema,
       default: () => ({}),
     },
+    navbarConfig: {
+      type: navbarConfigMongooseSchema,
+      default: undefined,
+    },
     policyPages: {
       type: [policyPageMongooseSchema],
       default: [],
@@ -263,6 +315,14 @@ if ((cachedSettingModel as any)?.schema && typeof (cachedSettingModel as any).sc
       gtmId: { type: String, default: "" },
       fbPixelId: { type: String, default: "" },
       googleSiteVerification: { type: String, default: "" },
+    });
+  }
+  if (!(cachedSettingModel as any).schema.path("navbarConfig")) {
+    (cachedSettingModel as any).schema.add({
+      navbarConfig: {
+        type: navbarConfigMongooseSchema,
+        default: undefined,
+      },
     });
   }
 }

@@ -225,6 +225,7 @@ export const NavMobileDrawer: React.FC<NavMobileDrawerProps> = ({
 
                                     <ul className="flex flex-col gap-0.5 w-full">
                                       {(item.id !== "guides" &&
+                                        !item.isCustom &&
                                         (item.id === "shop-by-brand"
                                           ? (isBrandsSyncing ?? isNavSyncing)
                                           : (isCategoriesSyncing ?? isNavSyncing)))

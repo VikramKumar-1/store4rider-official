@@ -98,7 +98,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
   };
 
   useEffect(() => {
-    const mountTimer = setTimeout(() => setHasMounted(true), 400);
+    const mountTimer = setTimeout(() => setHasMounted(true), 2500);
     return () => clearTimeout(mountTimer);
   }, []);
 
@@ -175,6 +175,14 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
         })}
       </div>
 
+      {/* Soft editorial bottom-left gradient scrim (desktop only, rendered only when overlay text is enabled) */}
+      {isOverlayVisible && (
+        <div
+          aria-hidden="true"
+          className="hidden lg:block absolute inset-0 z-[1] pointer-events-none bg-[radial-gradient(ellipse_48%_45%_at_10%_88%,rgba(0,0,0,0.62)_0%,rgba(0,0,0,0.28)_48%,transparent_80%)]"
+        />
+      )}
+
       {/* ── Hero Body — row on desktop, column on mobile (pointer-events-none allows clicks through to background link) ── */}
       <div className="relative z-10 flex-1 max-w-[1400px] w-full mx-auto px-4 sm:px-6 md:px-12
         flex flex-col lg:flex-row items-start lg:items-center justify-end lg:justify-between
@@ -183,30 +191,32 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
         {/* Left: Text */}
         <div className="flex-1 min-w-0 flex flex-col h-full justify-end pointer-events-none">
           
-          {/* Modern Compact Glassmorphic Hero Text Card (Desktop) */}
+          {/* Refined Editorial Hero Overlay (Desktop — Poppins heading, minimal orange eyebrow dash, frosted button -> dark orange hover) */}
           {isOverlayVisible ? (
-            <div className="hidden lg:flex flex-col max-w-sm xl:max-w-md w-fit bg-black/40 backdrop-blur-md border border-white/15 rounded-2xl p-4 sm:p-5 shadow-xl ring-1 ring-white/10 transition-all duration-300 pointer-events-auto">
+            <div className="hidden lg:flex flex-col max-w-sm items-start pointer-events-auto">
               {activeSubtitle && (
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 border border-white/20 backdrop-blur-sm text-[10px] font-bold uppercase tracking-widest text-white/90 mb-2 self-start transition-opacity duration-300">
-                  <span className="w-1.5 h-1.5 rounded-full bg-banner shadow-[0_0_6px_rgba(255,84,41,0.8)]" />
+                <div className="inline-flex items-center gap-2.5 text-[9.5px] font-semibold uppercase tracking-[0.26em] text-white/85 mb-2 [text-shadow:0_1px_6px_rgba(0,0,0,0.7)]">
+                  <span aria-hidden="true" className="w-5 h-[2px] rounded-full bg-banner shrink-0" />
                   <span>{activeSubtitle}</span>
                 </div>
               )}
-              <h1 className="font-sans text-lg sm:text-xl xl:text-2xl font-bold uppercase tracking-tight leading-snug text-white transition-opacity duration-300">
+              <h1 className="text-[22px] xl:text-[26px] 2xl:text-[30px] font-bold uppercase tracking-[-0.02em] leading-[1.08] text-white max-w-[16ch] [text-wrap:balance] [text-shadow:0_2px_16px_rgba(0,0,0,0.62)]">
                 {activeTitle}
               </h1>
 
-              {/* Desktop Button */}
+              <span aria-hidden="true" className="w-8 h-px bg-white/35 mt-3 mb-3.5" />
+
+              {/* Desktop Frosted Glass Pill CTA (turns dark orange on hover) */}
               <Link
                 href={activeCtaLink}
                 prefetch={prefetchedHrefs[activeCtaLink] ? true : false}
                 onMouseEnter={() => markPrefetchIntent(activeCtaLink)}
                 onTouchStart={() => markPrefetchIntent(activeCtaLink)}
                 onFocus={() => markPrefetchIntent(activeCtaLink)}
-                className="mt-3.5 inline-flex items-center gap-1.5 bg-banner hover:bg-orange-600 text-white text-[11px] font-bold uppercase tracking-wider px-4 py-2 rounded-full shadow-md transition-all duration-200 hover:scale-[1.02] active:scale-95 group self-start"
+                className="inline-flex items-center gap-2 bg-black/35 hover:bg-[#C2410C] border border-white/40 hover:border-[#EA580C] text-white backdrop-blur-[4px] text-[10px] font-semibold uppercase tracking-[0.18em] px-5 py-2 rounded-full shadow-[0_6px_18px_rgba(0,0,0,0.3)] transition-[background-color,border-color,transform] duration-150 ease-out hover:scale-[1.02] active:scale-95 group self-start"
               >
                 <span>{activeCtaText}</span>
-                <svg className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-1" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                <svg className="w-3 h-3 transition-transform duration-150 ease-out group-hover:translate-x-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
                 </svg>
               </Link>
@@ -246,7 +256,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
             type="button"
             onClick={handlePrevSlide}
             aria-label="Previous slide"
-            className="absolute left-2.5 sm:left-6 top-1/2 -translate-y-1/2 z-20 w-8 h-8 sm:w-11 sm:h-11 rounded-full bg-black/40 hover:bg-black/75 text-white border border-white/25 backdrop-blur-md flex items-center justify-center transition-all duration-200 hover:scale-110 active:scale-95 shadow-lg cursor-pointer group focus:outline-hidden"
+            className="absolute left-2.5 sm:left-6 top-1/2 -translate-y-1/2 z-20 w-8 h-8 sm:w-11 sm:h-11 rounded-full bg-black/55 hover:bg-black/80 text-white border border-white/25 flex items-center justify-center transition-[background-color,transform] duration-150 ease-out hover:scale-105 active:scale-95 shadow-lg cursor-pointer group focus:outline-hidden"
           >
             <svg
               className="w-4 h-4 sm:w-5 sm:h-5 transition-transform duration-200 group-hover:-translate-x-0.5"
@@ -263,7 +273,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
             type="button"
             onClick={handleNextSlide}
             aria-label="Next slide"
-            className="absolute right-2.5 sm:right-6 top-1/2 -translate-y-1/2 z-20 w-8 h-8 sm:w-11 sm:h-11 rounded-full bg-black/40 hover:bg-black/75 text-white border border-white/25 backdrop-blur-md flex items-center justify-center transition-all duration-200 hover:scale-110 active:scale-95 shadow-lg cursor-pointer group focus:outline-hidden"
+            className="absolute right-2.5 sm:right-6 top-1/2 -translate-y-1/2 z-20 w-8 h-8 sm:w-11 sm:h-11 rounded-full bg-black/55 hover:bg-black/80 text-white border border-white/25 flex items-center justify-center transition-[background-color,transform] duration-150 ease-out hover:scale-105 active:scale-95 shadow-lg cursor-pointer group focus:outline-hidden"
           >
             <svg
               className="w-4 h-4 sm:w-5 sm:h-5 transition-transform duration-200 group-hover:translate-x-0.5"
@@ -291,7 +301,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
               className="min-w-[24px] min-h-[24px] py-2.5 px-1.5 flex items-center justify-center cursor-pointer focus:outline-hidden"
             >
               <span
-                className={`h-1.5 rounded-full transition-all duration-300 block ${
+                className={`h-1.5 rounded-full transition-[width,background-color] duration-200 ease-out block ${
                   idx === currentImageIndex ? "w-6 bg-white" : "w-1.5 bg-white/40"
                 }`}
               />

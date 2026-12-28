@@ -1017,6 +1017,315 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
             </div>
           </div>
 
+          {/* Notifications Delivery Tracker (Email & WhatsApp) */}
+          <div className="bg-white border border-neutral-200 rounded-lg p-6" data-testid="notifications-tracker">
+            {(() => {
+              const fmtIst = (val: any) => {
+                if (!val) return null;
+                const d = new Date(val);
+                if (Number.isNaN(d.getTime())) return null;
+                return d.toLocaleString("en-IN", {
+                  timeZone: "Asia/Kolkata",
+                  day: "2-digit",
+                  month: "short",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  hour12: true,
+                });
+              };
+              const o: any = order;
+              const sh = latestShipment;
+              const waMessages: any[] = Array.isArray(o.whatsappMessages) ? o.whatsappMessages : [];
+              const orderNotes: any[] = Array.isArray(o.notes) ? o.notes : [];
+
+              // Confirmed notification timestamps were added on 2026-12-28T10:30:00Z (16:00 IST).
+              // Orders placed before this cutoff without recorded proof should show "Not Tracked" instead of misleading "Not Sent".
+              const CONFIRM_TRACKING_START_MS = Date.parse("2026-12-28T10:30:00.000Z");
+              const orderCreatedMs = o.createdAt ? new Date(o.createdAt).getTime() : NaN;
+              const isPreTrackingOrder =
+                !Number.isNaN(orderCreatedMs) && orderCreatedMs < CONFIRM_TRACKING_START_MS;
+
+              const lastInvoiceWaMsg = [...waMessages]
+                .reverse()
+                .find((m) => m?.direction === "outbound" && String(m?.text || "").includes("Invoice PDF sent on WhatsApp"));
+              const lastInvoiceEmailNote = [...orderNotes]
+                .reverse()
+                .find((n) => String(n?.text || "").includes("Tax Invoice resent via email"));
+              const lastConfirmWaFailNote = [...orderNotes]
+                .reverse()
+                .find((n) => String(n?.text || "").includes("[WhatsApp Failed] Order confirmed template failed:"));
+              const confirmWaFailReason = lastConfirmWaFailNote
+                ? String(lastConfirmWaFailNote.text).replace("[WhatsApp Failed] Order confirmed template failed:", "").trim()
+                : null;
+
+              const waVerStatus: string | undefined = o.whatsappVerificationStatus;
+              const hasLegacyWaSent = Boolean(waVerStatus);
+              const waReplyBadge =
+                waVerStatus === "confirmed"
+                  ? { label: "Confirmed", className: "bg-emerald-100 text-emerald-800 border-emerald-200" }
+                  : waVerStatus === "cancelled"
+                  ? { label: "Cancel Req", className: "bg-red-100 text-red-800 border-red-200" }
+                  : waVerStatus === "replied"
+                  ? { label: "Replied", className: "bg-blue-100 text-blue-800 border-blue-200" }
+                  : waVerStatus === "sent"
+                  ? { label: "Awaiting Reply", className: "bg-teal-50 text-teal-700 border-teal-200" }
+                  : null;
+
+              const issuesMap: Record<string, { status: "failed" | "skipped"; reason: string; at?: string }> =
+                o.notificationIssues && typeof o.notificationIssues === "object" ? o.notificationIssues : {};
+              const getIssue = (
+                key: string,
+                fallbackFailedReason?: string | null
+              ): { status: "failed" | "skipped"; reason: string; at?: string } | null => {
+                const entry = issuesMap[key];
+                if (entry && entry.reason) return entry;
+                if (fallbackFailedReason) return { status: "failed", reason: fallbackFailedReason };
+                return null;
+              };
+
+              const rows: Array<{
+                key: string;
+                label: string;
+                waAt?: string | null;
+                waFallbackLabel?: string | null;
+                waIssue?: { status: "failed" | "skipped"; reason: string; at?: string } | null;
+                waUntracked?: boolean;
+                waExtraBadge?: { label: string; className: string } | null;
+                emailAt?: string | null;
+                emailNote?: string | null;
+                emailIssue?: { status: "failed" | "skipped"; reason: string; at?: string } | null;
+                emailUntracked?: boolean;
+              }> = [
+                {
+                  key: "confirmed",
+                  label: "Order Confirmed",
+                  waAt: fmtIst(o.confirmedWaSentAt),
+                  waFallbackLabel: !o.confirmedWaSentAt && hasLegacyWaSent ? "Sent (Legacy/Manual)" : null,
+                  waIssue:
+                    !o.confirmedWaSentAt && !hasLegacyWaSent
+                      ? getIssue("confirmed_wa", confirmWaFailReason)
+                      : null,
+                  waUntracked:
+                    isPreTrackingOrder &&
+                    !o.confirmedWaSentAt &&
+                    !hasLegacyWaSent &&
+                    !getIssue("confirmed_wa", confirmWaFailReason),
+                  waExtraBadge: waReplyBadge,
+                  emailAt: fmtIst(o.confirmedEmailSentAt),
+                  emailIssue: !o.confirmedEmailSentAt ? getIssue("confirmed_email") : null,
+                  emailUntracked: isPreTrackingOrder && !o.confirmedEmailSentAt && !getIssue("confirmed_email"),
+                },
+                {
+                  key: "invoice",
+                  label: "Invoice PDF",
+                  waAt: fmtIst(lastInvoiceWaMsg?.timestamp),
+                  waIssue: !lastInvoiceWaMsg ? getIssue("invoice_wa") : null,
+                  emailAt: fmtIst(lastInvoiceEmailNote?.timestamp),
+                  emailNote: lastInvoiceEmailNote ? "Manual resend" : null,
+                  emailIssue: !lastInvoiceEmailNote ? getIssue("invoice_email") : null,
+                },
+                {
+                  key: "shipped",
+                  label: "Order Dispatched / Shipped",
+                  waAt: fmtIst(o.shippedWaSentAt),
+                  waIssue: !o.shippedWaSentAt ? getIssue("shipped_wa") : null,
+                  emailAt: fmtIst(o.shippedEmailSentAt),
+                  emailIssue: !o.shippedEmailSentAt ? getIssue("shipped_email") : null,
+                },
+                {
+                  key: "destination_hub",
+                  label: "Reached Destination Hub",
+                  waAt: fmtIst(sh?.destinationHubWaSentAt),
+                  waIssue: !sh?.destinationHubWaSentAt ? getIssue("destination_hub_wa") : null,
+                  emailAt: fmtIst(sh?.destinationHubEmailSentAt),
+                  emailIssue: !sh?.destinationHubEmailSentAt ? getIssue("destination_hub_email") : null,
+                },
+                {
+                  key: "delivered",
+                  label: "Order Delivered",
+                  waAt: fmtIst(o.deliveredWaSentAt),
+                  waIssue: !o.deliveredWaSentAt ? getIssue("delivered_wa") : null,
+                  emailAt: fmtIst(o.deliveredEmailSentAt),
+                  emailIssue: !o.deliveredEmailSentAt ? getIssue("delivered_email") : null,
+                },
+                {
+                  key: "cancelled",
+                  label: "Order Cancelled",
+                  waAt: fmtIst(o.cancelledWaSentAt),
+                  waIssue: !o.cancelledWaSentAt ? getIssue("cancelled_wa") : null,
+                  emailAt: fmtIst(o.cancelledEmailSentAt),
+                  emailIssue: !o.cancelledEmailSentAt ? getIssue("cancelled_email") : null,
+                },
+                {
+                  key: "payment_failed",
+                  label: "Payment Failed",
+                  waAt: fmtIst(o.paymentFailedWaSentAt),
+                  waIssue: !o.paymentFailedWaSentAt ? getIssue("payment_failed_wa") : null,
+                  emailAt: fmtIst(o.paymentFailedEmailSentAt),
+                  emailIssue: !o.paymentFailedEmailSentAt ? getIssue("payment_failed_email") : null,
+                },
+                {
+                  key: "service_review",
+                  label: "Service Review Reminder",
+                  waAt: fmtIst(o.serviceReviewWaSentAt),
+                  waIssue: !o.serviceReviewWaSentAt ? getIssue("service_review_wa") : null,
+                  emailAt: fmtIst(o.serviceReviewEmailSentAt),
+                  emailIssue: !o.serviceReviewEmailSentAt ? getIssue("service_review_email") : null,
+                },
+                {
+                  key: "product_review",
+                  label: "Product Review Reminder",
+                  waAt: fmtIst(o.productReviewWaSentAt),
+                  waIssue: !o.productReviewWaSentAt ? getIssue("product_review_wa") : null,
+                  emailAt: fmtIst(o.productReviewEmailSentAt),
+                  emailIssue: !o.productReviewEmailSentAt ? getIssue("product_review_email") : null,
+                },
+              ];
+              const waSentCount = rows.filter((r) => Boolean(r.waAt || r.waFallbackLabel)).length;
+              const emailSentCount = rows.filter((r) => Boolean(r.emailAt)).length;
+              return (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-4 border-b border-neutral-100 pb-2">
+                    <h2 className="text-sm font-black uppercase text-neutral-900">
+                      Notifications Sent (Email &amp; WhatsApp)
+                    </h2>
+                    <div className="flex items-center gap-2 text-[10px] font-bold">
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        WA: {waSentCount}/{rows.length}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                        Email: {emailSentCount}/{rows.length}
+                      </span>
+                      <span className="text-[10px] font-semibold text-neutral-400">
+                        IST
+                      </span>
+                    </div>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="text-left text-[11px] uppercase tracking-wider text-neutral-500 border-b border-neutral-100">
+                          <th className="py-2 pr-3 font-bold">Event</th>
+                          <th className="py-2 px-3 font-bold">WhatsApp</th>
+                          <th className="py-2 pl-3 font-bold">Email</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-neutral-100">
+                        {rows.map((row) => {
+                          const waSent = Boolean(row.waAt || row.waFallbackLabel);
+                          const emailSent = Boolean(row.emailAt);
+                          return (
+                            <tr key={row.key}>
+                              <td className="py-2 pr-3 font-semibold text-neutral-800 whitespace-nowrap">
+                                {row.label}
+                              </td>
+                              <td className="py-2 px-3 align-top">
+                                <div className="flex flex-col items-start gap-1">
+                                  <div className="inline-flex items-center gap-1.5 flex-wrap">
+                                    {waSent ? (
+                                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
+                                        <span>Sent</span>
+                                        <span className="font-normal text-emerald-800/80">
+                                          {row.waAt || row.waFallbackLabel}
+                                        </span>
+                                      </span>
+                                    ) : row.waIssue ? (
+                                      <span
+                                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap ${
+                                          row.waIssue.status === "skipped"
+                                            ? "bg-amber-50 text-amber-700 border-amber-200"
+                                            : "bg-red-50 text-red-700 border-red-200"
+                                        }`}
+                                        title={row.waIssue.reason}
+                                      >
+                                        {row.waIssue.status === "skipped" ? "Skipped" : "Failed"}
+                                      </span>
+                                    ) : row.waUntracked ? (
+                                      <span
+                                        className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200 cursor-help whitespace-nowrap"
+                                        title="Order placed before confirmation notification tracking was enabled"
+                                      >
+                                        Not Tracked (Old Order)
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-neutral-100 text-neutral-500 border border-neutral-200 whitespace-nowrap">
+                                        Not Sent
+                                      </span>
+                                    )}
+                                    {row.waExtraBadge && (
+                                      <span
+                                        className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase border whitespace-nowrap ${row.waExtraBadge.className}`}
+                                      >
+                                        {row.waExtraBadge.label}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {!waSent && row.waIssue?.reason && (
+                                    <span
+                                      className={`text-[10px] leading-snug max-w-[220px] break-words ${
+                                        row.waIssue.status === "skipped" ? "text-amber-700" : "text-red-600/90"
+                                      }`}
+                                    >
+                                      {row.waIssue.reason}
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-2 pl-3 align-top">
+                                <div className="flex flex-col items-start gap-1">
+                                  {emailSent ? (
+                                    <span
+                                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 whitespace-nowrap"
+                                      title={row.emailNote || undefined}
+                                    >
+                                      <span>Sent</span>
+                                      <span className="font-normal text-blue-800/80">{row.emailAt}</span>
+                                    </span>
+                                  ) : row.emailIssue ? (
+                                    <>
+                                      <span
+                                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap ${
+                                          row.emailIssue.status === "skipped"
+                                            ? "bg-amber-50 text-amber-700 border-amber-200"
+                                            : "bg-red-50 text-red-700 border-red-200"
+                                        }`}
+                                        title={row.emailIssue.reason}
+                                      >
+                                        {row.emailIssue.status === "skipped" ? "Skipped" : "Failed"}
+                                      </span>
+                                      <span
+                                        className={`text-[10px] leading-snug max-w-[220px] break-words ${
+                                          row.emailIssue.status === "skipped" ? "text-amber-700" : "text-red-600/90"
+                                        }`}
+                                      >
+                                        {row.emailIssue.reason}
+                                      </span>
+                                    </>
+                                  ) : row.emailUntracked ? (
+                                    <span
+                                      className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200 cursor-help whitespace-nowrap"
+                                      title="Order placed before confirmation notification tracking was enabled"
+                                    >
+                                      Not Tracked (Old Order)
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-neutral-100 text-neutral-500 border border-neutral-200 whitespace-nowrap">
+                                      Not Sent
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+
           {/* WhatsApp Conversation & Verification Status */}
           <div className="bg-white border border-neutral-200 rounded-lg p-6">
             <div className="flex items-center justify-between gap-2 mb-4 border-b border-neutral-100 pb-2">
@@ -1069,7 +1378,7 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                           isInbound ? "text-emerald-700" : "text-neutral-400"
                         }`}
                       >
-                        {isInbound ? "Customer" : "Admin"} •{" "}
+                        {isInbound ? "Customer" : msg.sender === "system" ? "System (Auto)" : "Admin"} •{" "}
                         {msg.timestamp ? new Date(msg.timestamp).toLocaleString("en-IN") : ""}
                       </div>
                     </div>

@@ -36,7 +36,11 @@ export class BrandController {
       mode === "nav"
         ? await BrandService.getNavBrands(includeInactive)
         : await BrandService.getAllBrands(includeInactive);
-    return ApiResponse.success(brands, "Brands fetched successfully");
+    const response = ApiResponse.success(brands, "Brands fetched successfully");
+    if (mode === "nav") {
+      response.headers.set("Cache-Control", "no-store, max-age=0");
+    }
+    return response;
   }
 
   static async getPageSeo(req: NextRequest) {

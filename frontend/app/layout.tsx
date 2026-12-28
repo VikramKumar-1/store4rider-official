@@ -160,6 +160,12 @@ export default async function RootLayout({
         <link rel="apple-touch-icon" href="/favicon.png" />
         <link rel="ard" href="/ard.json" type="application/json" />
         <script
+          dangerouslySetInnerHTML={{
+            __html:
+              "(function(){var d=document.documentElement;var y0=window.scrollY||window.pageYOffset||0;var s=y0>16;d.dataset.navScrolled=s?'1':'0';function u(){var y=window.scrollY||window.pageYOffset||0;var n=s?y>8:y>16;if(n!==s){s=n;d.dataset.navScrolled=n?'1':'0';}}window.addEventListener('scroll',u,{passive:true});window.addEventListener('pageshow',u,{passive:true});})();",
+          }}
+        />
+        <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteSchema) }}
         />

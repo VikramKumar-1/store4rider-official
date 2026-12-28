@@ -818,7 +818,11 @@ export function AdminLogisticsDashboard() {
                             {order.whatsappVerificationStatus === "sent" && (
                               <span
                                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-teal-50 text-teal-700 border border-teal-200 whitespace-nowrap"
-                                title="WhatsApp order confirmation message sent to customer"
+                                title={
+                                  order.confirmedWaSentAt
+                                    ? `WhatsApp order confirmation sent on ${new Date(order.confirmedWaSentAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST`
+                                    : "WhatsApp order confirmation message sent to customer"
+                                }
                               >
                                 <MessageCircle className="w-3 h-3 text-teal-600 shrink-0" />
                                 <span>WhatsApp Confirm Your Order Message Sent</span>

@@ -1,6 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { DEFAULT_NAV_ITEMS, NAV_SUBMENU_SECTIONS } from "../nav.constants";
-import { resolveStorefrontNavItems } from "../navOverlay.utils";
+import {
+  resolveStorefrontNavItems,
+  inferMenuNavSectionFromParent,
+  isLegacyOrSuppressedNavCategory,
+} from "../navOverlay.utils";
 import { generateNavItems } from "../../../utils/navigation.utils";
 import { isLegacyNonMenuCategory } from "@/core/utils/navCategories";
 
@@ -722,6 +726,194 @@ describe("Navbar & Submenu Navigation Integrity Suite", () => {
       expect(accText).toContain("motorcycle-stand");
       expect(gadText).toContain("action-cameras");
       expect(helmetsText).not.toContain("helmet-cleaners");
+    });
+  });
+
+  describe("resolveStorefrontNavItems — Admin navbarConfig Slot Overlay", () => {
+    it("returns the exact default order when navbarConfig is omitted or empty", () => {
+      const base = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, undefined, []);
+      const withEmpty = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, undefined, [], { items: [] });
+
+      expect(withEmpty.map((i) => i.id)).toEqual(base.map((i) => i.id));
+    });
+
+    it("hides any default slot including shop-by-brand and guides when isVisible is false", () => {
+      const resolved = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, undefined, [], {
+        items: [
+          { id: "shop-by-brand", isVisible: false, sortOrder: 8 },
+          { id: "guides", isVisible: false, sortOrder: 9 },
+          { id: "exhausts", isVisible: false, sortOrder: 6 },
+        ],
+      });
+
+      const ids = resolved.map((i) => i.id);
+      expect(ids).not.toContain("shop-by-brand");
+      expect(ids).not.toContain("guides");
+      expect(ids).not.toContain("exhausts");
+      expect(ids).toContain("helmets");
+    });
+
+    it("reorders slots numerically with stable tie-breaking and keeps unconfigured default slots intact", () => {
+      const resolved = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, undefined, [], {
+        items: [
+          { id: "gadgets", isVisible: true, sortOrder: 1 },
+          { id: "helmets", isVisible: true, sortOrder: 2 },
+          { id: "guides", isVisible: true, sortOrder: 0 },
+        ],
+      });
+
+      expect(resolved[0].id).toBe("guides");
+      expect(resolved[1].id).toBe("gadgets");
+      expect(resolved[2].id).toBe("helmets");
+      expect(resolved.length).toBe(DEFAULT_NAV_ITEMS.length);
+    });
+
+    it("adds custom existing-DB category slots with submenu show/hide, ordering, and safe URL enforcement", () => {
+      const dbCategories = [
+        // Legacy category with includeInMenu: false MUST still show when explicitly added as a custom slot
+        { _id: "c_women", name: "Riding Gear For Women", slug: "riding-gear-for-women", includeInMenu: false },
+        // Soft-deleted category MUST be hidden from custom slot & submenu
+        { _id: "c_del", name: "Old Deleted Cat", slug: "old-deleted-cat", isDeleted: true },
+      ];
+
+      const resolved = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, undefined, dbCategories as any, {
+        items: [
+          {
+            id: "custom-women-gear",
+            isCustom: true,
+            isVisible: true,
+            sortOrder: 3,
+            label: "Women Gear",
+            href: "/riding-gear-for-women",
+            categorySlug: "riding-gear-for-women",
+            megaMenuGroups: [
+              {
+                group: "Essentials",
+                isVisible: true,
+                sortOrder: 2,
+                items: [
+                  { label: "Second Item", href: "/riding-gear/riding-jackets", isVisible: true, sortOrder: 2 },
+                  { label: "First Item", href: "/riding-gear/riding-gloves", isVisible: true, sortOrder: 1, badge: "NEW", badgeColor: "bg-emerald-600" },
+                  { label: "Hidden Link", href: "/sale", isVisible: false, sortOrder: 3 },
+                  { label: "Deleted Link", href: "/old-deleted-cat", categorySlug: "old-deleted-cat", isVisible: true, sortOrder: 4 },
+                  { label: "Unsafe Link", href: "javascript:alert(1)", isVisible: true, sortOrder: 5 },
+                  { label: "Proto Link", href: "//evil.com/path", isVisible: true, sortOrder: 6 },
+                ],
+              },
+              {
+                group: "Hidden Group",
+                isVisible: false,
+                sortOrder: 1,
+                items: [{ label: "Hidden Group Item", href: "/sale", isVisible: true, sortOrder: 1 }],
+              },
+            ],
+          },
+          {
+            id: "custom-deleted",
+            isCustom: true,
+            isVisible: true,
+            sortOrder: 4,
+            label: "Deleted Top Slot",
+            href: "/old-deleted-cat",
+            categorySlug: "old-deleted-cat",
+          },
+          {
+            id: "custom-unsafe",
+            isCustom: true,
+            isVisible: true,
+            sortOrder: 5,
+            label: "Bad External",
+            href: "https://evil.example",
+          },
+          {
+            id: "helmets",
+            isCustom: true,
+            isVisible: true,
+            sortOrder: 1,
+            label: "Shadow Default",
+            href: "/shadow",
+          },
+        ],
+      });
+
+      const women = resolved.find((i) => i.id === "custom-women-gear");
+      expect(women).toBeDefined();
+      expect(women?.isCustom).toBe(true);
+      expect(women?.hasDropdown).toBe(true);
+      expect(women?.megaMenuItems).toHaveLength(1);
+      expect(women?.megaMenuItems?.[0].group).toBe("Essentials");
+      expect(women?.megaMenuItems?.[0].items.map((x) => x.label)).toEqual(["First Item", "Second Item"]);
+      expect(women?.megaMenuItems?.[0].items[0].badge).toBe("NEW");
+
+      expect(resolved.find((i) => i.id === "custom-deleted")).toBeUndefined();
+      expect(resolved.find((i) => i.id === "custom-unsafe")).toBeUndefined();
+      // Must NOT shadow built-in "helmets"
+      expect(resolved.find((i) => i.id === "helmets")?.label).toBe("Helmets");
+    });
+
+    it("keeps a custom slot as a direct link (hasDropdown: false) when all submenu items are hidden", () => {
+      const resolved = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, undefined, [], {
+        items: [
+          {
+            id: "custom-offers",
+            isCustom: true,
+            isVisible: true,
+            sortOrder: 10,
+            label: "Offers",
+            href: "/sale",
+            megaMenuGroups: [
+              {
+                group: "Deals",
+                isVisible: true,
+                items: [{ label: "Hidden Deal", href: "/sale", isVisible: false }],
+              },
+            ],
+          },
+        ],
+      });
+
+      const offers = resolved.find((i) => i.id === "custom-offers");
+      expect(offers).toBeDefined();
+      expect(offers?.hasDropdown).toBe(false);
+      expect(offers?.megaMenuItems).toBeUndefined();
+    });
+
+    it("infers canonical menuNavSection for legacy child categories like LS2 FF800 so explicit In Menu works end-to-end", () => {
+      const dbCategories = [
+        { _id: "h1", name: "Motorcycle Helmets", slug: "motorcycle-helmets", includeInMenu: true },
+        { _id: "ff1", name: "Full Face Helmets", slug: "full-face-helmets", parentId: "h1", includeInMenu: true },
+        {
+          _id: "ls2_ff800",
+          name: "LS2 FF800 Storm II Helmets (Touring Range)",
+          slug: "ls2-ff800-storm-ii-helmets-touring-range",
+          parentId: "ff1",
+          includeInMenu: true,
+          menuNavSection: "",
+        },
+      ];
+
+      expect(isLegacyOrSuppressedNavCategory("ls2-ff800-storm-ii-helmets-touring-range")).toBe(true);
+      const inferred = inferMenuNavSectionFromParent(dbCategories[2], dbCategories, DEFAULT_NAV_ITEMS);
+      expect(inferred).toBe("helmets:Types");
+
+      // Without explicit menuNavSection, legacy slug stays blocked
+      const withoutSection = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, [], dbCategories as any);
+      const typesWithout = withoutSection
+        .find((i) => i.id === "helmets")
+        ?.megaMenuItems?.find((g) => g.group === "Types")?.items || [];
+      expect(typesWithout.some((x) => x.href.includes("ls2-ff800-storm-ii-helmets-touring-range"))).toBe(false);
+
+      // Once AdminCategories assigns inferred menuNavSection, it appears cleanly under Helmets -> Types
+      const withSectionCats = [
+        dbCategories[0],
+        dbCategories[1],
+        { ...dbCategories[2], menuNavSection: inferred },
+      ];
+      const withSection = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, [], withSectionCats as any);
+      const typesWith = withSection
+        .find((i) => i.id === "helmets")
+        ?.megaMenuItems?.find((g) => g.group === "Types")?.items || [];
+      expect(typesWith.some((x) => x.href.includes("ls2-ff800-storm-ii-helmets-touring-range"))).toBe(true);
     });
   });
 });

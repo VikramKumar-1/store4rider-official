@@ -123,6 +123,9 @@ export function useAdminLiveStream() {
                 if (data.payload?.orderId) {
                   queryClient.invalidateQueries({ queryKey: ["admin-order", String(data.payload.orderId)] });
                 }
+                if (data.payload?.orderNumber) {
+                  queryClient.invalidateQueries({ queryKey: ["admin-order", String(data.payload.orderNumber)] });
+                }
                 queryClient.invalidateQueries({ queryKey: ["admin", "recent-orders"] });
                 queryClient.invalidateQueries({ queryKey: ["admin", "logistics-stats"] });
                 queryClient.invalidateQueries({ queryKey: ["admin", "stats"] });

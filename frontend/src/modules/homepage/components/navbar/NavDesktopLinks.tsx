@@ -25,7 +25,7 @@ interface NavDesktopLinksProps {
  * and high-performance mega menu dropdowns.
  * Rendered only on lg+ screens (hidden on mobile).
  */
-export const NavDesktopLinks: React.FC<NavDesktopLinksProps> = ({
+export const NavDesktopLinks: React.FC<NavDesktopLinksProps> = React.memo(({
   items,
   isLight,
   isDarkSolid = false,
@@ -60,6 +60,8 @@ export const NavDesktopLinks: React.FC<NavDesktopLinksProps> = ({
 
   useEffect(() => cancelPrefetch, [cancelPrefetch]);
 
+  const isCompact = items.length >= 10;
+
   return (
     <div
       className="hidden lg:flex flex-1 items-center justify-center px-0.5 xl:px-1 pointer-events-auto whitespace-nowrap static min-w-0"
@@ -69,12 +71,16 @@ export const NavDesktopLinks: React.FC<NavDesktopLinksProps> = ({
       }}
     >
       <div
-        className={`relative flex items-center gap-0 xl:gap-0.5 2xl:gap-1 transition-all duration-300 ${
+        className={`relative flex items-center rounded-full border ${
+          isCompact
+            ? "gap-0 xl:gap-0.5 2xl:gap-0.5 px-1 lg:px-1 xl:px-1.5 py-0.5 xl:py-1"
+            : "gap-0 xl:gap-0.5 2xl:gap-1 px-1 lg:px-1.5 xl:px-2 py-0.5 xl:py-1"
+        } ${
           isDarkSolid
-            ? ""
+            ? "border-transparent bg-transparent shadow-none"
             : isLight
-            ? ""
-            : "bg-black/45 backdrop-blur-md border border-white/20 shadow-[0_8px_30px_rgba(0,0,0,0.3)] rounded-full px-1 lg:px-1.5 xl:px-2 py-0.5 xl:py-1 ring-1 ring-white/10"
+            ? "border-transparent bg-transparent shadow-none"
+            : "s4r-hero-pill bg-black/50 backdrop-blur-md border-white/20 shadow-[0_8px_28px_rgba(0,0,0,0.28)]"
         }`}
       >
         {items.map((item) => {
@@ -92,33 +98,38 @@ export const NavDesktopLinks: React.FC<NavDesktopLinksProps> = ({
               <Link
                 href={item.href}
                 prefetch={false}
+                data-hovered={isHovered ? "true" : undefined}
                 onMouseEnter={() => schedulePrefetch(item.href)}
                 onMouseLeave={cancelPrefetch}
-                className={`relative flex items-center gap-0.5 text-[9px] lg:text-[9px] xl:text-[10px] 2xl:text-[11px] font-sans font-semibold xl:font-bold leading-none tracking-tight xl:tracking-normal 2xl:tracking-wide uppercase px-1.5 lg:px-1.5 xl:px-2.5 py-1.5 rounded-md transition-all duration-150 z-10 cursor-pointer select-none active:scale-95 antialiased ${
+                className={`relative flex items-center gap-0.5 font-sans font-semibold xl:font-bold leading-none uppercase py-1.5 rounded-full transition-[color,background-color,transform] duration-200 ease-out z-10 cursor-pointer select-none active:scale-95 antialiased after:content-[''] after:absolute after:bottom-0.5 after:left-2.5 after:right-2.5 after:h-[2px] after:rounded-full after:origin-center after:transition-transform after:duration-200 after:ease-out ${
+                  isCompact
+                    ? "text-[9px] lg:text-[9px] xl:text-[10px] 2xl:text-[10.5px] tracking-tight xl:tracking-normal 2xl:tracking-normal px-1.5 lg:px-1.5 xl:px-2 2xl:px-2.5"
+                    : "text-[9px] lg:text-[9px] xl:text-[10px] 2xl:text-[11px] tracking-tight xl:tracking-normal 2xl:tracking-wide px-1.5 lg:px-1.5 xl:px-2.5"
+                } ${
                   isDarkSolid
                     ? isHovered
-                      ? "text-white bg-white/20 shadow-xs"
-                      : "text-white/90 hover:text-white hover:bg-white/10"
+                      ? "text-white bg-white/15 after:bg-banner after:scale-x-100"
+                      : "text-white/90 hover:text-white hover:bg-white/10 after:bg-banner after:scale-x-0"
                     : isLight
                     ? isHovered
-                      ? "text-neutral-950 bg-neutral-900/[0.08]"
-                      : "text-neutral-700 hover:text-neutral-950 hover:bg-neutral-900/[0.05]"
+                      ? "text-neutral-950 bg-neutral-900/[0.06] after:bg-brand after:scale-x-100"
+                      : "text-neutral-700 hover:text-neutral-950 hover:bg-neutral-900/[0.04] after:bg-brand after:scale-x-0"
                     : isHovered
-                      ? "text-white bg-white/20 shadow-xs"
-                      : "text-white/90 hover:text-white hover:bg-white/10"
+                      ? "s4r-hero-link text-white bg-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] after:bg-banner after:scale-x-0"
+                      : "s4r-hero-link text-white/90 hover:text-white hover:bg-white/15 after:scale-x-0"
                 }`}
               >
                 <span>{item.label}</span>
                 {item.hasDropdown && (
                   <ChevronDownIcon
-                    className={`hidden 2xl:inline-block w-2.5 h-2.5 transition-transform duration-200 stroke-[2] pointer-events-none ${
+                    className={`hidden 2xl:inline-block w-2.5 h-2.5 stroke-[2.25] pointer-events-none ${
                       isMenuOpen
-                        ? `rotate-180 ${isDarkSolid ? "text-white" : isLight ? "text-neutral-950" : "text-white"}`
+                        ? `rotate-180 ${isDarkSolid ? "text-white" : isLight ? "text-neutral-950" : "s4r-hero-chevron text-white"}`
                         : isDarkSolid
-                        ? "text-white/70 group-hover:text-white"
+                        ? "text-white/70 group-hover:text-white transition-transform duration-200"
                         : isLight
-                        ? "text-neutral-400 group-hover:text-neutral-700"
-                        : "text-white/70 group-hover:text-white"
+                        ? "text-neutral-400 group-hover:text-neutral-700 transition-transform duration-200"
+                        : "s4r-hero-chevron text-white/70 group-hover:text-white"
                     }`}
                   />
                 )}
@@ -128,6 +139,7 @@ export const NavDesktopLinks: React.FC<NavDesktopLinksProps> = ({
               {item.hasDropdown && (item.megaMenuItems || item.megaMenuFeatured) && isMenuOpen && (() => {
                 const isMenuSyncing =
                   item.id !== "guides" &&
+                  !item.isCustom &&
                   (item.id === "shop-by-brand"
                     ? (isBrandsSyncing ?? isNavSyncing)
                     : (isCategoriesSyncing ?? isNavSyncing));
@@ -204,7 +216,7 @@ export const NavDesktopLinks: React.FC<NavDesktopLinksProps> = ({
                     onMouseLeave={onNavLeave}
                   >
                     <div
-                      className={`${widthClass} max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-[0_25px_50px_-12px_rgba(0,0,0,0.22)] border border-neutral-200 overflow-hidden ring-1 ring-black/5 animate-mega-menu flex flex-col`}
+                      className={`${widthClass} max-w-[calc(100vw-2rem)] bg-white rounded-[20px] shadow-[0_24px_48px_-12px_rgba(15,23,42,0.18),0_0_0_1px_rgba(15,23,42,0.06)] overflow-hidden animate-mega-menu flex flex-col`}
                     >
                       <div className={`flex ${item.megaMenuFeatured ? "flex-row" : "flex-col"} max-h-[min(560px,calc(100vh-125px))] overflow-y-auto overscroll-contain scrollbar-thin`}>
                         {/* Left Side: Links */}
@@ -256,10 +268,10 @@ export const NavDesktopLinks: React.FC<NavDesktopLinksProps> = ({
                                           onMouseLeave={cancelPrefetch}
                                           className={`cursor-pointer ${
                                             !shouldShowHeader
-                                              ? "text-[13px] font-medium text-neutral-700 hover:text-brand hover:bg-neutral-50 rounded-xl px-3 py-2 transition-colors duration-150 flex items-start gap-2 group w-full"
+                                              ? "text-[13px] font-medium text-neutral-700 hover:text-brand hover:bg-neutral-100/80 rounded-xl px-3 py-2 transition-colors duration-150 ease-out flex items-start gap-2 group w-full"
                                               : isDense
-                                              ? "text-[12px] xl:text-[12.5px] font-medium text-neutral-600 hover:text-neutral-950 hover:bg-neutral-50 rounded-lg px-2 py-1 transition-colors duration-150 flex items-start gap-2 group w-full"
-                                              : "text-[13px] font-medium text-neutral-600 hover:text-neutral-950 hover:bg-neutral-50 rounded-xl px-2 py-1.5 transition-colors duration-150 flex items-start gap-2.5 group w-full"
+                                              ? "text-[12px] xl:text-[12.5px] font-medium text-neutral-600 hover:text-neutral-950 hover:bg-neutral-100/80 rounded-lg px-2 py-1 transition-colors duration-150 ease-out flex items-start gap-2 group w-full"
+                                              : "text-[13px] font-medium text-neutral-600 hover:text-neutral-950 hover:bg-neutral-100/80 rounded-xl px-2 py-1.5 transition-colors duration-150 ease-out flex items-start gap-2.5 group w-full"
                                           }`}
                                         >
                                           {link.logoUrl ? (
@@ -285,7 +297,7 @@ export const NavDesktopLinks: React.FC<NavDesktopLinksProps> = ({
                                               />
                                             </div>
                                           ) : null}
-                                          <span className="group-hover:translate-x-1 transition-transform duration-150 flex-1 min-w-0 break-words whitespace-normal leading-snug flex items-center gap-1.5">
+                                          <span className="group-hover:translate-x-0.5 transition-transform duration-150 ease-out flex-1 min-w-0 break-words whitespace-normal leading-snug flex items-center gap-1.5">
                                             <span>{link.label}</span>
                                             {link.badge && (
                                               <span className={`inline-flex items-center text-[8.5px] font-medium px-1.5 py-0.5 rounded-full uppercase tracking-wide text-white shadow-2xs leading-none shrink-0 ${link.badgeColor || "bg-brand"}`}>
@@ -331,7 +343,7 @@ export const NavDesktopLinks: React.FC<NavDesktopLinksProps> = ({
                                   <Link 
                                     key={fIdx} 
                                     href={feat.href}
-                                    className="group flex flex-col gap-2 p-2 bg-white rounded-xl shadow-sm border border-neutral-100 hover:shadow-md hover:border-neutral-200 transition-all duration-200 cursor-pointer"
+                                    className="group flex flex-col gap-2 p-2 bg-white rounded-xl shadow-sm border border-neutral-100 hover:shadow-md hover:border-neutral-200 transition-[border-color,box-shadow,transform] duration-200 ease-out cursor-pointer"
                                   >
                                     <div className="relative w-full aspect-square bg-neutral-100 rounded-lg overflow-hidden flex items-center justify-center">
                                       {feat.imageUrl ? (
@@ -387,4 +399,6 @@ export const NavDesktopLinks: React.FC<NavDesktopLinksProps> = ({
       </div>
     </div>
   );
-};
+});
+
+NavDesktopLinks.displayName = "NavDesktopLinks";

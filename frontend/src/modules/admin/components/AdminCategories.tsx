@@ -27,7 +27,11 @@ import {
   getUnmappedLegacyCategories,
   IStoreCategoryNode,
 } from "@/core/utils/navCategories";
-import { NAV_SUBMENU_SECTIONS } from "@/modules/homepage/components/navbar/nav.constants";
+import { DEFAULT_NAV_ITEMS, NAV_SUBMENU_SECTIONS } from "@/modules/homepage/components/navbar/nav.constants";
+import {
+  inferMenuNavSectionFromParent,
+  isLegacyOrSuppressedNavCategory,
+} from "@/modules/homepage/components/navbar/navOverlay.utils";
 
 const categoryFormSchema = z.object({
   name: z.string().min(2, "Name must be at least 2 characters"),
@@ -115,26 +119,57 @@ export const AdminCategories = () => {
   const [isTogglingMenuId, setIsTogglingMenuId] = useState<string | null>(null);
   const [categoryToDelete, setCategoryToDelete] = useState<any | null>(null);
 
+  const needsExplicitNavSection = (cat: any): boolean => {
+    if (!cat || cat.isTemplate) return false;
+    return (
+      isLegacyOrSuppressedNavCategory(cat.slug) &&
+      !String(cat.menuNavSection || "").trim()
+    );
+  };
+
   const handleToggleIncludeInMenu = async (cat: any) => {
     const catId = cat._id ? String(cat._id) : cat.id ? String(cat.id) : cat.slug;
     if (!catId) return;
 
     const currentVisible = isAdminCategoryMenuVisible(cat);
-    const nextState = !currentVisible;
+    const missingSection = currentVisible && needsExplicitNavSection(cat);
+    // If legacy category is enabled in DB but missing menuNavSection, clicking fixes placement instead of hiding
+    const nextState = missingSection ? true : !currentVisible;
+
+    const updatePayload: Partial<any> = {
+      name: cat.name,
+      slug: cat.slug,
+      includeInMenu: nextState,
+    };
+
+    let assignedSectionLabel = "";
+    if (nextState && needsExplicitNavSection(cat)) {
+      const inferredSection = inferMenuNavSectionFromParent(
+        cat,
+        allCatalogCategories,
+        DEFAULT_NAV_ITEMS
+      );
+      if (!inferredSection) {
+        toast.info("Please select a Target Submenu Section so this category can appear in the navbar.");
+        openModal({ ...cat, includeInMenu: true });
+        return;
+      }
+      updatePayload.menuNavSection = inferredSection;
+      const option = NAV_SUBMENU_SECTIONS.find((s) => s.value === inferredSection);
+      assignedSectionLabel = option?.label || inferredSection.replace(":", " → ");
+    }
 
     setIsTogglingMenuId(catId);
     try {
       await updateCategory.mutateAsync({
         id: catId,
-        data: {
-          name: cat.name,
-          slug: cat.slug,
-          includeInMenu: nextState,
-        },
+        data: updatePayload,
       });
       toast.success(
         nextState
-          ? `"${cat.name}" is now included in the Storefront Menu!`
+          ? assignedSectionLabel
+            ? `"${cat.name}" is now in the Storefront Menu (${assignedSectionLabel})!`
+            : `"${cat.name}" is now included in the Storefront Menu!`
           : `"${cat.name}" is now hidden from the Storefront Menu.`
       );
     } catch (err: any) {
@@ -773,6 +808,27 @@ export const AdminCategories = () => {
       faqs: sanitizedFaqs,
       specDefinitions: specDefinitions.filter((s) => s.label.trim() && s.key.trim()),
     };
+
+    if (
+      payload.includeInMenu === true &&
+      !(editingCategory as any)?.isTemplate &&
+      !String(payload.menuNavSection || "").trim()
+    ) {
+      const effectiveSlug = String(payload.slug || editingCategory?.slug || slugify(payload.name || "")).trim();
+      if (isLegacyOrSuppressedNavCategory(effectiveSlug)) {
+        const inferredSection = inferMenuNavSectionFromParent(
+          { ...editingCategory, ...payload, slug: effectiveSlug },
+          allCatalogCategories,
+          DEFAULT_NAV_ITEMS
+        );
+        if (inferredSection) {
+          payload.menuNavSection = inferredSection;
+        } else {
+          toast.error("Please select a Target Submenu Section so this legacy category can appear in the storefront navbar.");
+          return;
+        }
+      }
+    }
     if (editingCategory) {
       if (!payload.parentId || payload.parentId === "null") {
         payload.parentId = "";
@@ -1028,6 +1084,7 @@ export const AdminCategories = () => {
           <div className="hidden sm:block sm:col-span-3 lg:col-span-2">
             {(() => {
               const isMenuVisible = isAdminCategoryMenuVisible(category as any);
+              const missingSection = isMenuVisible && needsExplicitNavSection(category);
               const catKey = String(category._id || (category as any).id || category.slug);
               const isToggling = isTogglingMenuId === catKey;
 
@@ -1040,12 +1097,16 @@ export const AdminCategories = () => {
                   }}
                   disabled={isToggling}
                   className={`inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full border transition-all cursor-pointer ${
-                    isMenuVisible
+                    missingSection
+                      ? "text-amber-800 bg-amber-50 border-amber-300 hover:bg-amber-100"
+                      : isMenuVisible
                       ? "text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100"
                       : "text-slate-500 bg-slate-100 border-slate-200 hover:bg-slate-200"
                   }`}
                   title={
-                    isMenuVisible
+                    missingSection
+                      ? "Enabled in DB, but missing Target Submenu Section — click to auto-place in navbar."
+                      : isMenuVisible
                       ? "Currently in Storefront Menu. Click to Hide."
                       : "Currently Hidden from Storefront Menu. Click to Include in Menu."
                   }
@@ -1054,13 +1115,21 @@ export const AdminCategories = () => {
                     className={`w-1.5 h-1.5 rounded-full ${
                       isToggling
                         ? "bg-amber-500 animate-ping"
+                        : missingSection
+                        ? "bg-amber-500"
                         : isMenuVisible
                         ? "bg-emerald-500"
                         : "bg-slate-400"
                     }`}
                   />
                   <span>
-                    {isToggling ? "Updating..." : isMenuVisible ? "In Menu" : "Hidden"}
+                    {isToggling
+                      ? "Updating..."
+                      : missingSection
+                      ? "Needs Section"
+                      : isMenuVisible
+                      ? "In Menu"
+                      : "Hidden"}
                   </span>
                 </button>
               );

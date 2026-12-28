@@ -14,6 +14,8 @@ import { ShippingProviderFactory } from "../../core/shipping/ShippingProviderFac
 import { CreateShipmentInput } from "../../core/shipping/ShippingProvider";
 import { logger } from "../../core/utils/logger";
 import {
+  clearOrderNotificationIssue,
+  recordOrderNotificationIssue,
   sendOrderShippedWhatsApp,
   sendOrderShippedWhatsAppOnce,
   sendOrderReachedDestinationHubWhatsApp,
@@ -2808,6 +2810,35 @@ export class ShipmentService {
             { _id: shipmentIdStr },
             { $unset: { destinationHubWaSentAt: 1 } }
           ).exec();
+          void recordOrderNotificationIssue(
+            String(order?._id || order?.id || shipment.orderId || ""),
+            "destination_hub_wa",
+            "failed",
+            res.reason || "Destination hub WhatsApp failed",
+            String(order?.orderNumber || "")
+          );
+        } else if (!res.sent && res.skipped && res.reason) {
+          void recordOrderNotificationIssue(
+            String(order?._id || order?.id || shipment.orderId || ""),
+            "destination_hub_wa",
+            "skipped",
+            res.reason,
+            String(order?.orderNumber || "")
+          );
+        } else if (res.sent) {
+          void clearOrderNotificationIssue(
+            String(order?._id || order?.id || shipment.orderId || ""),
+            "destination_hub_wa"
+          );
+          try {
+            const { adminEventHub } = await import("../../core/events/adminEventHub");
+            adminEventHub.publish("SHIPMENT_UPDATED", {
+              orderId: String(order?._id || order?.id || shipment.orderId || ""),
+              orderNumber: String(order?.orderNumber || ""),
+              shipmentId: shipmentIdStr,
+              status: shipment.status,
+            });
+          } catch {}
         }
       }
     }
@@ -2840,8 +2871,21 @@ export class ShipmentService {
             trackingUrl: shipment.trackingUrl,
           });
           try {
-            await addEmailJob(emailTarget, EmailSubjects.destinationHubReached(orderNumber, resolvedCity), html);
-          } catch (sendErr) {
+            await addEmailJob(emailTarget, EmailSubjects.destinationHubReached(orderNumber, resolvedCity), html, undefined, { throwOnFallbackError: true });
+            void clearOrderNotificationIssue(
+              String(order?._id || order?.id || shipment.orderId || ""),
+              "destination_hub_email"
+            );
+            try {
+              const { adminEventHub } = await import("../../core/events/adminEventHub");
+              adminEventHub.publish("SHIPMENT_UPDATED", {
+                orderId: String(order?._id || order?.id || shipment.orderId || ""),
+                orderNumber,
+                shipmentId: shipmentIdStr,
+                status: shipment.status,
+              });
+            } catch {}
+          } catch (sendErr: any) {
             if (claimedEmail) {
               shipment.destinationHubEmailSentAt = undefined;
               await ShipmentModel.updateOne(
@@ -2849,6 +2893,13 @@ export class ShipmentService {
                 { $unset: { destinationHubEmailSentAt: 1 } }
               ).exec();
             }
+            void recordOrderNotificationIssue(
+              String(order?._id || order?.id || shipment.orderId || ""),
+              "destination_hub_email",
+              "failed",
+              sendErr?.message || "Destination hub email failed",
+              orderNumber
+            );
             throw sendErr;
           }
         }

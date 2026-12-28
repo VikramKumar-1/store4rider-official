@@ -35,7 +35,7 @@ const CategoryCard: React.FC<{ data: CategoryCardData; className?: string }> = (
         fill
         fetchPriority="low"
         decoding="async"
-        className="object-cover object-center scale-100 group-hover:scale-105 group-hover:opacity-90 transition-all duration-700 ease-in-out"
+        className="object-cover object-center scale-100 group-hover:scale-105 transition-transform duration-500 ease-out"
         sizes="(max-width: 768px) 100vw, 50vw"
       />
       {/* Subtle overlay */}
@@ -43,7 +43,7 @@ const CategoryCard: React.FC<{ data: CategoryCardData; className?: string }> = (
 
       {/* Glassmorphism Title Badge */}
       <div className="absolute bottom-2 left-2 md:bottom-5 md:left-5 right-2 md:right-auto flex items-center justify-start pointer-events-none">
-        <div className="bg-neutral-900/40 backdrop-blur-md border border-white/30 shadow-lg rounded-md md:rounded-xl px-2 py-1 md:px-5 md:py-2.5 flex items-center gap-1.5 md:gap-3 group-hover:bg-neutral-900/60 group-hover:border-white/50 transition-all duration-300">
+        <div className="bg-neutral-900/65 border border-white/25 shadow-lg rounded-md md:rounded-xl px-2 py-1 md:px-5 md:py-2.5 flex items-center gap-1.5 md:gap-3 group-hover:bg-neutral-900/80 group-hover:border-white/45 transition-colors duration-200 ease-out">
           <h3 className="font-sans font-bold text-[9px] min-[375px]:text-[10px] sm:text-xs md:text-sm lg:text-base text-white tracking-[0.08em] uppercase drop-shadow-md">
             {data.title}
           </h3>

@@ -61,6 +61,8 @@ export interface IShipment {
   idempotencyKey?: string;
   podReference?: string;
   invoiceUrl?: string;
+  destinationHubWaSentAt?: string | Date;
+  destinationHubEmailSentAt?: string | Date;
   createdAt?: string | Date;
   updatedAt?: string | Date;
 }

@@ -50,7 +50,8 @@ async function sendDirectFallback(
   subject: string,
   html: string,
   attachments?: QueuedAttachment[],
-  reason?: string
+  reason?: string,
+  throwOnError?: boolean
 ): Promise<void> {
   if (reason) {
     logger.warn(`[EmailQueue] ${reason} Falling back to direct AWS SES delivery for ${to}...`);
@@ -60,6 +61,9 @@ async function sendDirectFallback(
     logger.info(`[EmailQueue] Direct fallback delivery succeeded for ${to}`);
   } catch (fallbackErr: any) {
     logger.error(`[EmailQueue] Direct SES fallback failed for ${to}:`, fallbackErr);
+    if (throwOnError) {
+      throw fallbackErr;
+    }
   }
 }
 
@@ -75,7 +79,7 @@ export async function addEmailJob(
   subject: string,
   html: string,
   attachments?: QueuedAttachment[],
-  options?: { directSync?: boolean }
+  options?: { directSync?: boolean; throwOnFallbackError?: boolean }
 ) {
   // If direct sync requested, bypass queue immediately
   if (options?.directSync) {
@@ -98,7 +102,8 @@ export async function addEmailJob(
         subject,
         html,
         attachments,
-        `Redis not ready (status: ${client?.status || "unknown"}).`
+        `Redis not ready (status: ${client?.status || "unknown"}).`,
+        options?.throwOnFallbackError
       );
       return;
     }
@@ -118,7 +123,8 @@ export async function addEmailJob(
         subject,
         html,
         attachments,
-        "No BullMQ worker process active."
+        "No BullMQ worker process active.",
+        options?.throwOnFallbackError
       );
       return;
     }
@@ -149,7 +155,8 @@ export async function addEmailJob(
       subject,
       html,
       attachments,
-      `Redis/Queue failed (${queueErr?.message || "Unavailable"}).`
+      `Redis/Queue failed (${queueErr?.message || "Unavailable"}).`,
+      options?.throwOnFallbackError
     );
   }
 }

@@ -789,7 +789,7 @@ export class AdminService {
         .sort(tableSort)
         .skip(skip)
         .limit(limit)
-        .select("orderNumber createdAt deliveredAt status shippingAddress paymentMethod pricing items whatsappVerificationStatus edgistify userId guestEmail")
+        .select("orderNumber createdAt deliveredAt status shippingAddress paymentMethod pricing items whatsappVerificationStatus confirmedWaSentAt confirmedEmailSentAt edgistify userId guestEmail")
         .populate("userId", "email")
         .lean()
         .exec(),
@@ -958,6 +958,8 @@ export class AdminService {
         },
         orderStatus: order.status,
         whatsappVerificationStatus: (order as any).whatsappVerificationStatus || undefined,
+        confirmedWaSentAt: (order as any).confirmedWaSentAt || undefined,
+        confirmedEmailSentAt: (order as any).confirmedEmailSentAt || undefined,
         ...(order.edgistify ? { edgistify: order.edgistify } : {}),
         fulfillmentStatus,
         slaBreached,

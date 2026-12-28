@@ -42,7 +42,8 @@ export function useNavCategoryTree(options?: { enabled?: boolean }) {
       return response.data.data;
     },
     enabled: options?.enabled ?? true,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 15 * 1000,
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -65,6 +66,44 @@ export function useCreateCategory() {
   });
 }
 
+function patchCategoryNodeInTree(
+  nodes: ICategoryTree[] | undefined,
+  targetId: string,
+  updated: Partial<ICategory>
+): ICategoryTree[] | undefined {
+  if (!Array.isArray(nodes)) return nodes;
+  const targetClean = String(targetId || "").trim().toLowerCase();
+  const updatedId = updated._id ? String(updated._id).trim().toLowerCase() : "";
+  const updatedSlug = updated.slug ? String(updated.slug).trim().toLowerCase() : "";
+
+  let changed = false;
+  const next = nodes.map((node) => {
+    const nodeId = node._id ? String(node._id).trim().toLowerCase() : "";
+    const nodeSlug = node.slug ? String(node.slug).trim().toLowerCase() : "";
+    const isMatch =
+      (updatedId && nodeId === updatedId) ||
+      (targetClean && (nodeId === targetClean || nodeSlug === targetClean)) ||
+      (updatedSlug && nodeSlug === updatedSlug);
+
+    const nextChildren = patchCategoryNodeInTree(node.children, targetId, updated);
+    if (isMatch) {
+      changed = true;
+      return {
+        ...node,
+        ...updated,
+        children: nextChildren ?? node.children,
+      };
+    }
+    if (nextChildren !== node.children) {
+      changed = true;
+      return { ...node, children: nextChildren };
+    }
+    return node;
+  });
+
+  return changed ? next : nodes;
+}
+
 export function useUpdateCategory() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -72,7 +111,7 @@ export function useUpdateCategory() {
       const response = await apiClient.put<{ success: boolean; data: ICategory }>(`/admin/categories/${id}`, data);
       return response.data.data;
     },
-    onSuccess: (updated, variables) => {
+    onSuccess: async (updated, variables) => {
       toast.success("Category updated successfully");
       const cachedTree = queryClient.getQueryData<ICategoryTree[]>(["categoryTree"]);
       const findPrevSlug = (nodes?: ICategoryTree[]): string | undefined => {
@@ -90,7 +129,20 @@ export function useUpdateCategory() {
         return undefined;
       };
       const previousSlug = findPrevSlug(cachedTree);
-      queryClient.invalidateQueries({ queryKey: ["categoryTree"] });
+
+      // Immediately patch cached trees with the confirmed server response so toggles never flash stale state
+      if (updated) {
+        queryClient.setQueryData<ICategoryTree[] | undefined>(
+          ["categoryTree"],
+          (old) => patchCategoryNodeInTree(old, variables.id, updated)
+        );
+        queryClient.setQueryData<ICategoryTree[] | undefined>(
+          ["categoryTree", "nav"],
+          (old) => patchCategoryNodeInTree(old, variables.id, updated)
+        );
+      }
+
+      await queryClient.invalidateQueries({ queryKey: ["categoryTree"] });
       revalidateStorefrontPaths(
         collectCategoryStorefrontPaths(updated, { tree: cachedTree, previousSlug })
       );

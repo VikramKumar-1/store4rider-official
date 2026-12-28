@@ -52,6 +52,7 @@ export class SettingController {
       guidesMetaDescription: settings.guidesMetaDescription || "",
       guidesMetaKeywords: settings.guidesMetaKeywords || "",
       footerConfig: settings.footerConfig,
+      navbarConfig: settings.navbarConfig,
       policyPages: settings.policyPages || [],
       googleRating: settings.googleLastSyncedAt && typeof settings.googleRating === "number" ? settings.googleRating : 0,
       googleReviewCount: settings.googleLastSyncedAt && settings.googleReviewCount ? settings.googleReviewCount : "",
@@ -66,7 +67,9 @@ export class SettingController {
       fbPixelId: settings.fbPixelId || process.env.NEXT_PUBLIC_FB_PIXEL_ID || "",
       googleSiteVerification: settings.googleSiteVerification || process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION || "",
     };
-    return ApiResponse.success(publicData, "Public settings retrieved successfully");
+    const response = ApiResponse.success(publicData, "Public settings retrieved successfully");
+    response.headers.set("Cache-Control", "no-store, max-age=0");
+    return response;
   }
 
   static async updateSettings(req: any) {

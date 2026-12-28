@@ -245,7 +245,7 @@ describe("HeroSection Component Suite", () => {
 
     // After mount idle delay: only current + next (2 slides total, not 8)
     act(() => {
-      vi.advanceTimersByTime(500);
+      vi.advanceTimersByTime(2600);
     });
     expect(container.querySelectorAll("img[alt^='Hero background:']").length).toBe(2);
     expect(screen.getByAltText("Hero background: SLIDE TITLE 2")).toBeInTheDocument();
