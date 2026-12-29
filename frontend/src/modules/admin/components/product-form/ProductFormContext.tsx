@@ -45,7 +45,14 @@ export interface ProductFormContextType {
   setCategorySlugs: Dispatch<SetStateAction<string[]>>;
   hiddenCategorySlugs: string[];
   setHiddenCategorySlugs: Dispatch<SetStateAction<string[]>>;
+  forcedCategorySlugs?: string[];
+  setForcedCategorySlugs?: Dispatch<SetStateAction<string[]>>;
   updateHiddenCategorySlugs?: (nextSlugs: string[], feedbackText?: string) => Promise<void>;
+  updateForcedCategorySlugs?: (nextSlugs: string[], feedbackText?: string) => Promise<void>;
+  updateCategoryVisibilityOverrides?: (
+    next: { hiddenCategorySlugs?: string[]; forcedCategorySlugs?: string[] },
+    feedbackText?: string
+  ) => Promise<void>;
   isSavingCategoryVisibility?: boolean;
   applyCategoryBlueprint: (catIdOrSlug: string) => void;
   activeBlueprint?: any;

@@ -47,6 +47,7 @@ const productSchema = new Schema<IProduct>(
     categorySlugs: [{ type: String, index: true }],
     categoryIds: [{ type: String, index: true }],
     hiddenCategorySlugs: [{ type: String, index: true }],
+    forcedCategorySlugs: [{ type: String, index: true }],
     configurableVariations: { type: String },
     shortDescription: { type: String },
     metaTitle: { type: String },
@@ -166,6 +167,7 @@ if (
   mongoose.models.Product &&
   (!mongoose.models.Product.schema.path("googleProductCategory") ||
     !mongoose.models.Product.schema.path("hiddenCategorySlugs") ||
+    !mongoose.models.Product.schema.path("forcedCategorySlugs") ||
     !mongoose.models.Product.schema.path("categoryIds") ||
     !mongoose.models.Product.schema.path("edgistifySku") ||
     !mongoose.models.Product.schema.path("previousSkus"))

@@ -43,6 +43,7 @@ export function collectProductRevalidatePaths(product?: {
   slug?: string;
   categorySlugs?: string[];
   hiddenCategorySlugs?: string[];
+  forcedCategorySlugs?: string[];
   brand?: string;
 } | null): string[] {
   const paths: string[] = ["/", "/products", "/sale", "/sitemap.xml"];
@@ -55,6 +56,7 @@ export function collectProductRevalidatePaths(product?: {
   const catSlugs = [
     ...(Array.isArray(product.categorySlugs) ? product.categorySlugs : []),
     ...(Array.isArray(product.hiddenCategorySlugs) ? product.hiddenCategorySlugs : []),
+    ...(Array.isArray(product.forcedCategorySlugs) ? product.forcedCategorySlugs : []),
   ];
   for (const slug of catSlugs) {
     if (typeof slug === "string" && slug.trim()) {

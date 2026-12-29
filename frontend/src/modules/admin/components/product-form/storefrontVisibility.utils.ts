@@ -70,6 +70,8 @@ export interface StorefrontCategoryVisibilityEntry {
   linkUrl: string;
   source: CategoryVisibilitySource;
   status: CategoryVisibilityStatus;
+  isForcedVisible?: boolean;
+  hiddenByParentSlug?: string;
   reason: string;
 }
 
@@ -357,25 +359,215 @@ function isAutoBlockedOnCategory(
   return false;
 }
 
-function isSlugHiddenByAdmin(targetSlug: string, hiddenSlugs: string[]): boolean {
+const L0_ROOT_CATEGORY_SLUGS = new Set([
+  "motorcycle-helmets",
+  "helmets",
+  "riding-gear",
+  "motorcycle-bags-bike-luggage",
+  "luggage",
+  "bike-luggage",
+  "motorcycle-bags",
+  "motorcycle-accessories-online",
+  "motorcycle-accessories-bike-accessories",
+  "bike-accessories",
+  "accessories",
+  "spares",
+  "bike-spares",
+  "bike-spare-parts-online",
+  "exhausts",
+  "bike-exhausts",
+  "gadgets",
+]);
+
+function isL0RootCategorySlugLocal(slug?: string): boolean {
+  if (!slug) return false;
+  return L0_ROOT_CATEGORY_SLUGS.has(slug.replace(/\.html$/i, "").toLowerCase().trim());
+}
+
+/**
+ * Mirrors backend `resolveDirectParentSlugInTree` so price-SEO categories
+ * (e.g. `helmets-between-rs-6000-10000` nested under `full-face-helmets`)
+ * resolve to their real tree parent instead of guessing from the slug string.
+ */
+function resolveDirectParentSlugInTreeLocal(tree: any[], targetSlug?: string): string | null {
+  if (!Array.isArray(tree) || tree.length === 0 || !targetSlug) return null;
+  const cleanTarget = targetSlug.replace(/\.html$/i, "").toLowerCase().trim();
+  if (!cleanTarget) return null;
+
+  let explicitlySoftDeleted = false;
+  let exactParentSlug: string | null = null;
+  let exactFallbackParentIdSlug: string | null = null;
+  let singularPluralParentSlug: string | null = null;
+  const targetSingular = cleanTarget.replace(/s$/, "");
+  const isObjectId = (val: string) => /^[0-9a-fA-F]{24}$/.test(val);
+
+  const walk = (nodes: any[], parentSlug: string | null) => {
+    for (const node of nodes) {
+      if (!node || typeof node !== "object") continue;
+      const nSlug = String(node.slug || "").replace(/\.html$/i, "").toLowerCase().trim();
+      if (node.isDeleted) {
+        if (nSlug === cleanTarget) explicitlySoftDeleted = true;
+        continue;
+      }
+      if (nSlug) {
+        const rawPid =
+          typeof node.parentId === "string"
+            ? node.parentId.replace(/\.html$/i, "").toLowerCase().trim()
+            : "";
+        if (nSlug === cleanTarget) {
+          if (exactParentSlug === null && parentSlug) {
+            exactParentSlug = parentSlug;
+          } else if (
+            exactFallbackParentIdSlug === null &&
+            rawPid &&
+            rawPid !== "null" &&
+            !isObjectId(rawPid)
+          ) {
+            exactFallbackParentIdSlug = rawPid;
+          }
+        } else if (
+          nSlug.replace(/s$/, "") === targetSingular &&
+          singularPluralParentSlug === null &&
+          parentSlug
+        ) {
+          singularPluralParentSlug = parentSlug;
+        }
+      }
+      if (Array.isArray(node.children) && node.children.length > 0) {
+        walk(node.children, nSlug || parentSlug);
+      }
+    }
+  };
+
+  walk(tree, null);
+  if (explicitlySoftDeleted) return null;
+  return exactParentSlug || exactFallbackParentIdSlug || singularPluralParentSlug || null;
+}
+
+/**
+ * Mirrors backend `resolveDirectL1ParentSlugInTree` so L2+ categories
+ * accurately reflect inherited non-root parent guardrails & hide overrides.
+ */
+function resolveDirectL1ParentSlugInTreeLocal(tree: any[], targetSlug?: string): string | null {
+  if (!Array.isArray(tree) || tree.length === 0 || !targetSlug) return null;
+  const cleanTarget = targetSlug.replace(/\.html$/i, "").toLowerCase().trim();
+  if (!cleanTarget || L0_ROOT_CATEGORY_SLUGS.has(cleanTarget)) return null;
+
+  let explicitlySoftDeleted = false;
+  let exactParentSlug: string | null = null;
+  let exactFallbackParentIdSlug: string | null = null;
+  let singularPluralParentSlug: string | null = null;
+  const targetSingular = cleanTarget.replace(/s$/, "");
+  const isObjectId = (val: string) => /^[0-9a-fA-F]{24}$/.test(val);
+
+  const walk = (nodes: any[], ancestorSlugs: string[]) => {
+    for (const node of nodes) {
+      if (!node || typeof node !== "object") continue;
+      const nSlug = String(node.slug || "").replace(/\.html$/i, "").toLowerCase().trim();
+      if (node.isDeleted) {
+        if (nSlug === cleanTarget) explicitlySoftDeleted = true;
+        continue;
+      }
+
+      const directParent = ancestorSlugs.length > 0 ? ancestorSlugs[ancestorSlugs.length - 1] : null;
+      const isNonRootParent =
+        Boolean(directParent) &&
+        ancestorSlugs.length >= 2 &&
+        !L0_ROOT_CATEGORY_SLUGS.has(directParent!);
+
+      if (nSlug) {
+        const rawPid =
+          typeof node.parentId === "string"
+            ? node.parentId.replace(/\.html$/i, "").toLowerCase().trim()
+            : "";
+        if (nSlug === cleanTarget) {
+          if (exactParentSlug === null && isNonRootParent && directParent) {
+            exactParentSlug = directParent;
+          } else if (
+            exactFallbackParentIdSlug === null &&
+            ancestorSlugs.length === 0 &&
+            rawPid &&
+            rawPid !== "null" &&
+            !isObjectId(rawPid) &&
+            !L0_ROOT_CATEGORY_SLUGS.has(rawPid)
+          ) {
+            exactFallbackParentIdSlug = rawPid;
+          }
+        } else if (
+          nSlug.replace(/s$/, "") === targetSingular &&
+          singularPluralParentSlug === null &&
+          isNonRootParent &&
+          directParent
+        ) {
+          singularPluralParentSlug = directParent;
+        }
+      }
+
+      if (Array.isArray(node.children) && node.children.length > 0) {
+        walk(node.children, nSlug ? [...ancestorSlugs, nSlug] : ancestorSlugs);
+      }
+    }
+  };
+
+  walk(tree, []);
+  if (explicitlySoftDeleted) return null;
+  return exactParentSlug || exactFallbackParentIdSlug || singularPluralParentSlug || null;
+}
+
+const HIDDEN_CATEGORY_CROSS_EXCLUSIONS_LOCAL: Record<string, Set<string>> = {
+  gadgets: new Set([
+    "bike-phone-holders",
+    "bike-phone-holders-mobile-holder-for-bike",
+    "mobile-holder-for-bike",
+    "communicators",
+    "bluetooth-intercoms",
+  ]),
+  "riding-boots": new Set(["short-biking-boots", "sports-riding-shoes"]),
+  "riding-pants": new Set(["touring-pants", "touring-pant"]),
+  "riding-pant": new Set(["touring-pants", "touring-pant"]),
+  "motorcycle-riding-pants": new Set(["touring-pants", "touring-pant"]),
+  "biker-pants": new Set(["touring-pants", "touring-pant"]),
+  "touring-pants": new Set(["riding-pants", "riding-pant"]),
+  "bike-auxiliary-lights": new Set(["bike-auxiliary-lights-filters-flashers"]),
+  "auxiliary-lights": new Set(["bike-auxiliary-lights-filters-flashers"]),
+  "helmet-cleaners": new Set(["motorcycle-care", "cleaner"]),
+  spares: new Set(["performance-parts"]),
+  "bike-spares": new Set(["performance-parts"]),
+  "bike-spare-parts-online": new Set(["performance-parts"]),
+};
+
+function shouldInheritParentHiddenLocal(childSlug: string, parentSlug: string): boolean {
+  const cleanChild = childSlug.replace(/\.html$/i, "").toLowerCase().trim();
+  const cleanParent = parentSlug.replace(/\.html$/i, "").toLowerCase().trim();
+  if (!cleanChild || !cleanParent || cleanChild === cleanParent) return false;
+  const parentBlocked = HIDDEN_CATEGORY_CROSS_EXCLUSIONS_LOCAL[cleanParent];
+  if (parentBlocked && parentBlocked.has(cleanChild)) return false;
+  const childBlocked = HIDDEN_CATEGORY_CROSS_EXCLUSIONS_LOCAL[cleanChild];
+  if (childBlocked && childBlocked.has(cleanParent)) return false;
+  return true;
+}
+
+function matchesAdminOverrideSlug(targetSlug: string, overrideSlugs: string[]): boolean {
   const cleanTarget = targetSlug.toLowerCase().trim();
-  if (!cleanTarget || hiddenSlugs.length === 0) return false;
-  return hiddenSlugs.some(
-    (h) =>
-      h.toLowerCase().trim() === cleanTarget || areCategorySlugsEquivalent(cleanTarget, h)
+  if (!cleanTarget || overrideSlugs.length === 0) return false;
+  return overrideSlugs.some(
+    (s) =>
+      s.toLowerCase().trim() === cleanTarget || areCategorySlugsEquivalent(cleanTarget, s)
   );
 }
 
 /**
  * Computes an accurate storefront category visibility breakdown for the Admin product form
  * using primary/additional category assignments, parent category expansion, auto-guardrails,
- * and explicit admin hide overrides (`hiddenCategorySlugs`).
+ * explicit admin hide overrides (`hiddenCategorySlugs`), and explicit admin guardrail
+ * overrides (`forcedCategorySlugs`).
  */
 export function computeStorefrontCategoryVisibility({
   productName,
   categoryId,
   categorySlugs,
   hiddenCategorySlugs,
+  forcedCategorySlugs = [],
   dbCategories,
   effectivePrice,
 }: {
@@ -383,6 +575,7 @@ export function computeStorefrontCategoryVisibility({
   categoryId: string;
   categorySlugs: string[];
   hiddenCategorySlugs: string[];
+  forcedCategorySlugs?: string[];
   dbCategories: any[];
   effectivePrice?: number | null;
 }): StorefrontCategoryVisibilityEntry[] {
@@ -494,11 +687,28 @@ export function computeStorefrontCategoryVisibility({
       const withinMax = rule.maxPrice === undefined || numericPrice <= rule.maxPrice;
       if (!withinMin || !withinMax) continue;
 
+      const directTreeParent = resolveDirectParentSlugInTreeLocal(dbCategories, optSlug);
+      const effectiveParentSlug = directTreeParent || rule.parentSlug;
       const matchesParent =
-        reachableParents.has(rule.parentSlug) ||
-        Array.from(reachableParents).some((s) => areCategorySlugsEquivalent(s, rule.parentSlug));
+        reachableParents.has(effectiveParentSlug) ||
+        Array.from(reachableParents).some((s) => areCategorySlugsEquivalent(s, effectiveParentSlug));
       if (!matchesParent) continue;
-      if (isAutoBlockedOnCategory(rule.parentSlug, productName || "", assignedSlugsNormalized)) {
+
+      const parentHidden =
+        Boolean(directTreeParent && !isL0RootCategorySlugLocal(effectiveParentSlug)) &&
+        shouldInheritParentHiddenLocal(optSlug, effectiveParentSlug) &&
+        matchesAdminOverrideSlug(effectiveParentSlug, hiddenCategorySlugs);
+      if (parentHidden && !entriesBySlug.has(optSlug)) continue;
+
+      const parentAutoBlocked = isAutoBlockedOnCategory(
+        effectiveParentSlug,
+        productName || "",
+        assignedSlugsNormalized
+      );
+      const parentForced =
+        matchesAdminOverrideSlug(optSlug, forcedCategorySlugs) ||
+        matchesAdminOverrideSlug(effectiveParentSlug, forcedCategorySlugs);
+      if (parentAutoBlocked && !parentForced) {
         continue;
       }
 
@@ -524,14 +734,39 @@ export function computeStorefrontCategoryVisibility({
   // Evaluate final storefront status per reachable category page
   const result: StorefrontCategoryVisibilityEntry[] = [];
   for (const entry of entriesBySlug.values()) {
-    const hidden = isSlugHiddenByAdmin(entry.slug, hiddenCategorySlugs);
-    const autoBlocked = isAutoBlockedOnCategory(
+    const directL1Parent = resolveDirectL1ParentSlugInTreeLocal(dbCategories, entry.slug);
+    const hasNonRootParent = Boolean(
+      directL1Parent && !isL0RootCategorySlugLocal(directL1Parent)
+    );
+
+    const hiddenSelf = matchesAdminOverrideSlug(entry.slug, hiddenCategorySlugs);
+    const hiddenByParent =
+      hasNonRootParent &&
+      shouldInheritParentHiddenLocal(entry.slug, directL1Parent!) &&
+      matchesAdminOverrideSlug(directL1Parent!, hiddenCategorySlugs);
+    const hidden = hiddenSelf || hiddenByParent;
+
+    const autoBlockedSelf = isAutoBlockedOnCategory(
       entry.slug,
       productName || "",
       assignedSlugsNormalized
     );
+    const autoBlockedByParent =
+      hasNonRootParent &&
+      isAutoBlockedOnCategory(directL1Parent!, productName || "", assignedSlugsNormalized);
+
+    const forcedSelf = matchesAdminOverrideSlug(entry.slug, forcedCategorySlugs);
+    const forcedByParent =
+      hasNonRootParent && matchesAdminOverrideSlug(directL1Parent!, forcedCategorySlugs);
+
+    const selfCleared = !autoBlockedSelf || forcedSelf;
+    const parentCleared = !autoBlockedByParent || forcedSelf || forcedByParent;
+    const isEffectivelyAutoBlocked = !(selfCleared && parentCleared);
+    const isGuardOverridden = (autoBlockedSelf || autoBlockedByParent) && !isEffectivelyAutoBlocked;
 
     let status: CategoryVisibilityStatus = "visible";
+    let isForcedVisible = false;
+    let hiddenByParentSlug: string | undefined;
     let reason =
       entry.source === "primary"
         ? "Primary category assignment"
@@ -543,15 +778,28 @@ export function computeStorefrontCategoryVisibility({
 
     if (hidden) {
       status = "hidden_by_admin";
-      reason = "Hidden on storefront by Admin override";
-    } else if (autoBlocked) {
+      if (!hiddenSelf && directL1Parent) {
+        hiddenByParentSlug = directL1Parent;
+        reason = `Hidden on storefront via parent category (${directL1Parent})`;
+      } else {
+        reason = "Hidden on storefront by Admin override";
+      }
+    } else if (isGuardOverridden) {
+      status = "visible";
+      isForcedVisible = true;
+      reason = "Guardrail overridden by Admin — visible live to customers";
+    } else if (isEffectivelyAutoBlocked) {
       status = "auto_blocked";
-      reason = "Blocked automatically by category guardrail rule";
+      reason = autoBlockedSelf
+        ? "Blocked automatically by category guardrail rule"
+        : `Blocked automatically by parent category guardrail (${directL1Parent})`;
     }
 
     result.push({
       ...entry,
       status,
+      ...(isForcedVisible ? { isForcedVisible: true } : {}),
+      ...(hiddenByParentSlug ? { hiddenByParentSlug } : {}),
       reason,
     });
   }

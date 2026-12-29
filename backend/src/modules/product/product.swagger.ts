@@ -90,6 +90,11 @@
    *                 items:
    *                   type: string
    *                 description: "Optional category slugs where this product should remain hidden on the storefront"
+   *               forcedCategorySlugs:
+   *                 type: array
+   *                 items:
+   *                   type: string
+   *                 description: "Optional category slugs where Admin explicitly overrides automatic category guardrails so this product shows live on the storefront"
    *     responses:
    *       201:
    *         description: Product created successfully
@@ -169,6 +174,11 @@
      *                 items:
      *                   type: string
      *                 description: "Optional category slugs where this product should remain hidden on the storefront"
+     *               forcedCategorySlugs:
+     *                 type: array
+     *                 items:
+     *                   type: string
+     *                 description: "Optional category slugs where Admin explicitly overrides automatic category guardrails so this product shows live on the storefront"
      *     responses:
      *       200:
      *         description: Product updated

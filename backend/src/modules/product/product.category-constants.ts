@@ -1741,6 +1741,76 @@ export function buildHiddenCategoryCondition(cleanSlug: string): Record<string, 
 }
 
 /**
+ * Returns false when `childSlug` and `parentSlug` are explicitly isolated in
+ * `HIDDEN_CATEGORY_CROSS_EXCLUSIONS` (e.g. `riding-pants` vs `touring-pants`),
+ * preventing inherited L1 hide checks from defeating independent visibility toggles.
+ */
+export function shouldInheritParentHiddenCategory(
+  childSlug: string,
+  parentSlug: string
+): boolean {
+  const cleanChild = childSlug.replace(/\.html$/i, "").toLowerCase().trim();
+  const cleanParent = parentSlug.replace(/\.html$/i, "").toLowerCase().trim();
+  if (!cleanChild || !cleanParent || cleanChild === cleanParent) return false;
+  const parentBlocked = HIDDEN_CATEGORY_CROSS_EXCLUSIONS[cleanParent];
+  if (parentBlocked && parentBlocked.has(cleanChild)) return false;
+  const childBlocked = HIDDEN_CATEGORY_CROSS_EXCLUSIONS[cleanChild];
+  if (childBlocked && childBlocked.has(cleanParent)) return false;
+  return true;
+}
+
+/**
+ * Builds the inherited hidden-category check for an L2+ category's direct L1 parent,
+ * returning null when the parent and child are intentionally cross-excluded.
+ */
+export function buildParentHiddenCategoryCondition(
+  childSlug: string,
+  parentSlug: string
+): Record<string, unknown> | null {
+  if (!shouldInheritParentHiddenCategory(childSlug, parentSlug)) return null;
+  return buildHiddenCategoryCondition(parentSlug);
+}
+
+/**
+ * Wraps automatic category exclusion guardrails so products explicitly allowed by Admin
+ * via `forcedCategorySlugs` bypass the guardrail for that category while keeping the
+ * guardrail enforced for every other product.
+ *
+ * When evaluating inherited parent guardrails on an L2+ page, pass the child slug in
+ * `extraForceSlugs` so forcing either the L2 or its L1 parent allows the product through.
+ */
+export function applyForcedCategoryGuardOverride(
+  cleanSlug: string,
+  excludeConditions: Record<string, unknown>[],
+  extraForceSlugs: string[] = []
+): Record<string, unknown>[] {
+  if (!Array.isArray(excludeConditions) || excludeConditions.length === 0) {
+    return [];
+  }
+  const checkSlugSet = new Set<string>(buildHiddenCategoryCheckSlugs(cleanSlug));
+  for (const extra of extraForceSlugs) {
+    if (!extra) continue;
+    for (const s of buildHiddenCategoryCheckSlugs(extra)) {
+      checkSlugSet.add(s);
+    }
+  }
+  const checkSlugs = Array.from(checkSlugSet);
+  if (checkSlugs.length === 0) {
+    return excludeConditions;
+  }
+  const guardrailCondition =
+    excludeConditions.length === 1 ? excludeConditions[0] : { $and: excludeConditions };
+  return [
+    {
+      $or: [
+        { forcedCategorySlugs: { $in: checkSlugs } },
+        guardrailCondition,
+      ],
+    },
+  ];
+}
+
+/**
  * Builds shared defensive MongoDB query exclusion conditions for a category slug
  * so listing queries and filter aggregations never leak cross-category items.
  */
@@ -2456,6 +2526,7 @@ export function doesProductMatchCategoryFacet(
     categoryId?: unknown;
     categorySlugs?: unknown[];
     hiddenCategorySlugs?: unknown[];
+    forcedCategorySlugs?: unknown[];
   },
   catSlug: string
 ): boolean {
@@ -2475,11 +2546,16 @@ export function doesProductMatchCategoryFacet(
   const hiddenSlugs = Array.isArray(product.hiddenCategorySlugs)
     ? product.hiddenCategorySlugs.map((s) => String(s).toLowerCase().trim())
     : [];
-  if (hiddenSlugs.length > 0) {
-    const hiddenCheckSlugs = buildHiddenCategoryCheckSlugs(cleanSlug);
-    if (hiddenCheckSlugs.some((s) => hiddenSlugs.includes(s))) {
-      return false;
-    }
+  const checkSlugs = buildHiddenCategoryCheckSlugs(cleanSlug);
+  if (hiddenSlugs.length > 0 && checkSlugs.some((s) => hiddenSlugs.includes(s))) {
+    return false;
+  }
+
+  const forcedSlugs = Array.isArray(product.forcedCategorySlugs)
+    ? product.forcedCategorySlugs.map((s) => String(s).toLowerCase().trim())
+    : [];
+  if (forcedSlugs.length > 0 && checkSlugs.some((s) => forcedSlugs.includes(s))) {
+    return true;
   }
 
   const excludeConditions = buildCategoryExclusionConditions(cleanSlug);

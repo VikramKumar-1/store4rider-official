@@ -278,7 +278,12 @@ describe('Product Filter & Query Validation Suite', () => {
       expect(helmetsTokens).not.toContain('helmet-accessories');
 
       const pantsAnd = (ProductValidator.validateListQuery(createMockReq('http://localhost/api/products?category=riding-pants')).filters as any).$and;
-      const pantsExcludes = pantsAnd.filter((c: any) => c.name?.$not);
+      const pantsGuardrail = pantsAnd.flatMap((c: any) =>
+        c?.$or?.some((sub: any) => sub?.forcedCategorySlugs?.$in)
+          ? c.$or.flatMap((sub: any) => (sub?.forcedCategorySlugs?.$in ? [] : sub?.$and || [sub]))
+          : [c]
+      );
+      const pantsExcludes = pantsGuardrail.filter((c: any) => c.name?.$not);
       expect(pantsExcludes.some((c: any) => c.name.$not.test('Scala Kneepads'))).toBe(true);
       expect(pantsExcludes.some((c: any) => c.name.$not.test('Rynox Downtown Pro Motorcycle Jeans with D3O Protectors'))).toBe(false);
     });
@@ -428,7 +433,12 @@ describe('Product Filter & Query Validation Suite', () => {
       expect(outerHiddenLists).toContain('best-helmets-under-rs-5000');
       expect(outerHiddenLists).toContain('full-face-helmets');
       expect(outerHiddenLists).not.toContain('motorcycle-helmets');
-      const outerBlocksOpenFace = andConditions.some(
+      const outerGuardrail = andConditions.flatMap((c: any) =>
+        c?.$or?.some((sub: any) => sub?.forcedCategorySlugs?.$in)
+          ? c.$or.flatMap((sub: any) => (sub?.forcedCategorySlugs?.$in ? [] : sub?.$and || [sub]))
+          : [c]
+      );
+      const outerBlocksOpenFace = outerGuardrail.some(
         (c: any) => c.name?.$not instanceof RegExp && c.name.$not.test('Axor Open Face Helmet')
       );
       expect(outerBlocksOpenFace).toBe(true);
@@ -485,7 +495,12 @@ describe('Product Filter & Query Validation Suite', () => {
       expect(hiddenLists).not.toContain('motorcycle-helmets');
 
       // Full-face exclusion regex (blocking modular / open face / off road) is inherited
-      const hasFullFaceExclude = andConditions.some(
+      const l2Guardrail = andConditions.flatMap((c: any) =>
+        c?.$or?.some((sub: any) => sub?.forcedCategorySlugs?.$in)
+          ? c.$or.flatMap((sub: any) => (sub?.forcedCategorySlugs?.$in ? [] : sub?.$and || [sub]))
+          : [c]
+      );
+      const hasFullFaceExclude = l2Guardrail.some(
         (c: any) => c.name?.$not instanceof RegExp && c.name.$not.test('Axor Open Face Helmet')
       );
       expect(hasFullFaceExclude).toBe(true);

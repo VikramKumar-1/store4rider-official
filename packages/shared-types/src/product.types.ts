@@ -45,6 +45,7 @@ export interface IProduct {
   categorySlugs?: string[];
   categoryIds?: string[];
   hiddenCategorySlugs?: string[];
+  forcedCategorySlugs?: string[];
   images: IProductImage[];
   colorImages?: Record<string, string>;
   colorSwatches?: Record<string, string>;

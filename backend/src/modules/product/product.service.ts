@@ -35,8 +35,10 @@ import {
 } from "../../core/utils/fuzzySearch";
 import { getCache, setCache, deleteCache, clearProductCaches } from "../../core/cache/redis";
 import {
+  applyForcedCategoryGuardOverride,
   buildCategoryExclusionConditions,
   buildHiddenCategoryCondition,
+  buildParentHiddenCategoryCondition,
   buildOnSaleFilterCondition,
   buildPriceRangeFilterCondition,
   buildSearchSlugs,
@@ -1377,14 +1379,23 @@ export class ProductService {
       const buildLeafAggCondition = (slugStr: string, includeParentScope = false) => {
         const searchSlugs = buildSearchSlugs(slugStr);
         const categoryMatchCondition = { categorySlugs: { $in: searchSlugs } };
-        const excludeConditions = buildCategoryExclusionConditions(slugStr);
+        const excludeConditions = applyForcedCategoryGuardOverride(
+          slugStr,
+          buildCategoryExclusionConditions(slugStr)
+        );
         const hiddenCategoryCondition = buildHiddenCategoryCondition(slugStr);
         const parts: any[] = [categoryMatchCondition, ...excludeConditions];
         if (hiddenCategoryCondition) parts.push(hiddenCategoryCondition);
         const parentOverride = includeParentScope ? priceSeoParentOverrides[slugStr] : undefined;
         if (parentOverride && parentOverride !== slugStr) {
-          parts.push(...buildCategoryExclusionConditions(parentOverride));
-          const parentHiddenCond = buildHiddenCategoryCondition(parentOverride);
+          parts.push(
+            ...applyForcedCategoryGuardOverride(
+              parentOverride,
+              buildCategoryExclusionConditions(parentOverride),
+              [slugStr]
+            )
+          );
+          const parentHiddenCond = buildParentHiddenCategoryCondition(slugStr, parentOverride);
           if (parentHiddenCond) parts.push(parentHiddenCond);
         }
         return parts.length === 1 ? parts[0] : { $and: parts };
@@ -1412,8 +1423,14 @@ export class ProductService {
         const priceSeoParts: any[] = [priceSeoOr];
         if (priceSeoHiddenCond) priceSeoParts.push(priceSeoHiddenCond);
         if (priceSeoParentOverrides[cleanSlug] && !isL0RootCategorySlug(effectiveParentSlug)) {
-          priceSeoParts.push(...buildCategoryExclusionConditions(effectiveParentSlug));
-          const parentHiddenCond = buildHiddenCategoryCondition(effectiveParentSlug);
+          priceSeoParts.push(
+            ...applyForcedCategoryGuardOverride(
+              effectiveParentSlug,
+              buildCategoryExclusionConditions(effectiveParentSlug),
+              [cleanSlug]
+            )
+          );
+          const parentHiddenCond = buildParentHiddenCategoryCondition(cleanSlug, effectiveParentSlug);
           if (parentHiddenCond) priceSeoParts.push(parentHiddenCond);
         }
         return priceSeoParts.length === 1 ? priceSeoParts[0] : { $and: priceSeoParts };
@@ -1441,11 +1458,15 @@ export class ProductService {
             baseFilters.$and.push(priceSeoHiddenCond);
           }
           if (priceSeoParentOverrides[cleanSlug] && !isL0RootCategorySlug(effectiveParentSlug)) {
-            const parentExcludes = buildCategoryExclusionConditions(effectiveParentSlug);
+            const parentExcludes = applyForcedCategoryGuardOverride(
+              effectiveParentSlug,
+              buildCategoryExclusionConditions(effectiveParentSlug),
+              [cleanSlug]
+            );
             if (parentExcludes.length > 0) {
               baseFilters.$and.push(...parentExcludes);
             }
-            const parentHiddenCond = buildHiddenCategoryCondition(effectiveParentSlug);
+            const parentHiddenCond = buildParentHiddenCategoryCondition(cleanSlug, effectiveParentSlug);
             if (parentHiddenCond) {
               baseFilters.$and.push(parentHiddenCond);
             }
@@ -1453,7 +1474,10 @@ export class ProductService {
         } else {
           const searchSlugs = buildSearchSlugs(cleanSlug);
           const categoryMatchCondition = { categorySlugs: { $in: searchSlugs } };
-          const excludeConditions = buildCategoryExclusionConditions(cleanSlug);
+          const excludeConditions = applyForcedCategoryGuardOverride(
+            cleanSlug,
+            buildCategoryExclusionConditions(cleanSlug)
+          );
           const hiddenCategoryCondition = buildHiddenCategoryCondition(cleanSlug);
           baseFilters.$and.push(categoryMatchCondition);
           if (excludeConditions.length > 0) {
@@ -1464,11 +1488,15 @@ export class ProductService {
           }
           const directL1Parent = priceSeoParentOverrides[cleanSlug];
           if (directL1Parent && directL1Parent !== cleanSlug) {
-            const parentExcludes = buildCategoryExclusionConditions(directL1Parent);
+            const parentExcludes = applyForcedCategoryGuardOverride(
+              directL1Parent,
+              buildCategoryExclusionConditions(directL1Parent),
+              [cleanSlug]
+            );
             if (parentExcludes.length > 0) {
               baseFilters.$and.push(...parentExcludes);
             }
-            const parentHiddenCond = buildHiddenCategoryCondition(directL1Parent);
+            const parentHiddenCond = buildParentHiddenCategoryCondition(cleanSlug, directL1Parent);
             if (parentHiddenCond) {
               baseFilters.$and.push(parentHiddenCond);
             }
@@ -1521,7 +1549,7 @@ export class ProductService {
     }
 
     const products = await ProductModel.find(baseFilters)
-      .select("name brand brandId brandSlug gender categoryId categorySlugs categoryIds hiddenCategorySlugs magentoCategories variants.attributes variants.stock variants.price variants.specialPrice variants.specialPriceFromDate variants.specialPriceToDate configurableVariations colorImages stockStatus allowBackorders attributes basePrice specialPrice specialPriceFromDate specialPriceToDate")
+      .select("name brand brandId brandSlug gender categoryId categorySlugs categoryIds hiddenCategorySlugs forcedCategorySlugs magentoCategories variants.attributes variants.stock variants.price variants.specialPrice variants.specialPriceFromDate variants.specialPriceToDate configurableVariations colorImages stockStatus allowBackorders attributes basePrice specialPrice specialPriceFromDate specialPriceToDate")
       .lean()
       .exec();
 
@@ -2393,6 +2421,9 @@ export class ProductService {
     if (data.hiddenCategorySlugs !== undefined) {
       data.hiddenCategorySlugs = await this.resolveHiddenCategorySlugs(data.hiddenCategorySlugs);
     }
+    if (data.forcedCategorySlugs !== undefined) {
+      data.forcedCategorySlugs = await this.resolveHiddenCategorySlugs(data.forcedCategorySlugs);
+    }
 
     // Sanitize colorImages keys: MongoDB BSON keys cannot contain dots (.)
     if (data.colorImages && typeof data.colorImages === "object") {
@@ -2737,6 +2768,9 @@ export class ProductService {
 
     if (data.hiddenCategorySlugs !== undefined) {
       data.hiddenCategorySlugs = await this.resolveHiddenCategorySlugs(data.hiddenCategorySlugs);
+    }
+    if (data.forcedCategorySlugs !== undefined) {
+      data.forcedCategorySlugs = await this.resolveHiddenCategorySlugs(data.forcedCategorySlugs);
     }
 
     let product;

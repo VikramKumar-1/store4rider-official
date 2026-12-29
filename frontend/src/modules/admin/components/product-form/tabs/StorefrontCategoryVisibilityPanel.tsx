@@ -32,7 +32,11 @@ export function StorefrontCategoryVisibilityPanel() {
     categorySlugs,
     hiddenCategorySlugs,
     setHiddenCategorySlugs,
+    forcedCategorySlugs = [],
+    setForcedCategorySlugs,
     updateHiddenCategorySlugs,
+    updateForcedCategorySlugs,
+    updateCategoryVisibilityOverrides,
     isSavingCategoryVisibility = false,
     categoryTree,
     status,
@@ -62,15 +66,20 @@ export function StorefrontCategoryVisibilityPanel() {
         categoryId,
         categorySlugs,
         hiddenCategorySlugs,
+        forcedCategorySlugs,
         dbCategories: categoryTree,
         effectivePrice,
       }),
-    [name, categoryId, categorySlugs, hiddenCategorySlugs, categoryTree, effectivePrice]
+    [name, categoryId, categorySlugs, hiddenCategorySlugs, forcedCategorySlugs, categoryTree, effectivePrice]
   );
 
   const visibleEntries = useMemo(
     () => entries.filter((e) => e.status === "visible"),
     [entries]
+  );
+  const forcedVisibleEntries = useMemo(
+    () => visibleEntries.filter((e) => e.isForcedVisible),
+    [visibleEntries]
   );
   const hiddenEntries = useMemo(
     () => entries.filter((e) => e.status === "hidden_by_admin"),
@@ -87,16 +96,44 @@ export function StorefrontCategoryVisibilityPanel() {
     visibility === "Not Visible Individually" ||
     visibility === "Search";
 
-  const applyHiddenUpdate = async (nextSlugs: string[], feedbackText?: string) => {
-    const cleanNext = Array.from(
-      new Set(nextSlugs.map((s) => s.toLowerCase().trim()).filter(Boolean))
-    );
-    if (updateHiddenCategorySlugs) {
-      await updateHiddenCategorySlugs(cleanNext, feedbackText);
-    } else {
-      setHiddenCategorySlugs(cleanNext);
+  const cleanSlugList = (list: string[]) =>
+    Array.from(new Set(list.map((s) => s.toLowerCase().trim()).filter(Boolean)));
+
+  const applyOverridesUpdate = async (
+    next: { hiddenCategorySlugs?: string[]; forcedCategorySlugs?: string[] },
+    feedbackText?: string
+  ) => {
+    const cleaned: { hiddenCategorySlugs?: string[]; forcedCategorySlugs?: string[] } = {};
+    if (next.hiddenCategorySlugs !== undefined) {
+      cleaned.hiddenCategorySlugs = cleanSlugList(next.hiddenCategorySlugs);
+    }
+    if (next.forcedCategorySlugs !== undefined) {
+      cleaned.forcedCategorySlugs = cleanSlugList(next.forcedCategorySlugs);
+    }
+
+    if (updateCategoryVisibilityOverrides) {
+      await updateCategoryVisibilityOverrides(cleaned, feedbackText);
+      return;
+    }
+
+    if (cleaned.hiddenCategorySlugs !== undefined) {
+      if (updateHiddenCategorySlugs) {
+        await updateHiddenCategorySlugs(cleaned.hiddenCategorySlugs, feedbackText);
+      } else {
+        setHiddenCategorySlugs(cleaned.hiddenCategorySlugs);
+      }
+    }
+    if (cleaned.forcedCategorySlugs !== undefined) {
+      if (updateForcedCategorySlugs) {
+        await updateForcedCategorySlugs(cleaned.forcedCategorySlugs, feedbackText);
+      } else if (setForcedCategorySlugs) {
+        setForcedCategorySlugs(cleaned.forcedCategorySlugs);
+      }
     }
   };
+
+  const applyHiddenUpdate = (nextSlugs: string[], feedbackText?: string) =>
+    applyOverridesUpdate({ hiddenCategorySlugs: nextSlugs }, feedbackText);
 
   const handleHideFromCategory = async (entry: StorefrontCategoryVisibilityEntry) => {
     const clean = entry.slug.toLowerCase().trim();
@@ -108,27 +145,71 @@ export function StorefrontCategoryVisibilityPanel() {
     ) {
       return;
     }
-    await applyHiddenUpdate(
-      [...hiddenCategorySlugs, clean],
+    const nextHidden = [...hiddenCategorySlugs, clean];
+    const nextForced = forcedCategorySlugs.filter(
+      (p) => p.toLowerCase().trim() !== clean && !areCategorySlugsEquivalent(p, clean)
+    );
+    await applyOverridesUpdate(
+      {
+        hiddenCategorySlugs: nextHidden,
+        ...(nextForced.length !== forcedCategorySlugs.length
+          ? { forcedCategorySlugs: nextForced }
+          : {}),
+      },
       `Hidden from "${entry.name}" (${entry.linkUrl})`
     );
   };
 
   const handleRestoreCategory = async (entry: StorefrontCategoryVisibilityEntry) => {
-    const clean = entry.slug.toLowerCase().trim();
-    if (isSavingCategoryVisibility) return;
+    const targetSlug = (entry.hiddenByParentSlug || entry.slug).toLowerCase().trim();
+    if (isSavingCategoryVisibility || !targetSlug) return;
     const nextSlugs = hiddenCategorySlugs.filter(
+      (p) => p.toLowerCase().trim() !== targetSlug && !areCategorySlugsEquivalent(p, targetSlug)
+    );
+    const msg = entry.hiddenByParentSlug
+      ? `Unhidden parent "${entry.hiddenByParentSlug}" — "${entry.name}" is visible again`
+      : `Visible again on "${entry.name}" (${entry.linkUrl})`;
+    await applyHiddenUpdate(nextSlugs, msg);
+  };
+
+  const handleForceShowCategory = async (entry: StorefrontCategoryVisibilityEntry) => {
+    const clean = entry.slug.toLowerCase().trim();
+    if (!clean || isSavingCategoryVisibility) return;
+    const nextForced = forcedCategorySlugs.some(
+      (p) => p.toLowerCase().trim() === clean || areCategorySlugsEquivalent(p, clean)
+    )
+      ? forcedCategorySlugs
+      : [...forcedCategorySlugs, clean];
+    const nextHidden = hiddenCategorySlugs.filter(
       (p) => p.toLowerCase().trim() !== clean && !areCategorySlugsEquivalent(p, clean)
     );
-    await applyHiddenUpdate(
-      nextSlugs,
-      `Visible again on "${entry.name}" (${entry.linkUrl})`
+    await applyOverridesUpdate(
+      {
+        forcedCategorySlugs: nextForced,
+        ...(nextHidden.length !== hiddenCategorySlugs.length
+          ? { hiddenCategorySlugs: nextHidden }
+          : {}),
+      },
+      `Guardrail overridden — now live on "${entry.name}" (${entry.linkUrl})`
+    );
+  };
+
+  const handleRestoreGuardCategory = async (entry: StorefrontCategoryVisibilityEntry) => {
+    const clean = entry.slug.toLowerCase().trim();
+    if (isSavingCategoryVisibility) return;
+    const nextForced = forcedCategorySlugs.filter(
+      (p) => p.toLowerCase().trim() !== clean && !areCategorySlugsEquivalent(p, clean)
+    );
+    await applyOverridesUpdate(
+      { forcedCategorySlugs: nextForced },
+      `Auto-guard restored on "${entry.name}" (${entry.linkUrl})`
     );
   };
 
   const renderRow = (entry: StorefrontCategoryVisibilityEntry) => {
     const isHidden = entry.status === "hidden_by_admin";
     const isGuardBlocked = entry.status === "auto_blocked";
+    const isForcedLive = entry.status === "visible" && Boolean(entry.isForcedVisible);
 
     return (
       <div
@@ -138,7 +219,9 @@ export function StorefrontCategoryVisibilityPanel() {
             ? "border-red-300 border-l-red-600 bg-red-50/85"
             : isGuardBlocked
               ? "border-amber-200 border-l-amber-400 bg-amber-50/50"
-              : "border-emerald-200 border-l-emerald-500 bg-white"
+              : isForcedLive
+                ? "border-indigo-200 border-l-indigo-500 bg-indigo-50/30"
+                : "border-emerald-200 border-l-emerald-500 bg-white"
         }`}
       >
         <div className="min-w-0 flex-1 space-y-1">
@@ -154,10 +237,18 @@ export function StorefrontCategoryVisibilityPanel() {
                 <span>Auto-Guard Blocked</span>
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold uppercase tracking-wide">
-                <CheckCircle2 size={10} />
-                <span>Live on Page</span>
-              </span>
+              <>
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold uppercase tracking-wide">
+                  <CheckCircle2 size={10} />
+                  <span>Live on Page</span>
+                </span>
+                {isForcedLive && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold uppercase tracking-wide">
+                    <ShieldCheck size={10} />
+                    <span>Guard Overridden</span>
+                  </span>
+                )}
+              </>
             )}
 
             <span className={`font-bold truncate ${isHidden ? "text-red-950" : "text-slate-900"}`}>
@@ -191,14 +282,26 @@ export function StorefrontCategoryVisibilityPanel() {
               <ExternalLink size={10} />
             </Link>
             <span className="text-[10px] text-slate-400">•</span>
-            <span className={`text-[11px] ${isHidden ? "text-red-700 font-medium" : "text-slate-500"}`}>
+            <span
+              className={`text-[11px] ${
+                isHidden
+                  ? "text-red-700 font-medium"
+                  : isForcedLive
+                    ? "text-indigo-700 font-medium"
+                    : "text-slate-500"
+              }`}
+            >
               {isHidden
-                ? "Customers cannot see this product here"
+                ? entry.hiddenByParentSlug
+                  ? `Hidden via parent (${entry.hiddenByParentSlug}) — click Unhide parent to restore`
+                  : "Customers cannot see this product here"
                 : isGuardBlocked
-                  ? "System rule prevents leak here automatically"
-                  : entry.source === "price_rule"
-                    ? entry.reason
-                    : "Customers can see this product here"}
+                  ? "Blocked by automatic leak guard — click Show anyway to override"
+                  : isForcedLive
+                    ? "Guardrail overridden by Admin — customers can see this product here"
+                    : entry.source === "price_rule"
+                      ? entry.reason
+                      : "Customers can see this product here"}
             </span>
           </div>
         </div>
@@ -209,6 +312,11 @@ export function StorefrontCategoryVisibilityPanel() {
               type="button"
               disabled={isSavingCategoryVisibility}
               onClick={() => handleRestoreCategory(entry)}
+              title={
+                entry.hiddenByParentSlug
+                  ? `Unhide parent category "${entry.hiddenByParentSlug}"`
+                  : `Restore visibility on "${entry.name}"`
+              }
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-bold bg-white border border-emerald-300 text-emerald-700 hover:bg-emerald-50 shadow-2xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isSavingCategoryVisibility ? (
@@ -216,26 +324,55 @@ export function StorefrontCategoryVisibilityPanel() {
               ) : (
                 <Eye size={12} />
               )}
-              <span>Unhide</span>
+              <span>{entry.hiddenByParentSlug ? "Unhide parent" : "Unhide"}</span>
             </button>
           ) : isGuardBlocked ? (
-            <span className="text-[10px] font-semibold text-amber-800 px-2 py-1 rounded bg-amber-100/70">
-              Protected
-            </span>
-          ) : (
             <button
               type="button"
               disabled={isSavingCategoryVisibility}
-              onClick={() => handleHideFromCategory(entry)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-bold bg-white border border-slate-300 text-slate-700 hover:bg-red-600 hover:text-white hover:border-red-600 shadow-2xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              onClick={() => handleForceShowCategory(entry)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-bold bg-white border border-indigo-300 text-indigo-700 hover:bg-indigo-600 hover:text-white hover:border-indigo-600 shadow-2xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              title={`Override auto-guard and show this product on ${entry.linkUrl}`}
             >
               {isSavingCategoryVisibility ? (
                 <Loader2 size={12} className="animate-spin" />
               ) : (
-                <EyeOff size={12} />
+                <Eye size={12} />
               )}
-              <span>Hide from page</span>
+              <span>Show anyway</span>
             </button>
+          ) : (
+            <>
+              {isForcedLive && (
+                <button
+                  type="button"
+                  disabled={isSavingCategoryVisibility}
+                  onClick={() => handleRestoreGuardCategory(entry)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-bold bg-white border border-amber-300 text-amber-800 hover:bg-amber-50 shadow-2xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  title="Remove override and re-enable automatic guardrail protection"
+                >
+                  {isSavingCategoryVisibility ? (
+                    <Loader2 size={12} className="animate-spin" />
+                  ) : (
+                    <ShieldCheck size={12} />
+                  )}
+                  <span>Restore guard</span>
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={isSavingCategoryVisibility}
+                onClick={() => handleHideFromCategory(entry)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-bold bg-white border border-slate-300 text-slate-700 hover:bg-red-600 hover:text-white hover:border-red-600 shadow-2xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {isSavingCategoryVisibility ? (
+                  <Loader2 size={12} className="animate-spin" />
+                ) : (
+                  <EyeOff size={12} />
+                )}
+                <span>Hide from page</span>
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -255,6 +392,11 @@ export function StorefrontCategoryVisibilityPanel() {
           <span className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
             {visibleEntries.length} visible
           </span>
+          {forcedVisibleEntries.length > 0 && (
+            <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
+              {forcedVisibleEntries.length} forced
+            </span>
+          )}
           {hiddenCategorySlugs.length > 0 && (
             <span className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-red-600 text-white">
               {hiddenCategorySlugs.length} hidden
@@ -283,8 +425,10 @@ export function StorefrontCategoryVisibilityPanel() {
             See every storefront page where this product appears.{" "}
             {mode === "edit" ? (
               <span>
-                Clicking <strong className="text-slate-800">Hide from page</strong> or{" "}
-                <strong className="text-slate-800">Unhide</strong> updates the live store immediately.
+                Clicking <strong className="text-slate-800">Hide from page</strong>,{" "}
+                <strong className="text-slate-800">Unhide</strong>,{" "}
+                <strong className="text-slate-800">Show anyway</strong>, or{" "}
+                <strong className="text-slate-800">Restore guard</strong> updates the live store immediately.
               </span>
             ) : (
               <span>Your choices will save when you create the product.</span>

@@ -49,6 +49,7 @@ export const createProductSchema = z.object({
   categoryId: z.string().nullish(),
   categorySlugs: z.array(z.string()).nullish(),
   hiddenCategorySlugs: z.array(z.string().trim().min(1).max(150)).nullish(),
+  forcedCategorySlugs: z.array(z.string().trim().min(1).max(150)).nullish(),
   brand: z.string().nullish(),
   brandId: z.string().nullish(),
   gender: z.string().nullish(),

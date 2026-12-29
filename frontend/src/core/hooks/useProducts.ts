@@ -43,6 +43,7 @@ export interface IBackendProduct {
   attributeSetCode?: string;
   categorySlugs?: string[];
   hiddenCategorySlugs?: string[];
+  forcedCategorySlugs?: string[];
   mapPrice?: number;
   msrpPrice?: number;
   qty?: number;

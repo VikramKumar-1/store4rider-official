@@ -279,23 +279,39 @@ describe("ProductValidator Category Query Isolation & Rally Tower Alias", () => 
     expect(actionCamSearchSlugs).not.toContain("camera-accessories");
   });
 
+  const extractGuardrailClauses = (andConditions: any[]): any[] => {
+    const out: any[] = [];
+    for (const c of andConditions) {
+      if (c?.$or && c.$or.some((sub: any) => sub?.forcedCategorySlugs?.$in)) {
+        for (const sub of c.$or) {
+          if (sub?.forcedCategorySlugs?.$in) continue;
+          if (Array.isArray(sub?.$and)) out.push(...sub.$and);
+          else out.push(sub);
+        }
+      } else {
+        out.push(c);
+      }
+    }
+    return out;
+  };
+
   it("excludes exhausts from performance-parts/spares, intercoms from bike-phone-holders, and T-shirts from action-cameras", () => {
     const perfReq = createMockReq("http://localhost/api/products?category=performance-parts");
-    const perfAnd = (ProductValidator.validateListQuery(perfReq).filters as any).$and;
+    const perfAnd = extractGuardrailClauses((ProductValidator.validateListQuery(perfReq).filters as any).$and);
     const perfExcludes = perfAnd.filter((c: any) => c.name?.$not || c.magentoCategories?.$not);
     expect(perfExcludes.length).toBeGreaterThanOrEqual(2);
     expect(perfExcludes.some((c: any) => c.name?.$not?.test("Red Rooster Stellar Exhaust"))).toBe(true);
     expect(perfExcludes.some((c: any) => c.name?.$not?.test("FuelX Pro+"))).toBe(false);
 
     const holderReq = createMockReq("http://localhost/api/products?category=bike-phone-holders");
-    const holderAnd = (ProductValidator.validateListQuery(holderReq).filters as any).$and;
+    const holderAnd = extractGuardrailClauses((ProductValidator.validateListQuery(holderReq).filters as any).$and);
     const holderExcludes = holderAnd.filter((c: any) => c.name?.$not || c.magentoCategories?.$not);
     expect(holderExcludes.some((c: any) => c.name?.$not?.test("BluArmor C50Pro Bluetooth Communicator"))).toBe(true);
     expect(holderExcludes.some((c: any) => c.name?.$not?.test("Beast T-Shirt"))).toBe(true);
     expect(holderExcludes.some((c: any) => c.name?.$not?.test("Bobogear Claw Grip Bike Mobile Holder"))).toBe(false);
 
     const camReq = createMockReq("http://localhost/api/products?category=action-cameras");
-    const camAnd = (ProductValidator.validateListQuery(camReq).filters as any).$and;
+    const camAnd = extractGuardrailClauses((ProductValidator.validateListQuery(camReq).filters as any).$and);
     const camExcludes = camAnd.filter((c: any) => c.name?.$not || c.magentoCategories?.$not);
     expect(camExcludes.some((c: any) => c.name?.$not?.test("Beast T-Shirt"))).toBe(true);
     expect(camExcludes.some((c: any) => c.name?.$not?.test("Qubo Bike Cam Pro"))).toBe(false);
@@ -315,7 +331,7 @@ describe("ProductValidator Category Query Isolation & Rally Tower Alias", () => 
 
     for (const accSlug of ["motorcycle-accessories-online", "bike-accessories"]) {
       const accReq = createMockReq(`http://localhost/api/products?category=${accSlug}`);
-      const accAnd = (ProductValidator.validateListQuery(accReq).filters as any).$and;
+      const accAnd = extractGuardrailClauses((ProductValidator.validateListQuery(accReq).filters as any).$and);
       const accExcludes = accAnd.filter((c: any) => c.name?.$not || c.magentoCategories?.$not);
       expect(accExcludes.some((c: any) => c.name?.$not?.test("BluArmor C50 Pro Bluetooth Communicator"))).toBe(true);
       expect(accExcludes.some((c: any) => c.name?.$not?.test("Parani M10 Intercom"))).toBe(true);
@@ -442,9 +458,10 @@ describe("ProductValidator Category Query Isolation & Rally Tower Alias", () => 
         if (!matchedCat) return false;
       }
 
-      const nameExcludes = andConditions.filter((c) => c.name?.$not);
-      const slugExcludes = andConditions.filter((c) => c.categorySlugs?.$nin);
-      const idExcludes = andConditions.filter((c) => c.categoryId?.$nin);
+      const guardrailClauses = extractGuardrailClauses(andConditions);
+      const nameExcludes = guardrailClauses.filter((c) => c.name?.$not);
+      const slugExcludes = guardrailClauses.filter((c) => c.categorySlugs?.$nin);
+      const idExcludes = guardrailClauses.filter((c) => c.categoryId?.$nin);
 
       const blockedByName = nameExcludes.some((c) => c.name.$not.test(doc.name));
       const blockedBySlug = slugExcludes.some((c) =>
@@ -612,6 +629,113 @@ describe("ProductValidator Category Query Isolation & Rally Tower Alias", () => 
     const xCrossExcludes = buildCategoryExclusionConditions(xCrossSlug);
     expect(xCrossExcludes.some((c: any) => c.categorySlugs?.$nin)).toBe(false);
     expect(getCategoryRegexRule(xCrossSlug).$or[0].$and).toBeUndefined();
+
+    // Per-product Admin guardrail override (`forcedCategorySlugs`) allows ONLY the forced product
+    const forcedMxHelmet = {
+      ...xCrossHelmet,
+      forcedCategorySlugs: ["off-road-motocross-riding-gear"],
+    };
+    expect(matchesClause({ $and: mxGearCatClauses }, forcedMxHelmet)).toBe(true);
+    expect(matchesClause({ $and: mxGearCatClauses }, xCrossHelmet)).toBe(false);
+    expect(doesProductMatchCategoryFacet(forcedMxHelmet, "off-road-motocross-riding-gear")).toBe(
+      true
+    );
+
+    // Forcing off-road-motocross-riding-gear must NOT bypass riding-gear guardrails
+    const rgReq = createMockReq("http://localhost/api/products?category=riding-gear");
+    const rgCatClauses = (ProductValidator.validateListQuery(rgReq).filters as any).$and.filter(
+      (c: any) =>
+        !(
+          c.slug?.$not ||
+          c.$or?.some((s: any) => s.basePrice || s.allowBackorders)
+        )
+    );
+    expect(matchesClause({ $and: rgCatClauses }, forcedMxHelmet)).toBe(false);
+    expect(doesProductMatchCategoryFacet(forcedMxHelmet, "riding-gear")).toBe(false);
+
+    // hiddenCategorySlugs still beats forcedCategorySlugs if both contain the same slug
+    const forcedAndHidden = {
+      ...forcedMxHelmet,
+      hiddenCategorySlugs: ["off-road-motocross-riding-gear"],
+    };
+    expect(matchesClause({ $and: mxGearCatClauses }, forcedAndHidden)).toBe(false);
+    expect(doesProductMatchCategoryFacet(forcedAndHidden, "off-road-motocross-riding-gear")).toBe(
+      false
+    );
+
+    // On L2+ pages with inherited L1 guardrails, forcing the L2 slug bypasses the L1 guardrail
+    const l2Slug = "smk-allterra-helmets";
+    const l2Req = createMockReq(
+      `http://localhost/api/products?category=motorcycle-helmets/off-road-helmets/${l2Slug}`
+    );
+    const l2CatClauses = (
+      ProductValidator.validateListQuery(l2Req, undefined, { [l2Slug]: "off-road-helmets" })
+        .filters as any
+    ).$and.filter(
+      (c: any) =>
+        !(
+          c.slug?.$not ||
+          c.$or?.some((s: any) => s.basePrice || s.allowBackorders)
+        )
+    );
+    const allterraWithBag = {
+      _id: "6cc000000000000000000003",
+      name: "SMK Allterra Helmet with Free Bag",
+      categoryId: "off-road-helmets",
+      categorySlugs: ["motorcycle-helmets", "off-road-helmets", l2Slug],
+      hiddenCategorySlugs: [],
+      forcedCategorySlugs: [],
+    };
+    expect(matchesClause({ $and: l2CatClauses }, allterraWithBag)).toBe(false);
+    expect(
+      matchesClause({ $and: l2CatClauses }, { ...allterraWithBag, forcedCategorySlugs: [l2Slug] })
+    ).toBe(true);
+
+    // Revalidation paths include forcedCategorySlugs
+    const { collectProductRevalidatePaths } = await import(
+      "../../../core/utils/storefrontRevalidate"
+    );
+    expect(
+      collectProductRevalidatePaths({
+        slug: "axor-x-cross-dual-visor",
+        forcedCategorySlugs: ["off-road-motocross-riding-gear"],
+      })
+    ).toContain("/off-road-motocross-riding-gear");
+
+    // Independent cross-excluded parent/child pairs do NOT inherit parent hiddenCategorySlugs
+    const { buildParentHiddenCategoryCondition } = await import("../product.category-constants");
+    expect(buildParentHiddenCategoryCondition("touring-pants", "riding-pants")).toBeNull();
+    expect(buildParentHiddenCategoryCondition("short-biking-boots", "riding-boots")).toBeNull();
+    expect(buildParentHiddenCategoryCondition("bike-phone-holders", "gadgets")).toBeNull();
+    // Non-cross-excluded L2s still inherit parent hiddenCategorySlugs
+    expect(
+      buildParentHiddenCategoryCondition("buy-smk-stellar-helmets-online", "full-face-helmets")
+    ).toEqual(
+      expect.objectContaining({
+        hiddenCategorySlugs: expect.objectContaining({
+          $nin: expect.arrayContaining(["full-face-helmets"]),
+        }),
+      })
+    );
+
+    // Price-SEO child of full-face-helmets (`helmets-between-rs-6000-10000`) matches full-face, NOT off-road
+    const priceReq = createMockReq(
+      "http://localhost/api/products?category=helmets-between-rs-6000-10000"
+    );
+    const priceAnd = (
+      ProductValidator.validateListQuery(priceReq, undefined, {
+        "helmets-between-rs-6000-10000": "full-face-helmets",
+      }).filters as any
+    ).$and;
+    const priceSeoOr = priceAnd.find((c: any) =>
+      c.$or?.some((s: any) => s.categorySlugs === "helmets-between-rs-6000-10000")
+    );
+    expect(priceSeoOr).toBeDefined();
+    // Dynamic branch of priceSeoOr must scope to full-face-helmets (NOT off-road-helmets)
+    const dynamicParentBranch = priceSeoOr.$or.find((s: any) => Array.isArray(s.$and))?.$and?.[0];
+    const dynamicJson = JSON.stringify(dynamicParentBranch);
+    expect(dynamicJson).toContain("full-face-helmets");
+    expect(dynamicJson).not.toContain("off-road-helmets");
   });
 
   it("honors per-product hiddenCategorySlugs on storefront queries without leaking into sibling categories or hiding from admin", async () => {
@@ -1193,6 +1317,7 @@ describe("DB-Backed Category Resolution, Bluetooth Helmets & Price-SEO Aliases",
       categoryId: "riding-gear",
       categorySlugs: ["riding-gear", "riding-pants", "touring-pants"],
       hiddenCategorySlugs: [CAT_TP_HEX, "RIDING-PANTS.html"],
+      forcedCategorySlugs: [CAT_TP_HEX, "OFF-ROAD-MOTOCROSS-RIDING-GEAR.html"],
       description: "Test create hiddenCategorySlugs normalization",
       qty: 1,
       stockStatus: 1,
@@ -1201,6 +1326,10 @@ describe("DB-Backed Category Resolution, Bluetooth Helmets & Price-SEO Aliases",
     expect(createMock).toHaveBeenCalledTimes(1);
     const savedPayload = createMock.mock.calls[0][0];
     expect(savedPayload.hiddenCategorySlugs).toEqual(["touring-pants", "riding-pants"]);
+    expect(savedPayload.forcedCategorySlugs).toEqual([
+      "touring-pants",
+      "off-road-motocross-riding-gear",
+    ]);
 
     const { buildSearchSlugs, LEAF_TO_PARENT_MAP } = await import("../product.category-constants");
     expect(buildSearchSlugs("riding-pants")).toEqual(

@@ -115,6 +115,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
   const [categoryId, setCategoryId] = useState("");
   const [categorySlugs, setCategorySlugs] = useState<string[]>([]);
   const [hiddenCategorySlugs, setHiddenCategorySlugs] = useState<string[]>([]);
+  const [forcedCategorySlugs, setForcedCategorySlugs] = useState<string[]>([]);
   const [isSavingCategoryVisibility, setIsSavingCategoryVisibility] = useState(false);
   const hydratedProductKeyRef = useRef<string>("");
   const [productType, setProductType] = useState<"simple" | "configurable">("simple");
@@ -458,6 +459,11 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
           ? existingProduct.hiddenCategorySlugs.filter((s: unknown): s is string => typeof s === "string" && s.trim().length > 0)
           : []
       );
+      setForcedCategorySlugs(
+        Array.isArray((existingProduct as any).forcedCategorySlugs)
+          ? (existingProduct as any).forcedCategorySlugs.filter((s: unknown): s is string => typeof s === "string" && s.trim().length > 0)
+          : []
+      );
       setProductType((existingProduct.productType as any) || "simple");
       setStatus(existingProduct.status || "published");
       setVisibility(existingProduct.visibility || "Catalog, Search");
@@ -720,6 +726,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
             if (draft.categoryId) setCategoryId(draft.categoryId);
             if (Array.isArray(draft.categorySlugs)) setCategorySlugs(draft.categorySlugs);
             if (Array.isArray(draft.hiddenCategorySlugs)) setHiddenCategorySlugs(draft.hiddenCategorySlugs);
+            if (Array.isArray(draft.forcedCategorySlugs)) setForcedCategorySlugs(draft.forcedCategorySlugs);
             if (draft.productType) setProductType(draft.productType);
             if (draft.status) setStatus(draft.status);
             if (draft.visibility) setVisibility(draft.visibility);
@@ -790,6 +797,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
           categoryId,
           categorySlugs,
           hiddenCategorySlugs,
+          forcedCategorySlugs,
           productType,
           status,
           visibility,
@@ -845,7 +853,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
 
     return () => clearTimeout(timer);
   }, [
-    mode, name, sku, slug, brand, categoryId, categorySlugs, hiddenCategorySlugs, productType, status,
+    mode, name, sku, slug, brand, categoryId, categorySlugs, hiddenCategorySlugs, forcedCategorySlugs, productType, status,
     visibility, countryOfManufacture, weight, weightUnit, basePrice, specialPrice,
     specialPriceFromDate, specialPriceToDate, mapPrice, msrpPrice, qty, stockStatus,
     outOfStockQty, minCartQty, maxCartQty, notifyOnStockBelow, allowBackorders,
@@ -867,6 +875,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
     setCategoryId("");
     setCategorySlugs([]);
     setHiddenCategorySlugs([]);
+    setForcedCategorySlugs([]);
     setProductType("simple");
     setCountryOfManufacture("India");
     setWeight("");
@@ -1163,16 +1172,35 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
     }
   };
 
-  const updateHiddenCategorySlugs = async (nextSlugs: string[], feedbackText?: string) => {
-    const normalizedNext = Array.from(
-      new Set(
-        nextSlugs
-          .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
-          .map((s) => s.toLowerCase().trim())
-      )
-    );
-    const prevSlugs = hiddenCategorySlugs;
-    setHiddenCategorySlugs(normalizedNext);
+  const updateCategoryVisibilityOverrides = async (
+    next: { hiddenCategorySlugs?: string[]; forcedCategorySlugs?: string[] },
+    feedbackText?: string
+  ) => {
+    const normalizeList = (arr: string[]) =>
+      Array.from(
+        new Set(
+          arr
+            .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+            .map((s) => s.toLowerCase().trim())
+        )
+      );
+
+    const prevHidden = hiddenCategorySlugs;
+    const prevForced = forcedCategorySlugs;
+    const patch: Record<string, string[]> = {};
+
+    if (next.hiddenCategorySlugs !== undefined) {
+      const normalizedHidden = normalizeList(next.hiddenCategorySlugs);
+      setHiddenCategorySlugs(normalizedHidden);
+      patch.hiddenCategorySlugs = normalizedHidden;
+    }
+    if (next.forcedCategorySlugs !== undefined) {
+      const normalizedForced = normalizeList(next.forcedCategorySlugs);
+      setForcedCategorySlugs(normalizedForced);
+      patch.forcedCategorySlugs = normalizedForced;
+    }
+
+    if (Object.keys(patch).length === 0) return;
 
     if (mode !== "edit") {
       if (feedbackText) toast.info(`${feedbackText} (will save when product is created)`);
@@ -1186,12 +1214,13 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
     try {
       await updateProduct.mutateAsync({
         id,
-        data: { hiddenCategorySlugs: normalizedNext },
+        data: patch,
         skipProductDetailInvalidate: true,
       });
       toast.success(feedbackText || "Storefront category visibility saved!");
     } catch (err: any) {
-      setHiddenCategorySlugs(prevSlugs);
+      if (next.hiddenCategorySlugs !== undefined) setHiddenCategorySlugs(prevHidden);
+      if (next.forcedCategorySlugs !== undefined) setForcedCategorySlugs(prevForced);
       toast.error(
         err?.response?.data?.error ||
           err?.response?.data?.message ||
@@ -1202,6 +1231,12 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
       setIsSavingCategoryVisibility(false);
     }
   };
+
+  const updateHiddenCategorySlugs = (nextSlugs: string[], feedbackText?: string) =>
+    updateCategoryVisibilityOverrides({ hiddenCategorySlugs: nextSlugs }, feedbackText);
+
+  const updateForcedCategorySlugs = (nextSlugs: string[], feedbackText?: string) =>
+    updateCategoryVisibilityOverrides({ forcedCategorySlugs: nextSlugs }, feedbackText);
 
   // Submit Handler: Validates and opens Final Review Modal
   const handleSubmit = (e: React.FormEvent) => {
@@ -1336,6 +1371,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
       categoryId: categoryId || undefined,
       categorySlugs: categorySlugs.length > 0 ? categorySlugs : (categoryId ? [categoryId] : undefined),
       hiddenCategorySlugs,
+      forcedCategorySlugs,
       attributeSetCode,
       productType,
       status,
@@ -1523,7 +1559,11 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
     setCategorySlugs,
     hiddenCategorySlugs,
     setHiddenCategorySlugs,
+    forcedCategorySlugs,
+    setForcedCategorySlugs,
     updateHiddenCategorySlugs,
+    updateForcedCategorySlugs,
+    updateCategoryVisibilityOverrides,
     isSavingCategoryVisibility,
     applyCategoryBlueprint,
     activeBlueprint,

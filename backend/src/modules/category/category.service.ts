@@ -175,7 +175,9 @@ export class CategoryService {
             { categoryId: oldSlug },
             { $set: { categoryId: newSlug } }
           ).exec?.();
-          const replaceSlugInArrayField = async (field: "categorySlugs" | "hiddenCategorySlugs") => {
+          const replaceSlugInArrayField = async (
+            field: "categorySlugs" | "hiddenCategorySlugs" | "forcedCategorySlugs"
+          ) => {
             const docs = await ProductModel.find({ [field]: oldSlug })
               .select(`_id ${field}`)
               .lean()
@@ -196,6 +198,7 @@ export class CategoryService {
           await Promise.all([
             replaceSlugInArrayField("categorySlugs"),
             replaceSlugInArrayField("hiddenCategorySlugs"),
+            replaceSlugInArrayField("forcedCategorySlugs"),
           ]);
         }
       } catch {
