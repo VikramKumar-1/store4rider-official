@@ -461,6 +461,15 @@ describe("ProductService.getAggregations — Out-of-stock variant color/size exc
     expect(aggs.sizes).toEqual([{ name: "M", count: 1 }]);
     expect(aggs.priceCounts["3k-6k"]).toBe(1);
     expect(aggs.priceCounts["under-3k"]).toBe(0);
+    expect(aggs.seoPriceBounds).toBeUndefined();
+
+    mockExec.mockResolvedValueOnce([]);
+    const seoAggs = await ProductService.getAggregations(
+      {},
+      "best-helmets-under-rs-5000",
+      { category: "best-helmets-under-rs-5000" }
+    );
+    expect(seoAggs.seoPriceBounds).toEqual({ maxPrice: 5000 });
   });
 
   it("detects legacy configurableVariations parents whose child products are all out of stock", async () => {

@@ -180,13 +180,14 @@ export const NavMobileDrawer: React.FC<NavMobileDrawerProps> = ({
                                   const cleanLabel = link.label.trim().toLowerCase();
                                   const cleanGroup = group.group?.trim().toLowerCase();
                                   const cleanParent = item.label.trim().toLowerCase();
+                                  const hasSubGroups = Array.isArray(link.subGroups) && link.subGroups.length > 0;
 
                                   // Avoid repeating group heading
-                                  if (cleanGroup && (cleanLabel === cleanGroup || (group.groupHref && link.href === group.groupHref))) {
+                                  if (cleanGroup && (cleanLabel === cleanGroup || (!hasSubGroups && group.groupHref && link.href === group.groupHref))) {
                                     return false;
                                   }
                                   // Avoid repeating parent category link
-                                  if (cleanLabel === cleanParent || link.href === item.href) {
+                                  if (cleanLabel === cleanParent || (!hasSubGroups && link.href === item.href)) {
                                     return false;
                                   }
                                   return true;
@@ -197,10 +198,105 @@ export const NavMobileDrawer: React.FC<NavMobileDrawerProps> = ({
                                   group.group.trim().toLowerCase() !== item.label.trim().toLowerCase()
                                 );
 
+                                const isGroupSyncing =
+                                  item.id !== "guides" &&
+                                  !item.isCustom &&
+                                  !item.hasCustomSubmenu &&
+                                  (item.id === "shop-by-brand"
+                                    ? (isBrandsSyncing ?? isNavSyncing)
+                                    : (isCategoriesSyncing ?? isNavSyncing));
+                                const hasGroupSubGroups =
+                                  !isGroupSyncing &&
+                                  Array.isArray(group.subGroups) &&
+                                  group.subGroups.length > 0;
+                                const groupHeaderNestedKey = `grp-${item.id}-${gIdx}`;
+                                const isGroupHeaderNestedOpen =
+                                  hasGroupSubGroups && expandedNestedKey === groupHeaderNestedKey;
+
                                 return (
                                   <div key={gIdx} className="mb-3.5 last:mb-1 w-full">
                                     {shouldShowHeader ? (
-                                      group.groupHref ? (
+                                      hasGroupSubGroups ? (
+                                        <div className="mb-2 px-1 mt-3 first:mt-0">
+                                          <div className="flex items-start justify-between gap-1 border-b border-neutral-200/60 pb-1.5">
+                                            {group.groupHref ? (
+                                              <Link
+                                                href={group.groupHref}
+                                                onClick={onClose}
+                                                onMouseEnter={() => {
+                                                  if (group.groupHref) router.prefetch(group.groupHref);
+                                                }}
+                                                className="flex-1 min-w-0 cursor-pointer group/cat"
+                                              >
+                                                <h4 className="text-[12.5px] font-bold text-neutral-900 uppercase tracking-widest flex items-start gap-2 leading-snug group-hover/cat:text-brand transition-colors">
+                                                  <span className="w-1.5 h-1.5 rounded-full bg-banner shadow-xs shrink-0 mt-1.5" />
+                                                  <span className="flex-1 min-w-0 break-words whitespace-normal">{group.group}</span>
+                                                </h4>
+                                              </Link>
+                                            ) : (
+                                              <button
+                                                type="button"
+                                                aria-expanded={isGroupHeaderNestedOpen}
+                                                onClick={() =>
+                                                  setExpandedNestedKey(
+                                                    isGroupHeaderNestedOpen ? null : groupHeaderNestedKey
+                                                  )
+                                                }
+                                                className="flex-1 min-w-0 text-left cursor-pointer"
+                                              >
+                                                <h4 className="text-[12.5px] font-bold text-neutral-900 uppercase tracking-widest flex items-start gap-2 leading-snug">
+                                                  <span className="w-1.5 h-1.5 rounded-full bg-banner shadow-xs shrink-0 mt-1.5" />
+                                                  <span className="flex-1 min-w-0 break-words whitespace-normal">{group.group}</span>
+                                                </h4>
+                                              </button>
+                                            )}
+                                            <button
+                                              type="button"
+                                              aria-label={`Toggle ${group.group} submenu`}
+                                              aria-expanded={isGroupHeaderNestedOpen}
+                                              onClick={() =>
+                                                setExpandedNestedKey(
+                                                  isGroupHeaderNestedOpen ? null : groupHeaderNestedKey
+                                                )
+                                              }
+                                              className="p-1 rounded-md text-neutral-500 hover:bg-neutral-100 shrink-0 cursor-pointer"
+                                            >
+                                              <ChevronDownIcon
+                                                className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                                                  isGroupHeaderNestedOpen ? "rotate-180 text-brand" : ""
+                                                }`}
+                                              />
+                                            </button>
+                                          </div>
+                                          {isGroupHeaderNestedOpen && (
+                                            <div className="ml-2 pl-3 my-1.5 border-l-2 border-neutral-200/80 space-y-2">
+                                              {(group.subGroups || []).map((sg, sgIdx) => (
+                                                <div key={sgIdx}>
+                                                  {sg.group && (
+                                                    <div className="text-[10.5px] font-bold uppercase tracking-wider text-neutral-500 px-2 py-1 flex items-center gap-1.5">
+                                                      <span className="w-1 h-1 rounded-full bg-banner shrink-0" />
+                                                      <span>{sg.group}</span>
+                                                    </div>
+                                                  )}
+                                                  <ul className="space-y-0.5">
+                                                    {sg.items.map((nestedLink, nlIdx) => (
+                                                      <li key={nlIdx}>
+                                                        <Link
+                                                          href={nestedLink.href}
+                                                          onClick={onClose}
+                                                          className="block text-[12.5px] text-neutral-600 hover:text-brand hover:bg-neutral-50 rounded-lg px-2 py-1.5 transition-colors"
+                                                        >
+                                                          {nestedLink.label}
+                                                        </Link>
+                                                      </li>
+                                                    ))}
+                                                  </ul>
+                                                </div>
+                                              ))}
+                                            </div>
+                                          )}
+                                        </div>
+                                      ) : group.groupHref ? (
                                         <Link
                                           href={group.groupHref}
                                           onClick={onClose}
@@ -222,6 +318,32 @@ export const NavMobileDrawer: React.FC<NavMobileDrawerProps> = ({
                                           </h4>
                                         </div>
                                       )
+                                    ) : hasGroupSubGroups ? (
+                                      <div className="mb-2 space-y-2">
+                                        {(group.subGroups || []).map((sg, sgIdx) => (
+                                          <div key={sgIdx}>
+                                            {sg.group && (
+                                              <div className="text-[10.5px] font-bold uppercase tracking-wider text-neutral-500 px-2 py-1 flex items-center gap-1.5">
+                                                <span className="w-1 h-1 rounded-full bg-banner shrink-0" />
+                                                <span>{sg.group}</span>
+                                              </div>
+                                            )}
+                                            <ul className="space-y-0.5">
+                                              {sg.items.map((nestedLink, nlIdx) => (
+                                                <li key={nlIdx}>
+                                                  <Link
+                                                    href={nestedLink.href}
+                                                    onClick={onClose}
+                                                    className="block text-[12.5px] text-neutral-600 hover:text-brand hover:bg-neutral-50 rounded-lg px-2 py-1.5 transition-colors"
+                                                  >
+                                                    {nestedLink.label}
+                                                  </Link>
+                                                </li>
+                                              ))}
+                                            </ul>
+                                          </div>
+                                        ))}
+                                      </div>
                                     ) : null}
 
                                     <ul className="flex flex-col gap-0.5 w-full">

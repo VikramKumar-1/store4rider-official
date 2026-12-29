@@ -31,6 +31,7 @@ export interface NavMenuGroup {
   group: string;
   groupHref?: string;
   items: NavMenuLinkItem[];
+  subGroups?: NavMenuSubGroup[];
 }
 
 /**

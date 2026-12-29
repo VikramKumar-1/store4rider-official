@@ -2176,6 +2176,19 @@ export class ProductService {
         .sort((a, b) => b.count - a.count);
     }
 
+    const hasSingleSeoPriceBounds =
+      !rawAggCat.includes(",") &&
+      Boolean(
+        parsedSeoAggCat &&
+          (parsedSeoAggCat.minPrice !== undefined || parsedSeoAggCat.maxPrice !== undefined)
+      );
+    const seoPriceBounds = hasSingleSeoPriceBounds
+      ? {
+          ...(parsedSeoAggCat!.minPrice !== undefined ? { minPrice: parsedSeoAggCat!.minPrice } : {}),
+          ...(parsedSeoAggCat!.maxPrice !== undefined ? { maxPrice: parsedSeoAggCat!.maxPrice } : {}),
+        }
+      : undefined;
+
     const result: any = {
       brands: Array.from(brandsMap.entries())
         .map(([name, count]) => ({ name, count }))
@@ -2197,6 +2210,7 @@ export class ProductService {
         max: overallMaxPrice 
       },
       priceCounts,
+      seoPriceBounds,
       filterConfig: undefined,
     };
 

@@ -268,4 +268,146 @@ describe("NavDesktopLinks — No 1-Second Hidden Item Flash During DB Sync", () 
     fireEvent.mouseLeave(fullFaceLink.closest("li")!);
     expect(screen.queryByTestId("nav-nested-submenu-panel")).toBeNull();
   });
+
+  it("keeps a Shop by Budget nested link visible inside Riding Pants even when its href matches the groupHref", () => {
+    const items = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, [], [], {
+      items: [
+        {
+          id: "riding-gear",
+          isCustom: false,
+          isVisible: true,
+          sortOrder: 2,
+          megaMenuGroups: [
+            {
+              group: "Riding Pants",
+              groupHref: "/riding-gear/riding-pants",
+              isVisible: true,
+              sortOrder: 1,
+              items: [
+                {
+                  label: "Shop by Budget",
+                  href: "/riding-gear/riding-pants",
+                  isVisible: true,
+                  sortOrder: 1,
+                  subGroups: [
+                    {
+                      group: "",
+                      isVisible: true,
+                      sortOrder: 1,
+                      items: [
+                        {
+                          label: "Riding Pants Below Rs.7000",
+                          href: "/riding-gear/riding-pants/riding-pants-below-rs-7000",
+                          isVisible: true,
+                          sortOrder: 1,
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    render(
+      <NavDesktopLinks
+        items={items}
+        isLight={true}
+        hoveredNavId="riding-gear"
+        hoveredMenuId="riding-gear"
+        isCategoriesSyncing={false}
+        isBrandsSyncing={false}
+        onNavEnter={vi.fn()}
+        onNavLeave={vi.fn()}
+      />
+    );
+
+    const budgetLink = screen.getByText("Shop by Budget");
+    expect(budgetLink).toBeDefined();
+    fireEvent.mouseEnter(budgetLink.closest("li")!);
+    expect(screen.getByText("Riding Pants Below Rs.7000")).toBeDefined();
+  });
+
+  it("keeps group-level Shop by Budget collapsed by default under Riding Pants and opens/closes on hover or click", () => {
+    const items = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, [], [], {
+      items: [
+        {
+          id: "riding-gear",
+          isCustom: false,
+          isVisible: true,
+          sortOrder: 2,
+          megaMenuGroups: [
+            {
+              group: "Riding Pants",
+              groupHref: "/riding-gear/riding-pants",
+              isVisible: true,
+              sortOrder: 1,
+              items: [
+                {
+                  label: "Riding Jeans",
+                  href: "/riding-gear/riding-pants/riding-jeans",
+                  isVisible: true,
+                  sortOrder: 1,
+                },
+              ],
+              subGroups: [
+                {
+                  group: "Shop by Budget",
+                  isVisible: true,
+                  sortOrder: 1,
+                  items: [
+                    {
+                      label: "Budget Riding Pants",
+                      href: "/riding-gear/riding-pants/riding-pants-below-rs-7000",
+                      isVisible: true,
+                      sortOrder: 1,
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    render(
+      <NavDesktopLinks
+        items={items}
+        isLight={true}
+        hoveredNavId="riding-gear"
+        hoveredMenuId="riding-gear"
+        isCategoriesSyncing={false}
+        isBrandsSyncing={false}
+        onNavEnter={vi.fn()}
+        onNavLeave={vi.fn()}
+      />
+    );
+
+    const ridingJeans = screen.getByText("Riding Jeans");
+    const toggleBtn = screen.getByRole("button", { name: "Toggle Riding Pants submenu" });
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+    // Shop by Budget is hidden inside Riding Pants by default
+    expect(screen.queryByTestId("nav-group-nested-submenu-panel")).toBeNull();
+    expect(screen.queryByText("Shop by Budget")).toBeNull();
+
+    // Hovering Riding Pants heading reveals Shop by Budget and its links right below Riding Pants (before Riding Jeans)
+    fireEvent.mouseEnter(toggleBtn.parentElement!.parentElement!);
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+    const panel = screen.getByTestId("nav-group-nested-submenu-panel");
+    expect(panel).toBeDefined();
+    expect(screen.getByText("Shop by Budget")).toBeDefined();
+    expect(screen.getByText("Budget Riding Pants")).toBeDefined();
+    expect(
+      Boolean(panel.compareDocumentPosition(ridingJeans) & Node.DOCUMENT_POSITION_FOLLOWING)
+    ).toBe(true);
+
+    // Leaving Riding Pants closes it again
+    fireEvent.mouseLeave(toggleBtn.parentElement!.parentElement!);
+    expect(screen.queryByTestId("nav-group-nested-submenu-panel")).toBeNull();
+    expect(screen.queryByText("Shop by Budget")).toBeNull();
+  });
 });

@@ -8,12 +8,102 @@ export interface CatalogPriceRange {
   max: number | undefined;
 }
 
+export interface SeoPriceBounds {
+  minPrice?: number;
+  maxPrice?: number;
+}
+
 export const CATALOG_PRICE_RANGES: readonly CatalogPriceRange[] = [
   { label: "< ₹3,000", short: "₹0.00 - ₹2,999.99", id: "under-3k", min: undefined, max: 3000 },
   { label: "₹3k – ₹6k", short: "₹3,000.00 - ₹5,999.99", id: "3k-6k", min: 3000, max: 6000 },
   { label: "₹6k – ₹10k", short: "₹6,000.00 - ₹9,999.99", id: "6k-10k", min: 6000, max: 10000 },
   { label: "> ₹10,000", short: "₹10,000.00 and above", id: "above-10k", min: 10000, max: undefined },
 ];
+
+function formatInrTwoDecimals(amount: number): string {
+  return `₹${amount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function formatInrShortBound(amount: number): string {
+  if (amount >= 1000 && amount % 1000 === 0) {
+    return `₹${amount / 1000}k`;
+  }
+  return `₹${amount.toLocaleString("en-IN")}`;
+}
+
+/**
+ * Intersects global catalog price buckets with an active price-SEO category's
+ * bounds (e.g. `best-helmets-under-rs-5000` -> `{ maxPrice: 5000 }`) so the
+ * sidebar never shows impossible upper bounds like `₹3,000.00 - ₹5,999.99` on
+ * an "Under Rs.5,000" page.
+ *
+ * Returns the exact untouched `CATALOG_PRICE_RANGES` reference when no bounds apply.
+ */
+export function resolveCatalogPriceRanges(
+  seoPriceBounds?: SeoPriceBounds | null
+): readonly CatalogPriceRange[] {
+  const seoMin =
+    typeof seoPriceBounds?.minPrice === "number" && Number.isFinite(seoPriceBounds.minPrice)
+      ? seoPriceBounds.minPrice
+      : undefined;
+  const seoMax =
+    typeof seoPriceBounds?.maxPrice === "number" && Number.isFinite(seoPriceBounds.maxPrice)
+      ? seoPriceBounds.maxPrice
+      : undefined;
+
+  if (seoMin === undefined && seoMax === undefined) {
+    return CATALOG_PRICE_RANGES;
+  }
+
+  const result: CatalogPriceRange[] = [];
+  for (const range of CATALOG_PRICE_RANGES) {
+    const rawMin = range.min ?? 0;
+    const rawMax = range.max ?? Infinity;
+
+    const minTightened = seoMin !== undefined && seoMin > rawMin;
+    const maxTightened = seoMax !== undefined && seoMax < rawMax;
+
+    const effectiveMinNum = minTightened ? seoMin! : rawMin;
+    const effectiveMaxNum = maxTightened ? seoMax! : rawMax;
+
+    // Exclude buckets completely outside or degenerate against the SEO category bound
+    if (effectiveMinNum >= effectiveMaxNum) {
+      continue;
+    }
+
+    if (!minTightened && !maxTightened) {
+      result.push(range);
+      continue;
+    }
+
+    const effectiveMin = minTightened ? seoMin : range.min;
+    const effectiveMax = maxTightened ? seoMax : range.max;
+
+    const short =
+      effectiveMax !== undefined
+        ? `${formatInrTwoDecimals(effectiveMin ?? 0)} - ${formatInrTwoDecimals(
+            maxTightened ? effectiveMax : effectiveMax - 0.01
+          )}`
+        : `${formatInrTwoDecimals(effectiveMin ?? 0)} and above`;
+
+    const label =
+      effectiveMin === undefined && effectiveMax !== undefined
+        ? `< ₹${effectiveMax.toLocaleString("en-IN")}`
+        : effectiveMax === undefined && effectiveMin !== undefined
+        ? `> ₹${effectiveMin.toLocaleString("en-IN")}`
+        : `${formatInrShortBound(effectiveMin ?? 0)} – ${formatInrShortBound(effectiveMax!)}`;
+
+    result.push({
+      id: range.id,
+      min: effectiveMin,
+      max: effectiveMax,
+      short,
+      label,
+    });
+  }
+
+  return result;
+}
 
 const JUNK_VARIANT_VALUES = new Set(["standard", "default", "none", "n/a", "na", "-", "--"]);
 

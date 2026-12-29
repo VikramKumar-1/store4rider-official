@@ -595,9 +595,53 @@ export function resolveStorefrontNavItems(
           group: String(grp.group || "").trim(),
           groupHref: cleanGroupHref,
           items: visibleSubItems,
+          subGroups: resolveConfiguredSubGroups(grp.subGroups),
         };
       })
-      .filter((grp) => grp.items.length > 0);
+      .filter((grp) => grp.items.length > 0 || Boolean(grp.subGroups?.length));
+  };
+
+  const filterDefaultSubGroups = (
+    rawSubGroups: NavMenuSubGroup[] | undefined,
+    topLevelHref: string
+  ): NavMenuSubGroup[] | undefined => {
+    if (!rawSubGroups?.length) return undefined;
+    const filtered = rawSubGroups
+      .filter((ng) => {
+        const ngLeaf = extractLeafSlug(ng.groupHref);
+        return !ngLeaf || !hiddenSlugs.has(ngLeaf);
+      })
+      .map((ng) => ({
+        ...ng,
+        items: ng.items
+          .filter((leafItem) => {
+            const leafSlug = extractLeafSlug(leafItem.href);
+            return !leafSlug || !hiddenSlugs.has(leafSlug);
+          })
+          .map((leafItem) => {
+            if (flatDbCategories.length === 0) return leafItem;
+            const leafSlug = extractLeafSlug(leafItem.href);
+            const matchedCat = flatDbCategories.find((c) => {
+              const cSlug = String(c?.slug || "").trim().toLowerCase();
+              return cSlug && (cSlug === leafSlug || areCategorySlugsEquivalent(cSlug, leafSlug));
+            });
+            if (!matchedCat) return leafItem;
+            const canonicalHref = getCanonicalHrefForMenuCategory(
+              matchedCat,
+              topLevelHref,
+              String(matchedCat.slug || leafSlug)
+            );
+            return {
+              ...leafItem,
+              href: canonicalHref || leafItem.href,
+              label: matchedCat.menuLabel || leafItem.label,
+              badge: matchedCat.badge || leafItem.badge,
+              badgeColor: matchedCat.badgeColor || leafItem.badgeColor,
+            };
+          }),
+      }))
+      .filter((ng) => ng.items.length > 0);
+    return filtered.length > 0 ? filtered : undefined;
   };
 
   const resolvedBaseItems = baseItems
@@ -637,6 +681,10 @@ export function resolveStorefrontNavItems(
       const isBrandNav = isBrandNavItem(item);
       const existingItemSlugsInMenu = item.megaMenuItems.flatMap((g) => [
         ...(g.groupHref ? [extractLeafSlug(g.groupHref)] : []),
+        ...(g.subGroups || []).flatMap((ng) => [
+          ...(ng.groupHref ? [extractLeafSlug(ng.groupHref)] : []),
+          ...ng.items.map((leafItem) => extractLeafSlug(leafItem.href)),
+        ]),
         ...g.items.flatMap((sub) => [
           extractLeafSlug(sub.href),
           ...(sub.subGroups || []).flatMap((ng) => [
@@ -689,44 +737,9 @@ export function resolveStorefrontNavItems(
       })
         .map((subItem) => {
           if (!subItem.subGroups?.length) return subItem;
-          const filteredSubGroups = subItem.subGroups
-            .filter((ng) => {
-              const ngLeaf = extractLeafSlug(ng.groupHref);
-              return !ngLeaf || !hiddenSlugs.has(ngLeaf);
-            })
-            .map((ng) => ({
-              ...ng,
-              items: ng.items
-                .filter((leafItem) => {
-                  const leafSlug = extractLeafSlug(leafItem.href);
-                  return !leafSlug || !hiddenSlugs.has(leafSlug);
-                })
-                .map((leafItem) => {
-                  if (flatDbCategories.length === 0) return leafItem;
-                  const leafSlug = extractLeafSlug(leafItem.href);
-                  const matchedCat = flatDbCategories.find((c) => {
-                    const cSlug = String(c?.slug || "").trim().toLowerCase();
-                    return cSlug && (cSlug === leafSlug || areCategorySlugsEquivalent(cSlug, leafSlug));
-                  });
-                  if (!matchedCat) return leafItem;
-                  const canonicalHref = getCanonicalHrefForMenuCategory(
-                    matchedCat,
-                    item.href,
-                    String(matchedCat.slug || leafSlug)
-                  );
-                  return {
-                    ...leafItem,
-                    href: canonicalHref || leafItem.href,
-                    label: matchedCat.menuLabel || leafItem.label,
-                    badge: matchedCat.badge || leafItem.badge,
-                    badgeColor: matchedCat.badgeColor || leafItem.badgeColor,
-                  };
-                }),
-            }))
-            .filter((ng) => ng.items.length > 0);
           return {
             ...subItem,
-            subGroups: filteredSubGroups.length > 0 ? filteredSubGroups : undefined,
+            subGroups: filterDefaultSubGroups(subItem.subGroups, item.href),
           };
         });
 
@@ -839,9 +852,10 @@ export function resolveStorefrontNavItems(
         return {
           ...group,
           items: visibleItems,
+          subGroups: filterDefaultSubGroups(group.subGroups, item.href),
         };
       })
-      .filter((group) => group.items.length > 0);
+      .filter((group) => group.items.length > 0 || Boolean(group.subGroups?.length));
 
       const featured = item.megaMenuFeatured;
       let megaMenuFeatured = featured;

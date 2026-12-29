@@ -60,6 +60,7 @@ export interface INavbarGroupConfig {
   isVisible?: boolean;
   sortOrder?: number;
   items: INavbarSubItemConfig[];
+  subGroups?: INavbarNestedGroupConfig[];
 }
 
 export interface INavbarSlotConfig {

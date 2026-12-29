@@ -835,4 +835,67 @@ describe("Category Specifications & Attributes Template Utilities", () => {
     });
     expect(unconfiguredSpecs).toEqual([]);
   });
+
+  it("ignores non-teeth sprocket metadata like Rear sprocket mounting holes (6) and preserves 43T and 103+1 chain links", () => {
+    const chainSprocketTemplate = [
+      { key: "front_sprocket_teeth", label: "Front Sprocket Teeth" },
+      { key: "rear_sprocket_teeth", label: "Rear Sprocket Teeth" },
+      { key: "chain_links", label: "Chain Links" },
+      { key: "motorcycle_model", label: "Motorcycle Model" },
+    ];
+
+    const specs = buildSpecificationsFromTemplate(chainSprocketTemplate, null, {
+      name: "Triumph speed/Scrambler 400 Brass X-Ring Noise Free Chain Sprocket Kit by Rolon - HXRC-452NF",
+      shortDescription:
+        "<p>If the chain on your Triumphspeed/Scrambler 400 is stretched or the sprocket teeth look hooked, this complete kit covers it: front sprocket, rear sprocket and chain, sized 15T / 43T with 103+1 links.</p>",
+      description: `
+        <ul>
+          <li>Suitable Motorcycle : Triumphspeed/Scrambler 400</li>
+          <li>Front Sprocket (Z) : 15T Rear Sprocket (Z) : 43T</li>
+          <li>Number of Chain Links : 103+1</li>
+          <li>Chain : R520HXRC-103+1 (Brass X-Ring Noise Free)</li>
+          <li>Rear sprocket mounting holes : 6</li>
+          <li>Rolon catalogue part number : KIT HXRC 452NF</li>
+        </ul>
+      `,
+    });
+
+    expect(specs.map((s) => ({ key: s.key, value: s.value }))).toEqual([
+      { key: "front_sprocket_teeth", value: "15T" },
+      { key: "rear_sprocket_teeth", value: "43T" },
+      { key: "chain_links", value: "103+1" },
+      { key: "motorcycle_model", value: "Triumphspeed/Scrambler 400" },
+    ]);
+
+    // Also preserves explicit mounting holes field when configured by admin
+    const withHolesTemplate = [
+      ...chainSprocketTemplate,
+      { key: "rear_sprocket_mounting_holes", label: "Rear Sprocket Mounting Holes" },
+    ];
+    const specsWithHoles = buildSpecificationsFromTemplate(withHolesTemplate, null, {
+      name: "Triumph Speed 400 Chain Sprocket Kit",
+      description: `
+        <ul>
+          <li>Front Sprocket (Z) : 15T Rear Sprocket (Z) : 43T</li>
+          <li>Rear sprocket mounting holes : 6</li>
+          <li>Front sprocket mounting holes : 4</li>
+          <li>Number of Chain Links : 103+1</li>
+        </ul>
+      `,
+    });
+    expect(specsWithHoles.map((s) => ({ key: s.key, value: s.value }))).toEqual([
+      { key: "front_sprocket_teeth", value: "15T" },
+      { key: "rear_sprocket_teeth", value: "43T" },
+      { key: "chain_links", value: "103+1" },
+      { key: "motorcycle_model", value: "Triumph Speed 400" },
+      { key: "rear_sprocket_mounting_holes", value: "6" },
+    ]);
+
+    // Tier 3 chain links extraction also preserves +1 master-link notation
+    const prosePlusOne = buildSpecificationsFromTemplate(chainSprocketTemplate, null, {
+      name: "Rolon Kit for Triumph Speed 400",
+      shortDescription: "<p>Complete drivetrain kit sized 15T / 43T with 103+1 links.</p>",
+    });
+    expect(prosePlusOne.find((s) => s.key === "chain_links")?.value).toBe("103+1 Links");
+  });
 });

@@ -217,6 +217,24 @@ const EXACT_CONCEPT_LOOKUP: Map<string, SpecConcept> = (() => {
   return map;
 })();
 
+const FRONT_SPROCKET_MIN_TEETH = 8;
+const FRONT_SPROCKET_MAX_TEETH = 25;
+const REAR_SPROCKET_MIN_TEETH = 24;
+const REAR_SPROCKET_MAX_TEETH = 75;
+
+/**
+ * Returns true when a sprocket-related spec key describes non-tooth metadata
+ * (e.g. "Rear sprocket mounting holes", "bolt pattern", "BCD", "pitch") so it
+ * can never be misclassified or parsed as sprocket tooth count.
+ */
+function isNonTeethSprocketKey(raw: string): boolean {
+  const spaced = ` ${normalizeLookupKey(raw).replace(/_/g, " ")} `;
+  if (/\b(?:teeth|tooth)\b/i.test(spaced)) return false;
+  return /\b(?:mounting|holes?|bolts?|screws?|nuts?|washers?|studs?|bcd|pcd|diameter|thickness|width|offset|hub|pitch|material|finish|coating|weight|colou?r|brand|part|sku|pattern|spacer|bearing|seal|price|warranty)\b/i.test(
+    spaced
+  );
+}
+
 /**
  * Maps a Category Template field `key` and `label` to its canonical specification concept.
  * Supports arbitrary admin-defined labels/slugs like "Water Resistance" -> "waterproof".
@@ -295,15 +313,17 @@ export function inferSpecConcept(key: string, label?: string): SpecConcept | nul
   }
   if (combined.includes("pad compound") || combined.includes("friction")) return "pad_compound";
   if (
-    (combined.includes("front") && (combined.includes("sprocket") || combined.includes("teeth") || combined.includes("tooth"))) ||
-    combined.includes("engine sprocket") ||
-    combined.includes("pinion teeth")
+    !isNonTeethSprocketKey(combined) &&
+    ((combined.includes("front") && (combined.includes("sprocket") || combined.includes("teeth") || combined.includes("tooth"))) ||
+      combined.includes("engine sprocket") ||
+      combined.includes("pinion teeth"))
   ) {
     return "front_sprocket_teeth";
   }
   if (
-    (combined.includes("rear") && (combined.includes("sprocket") || combined.includes("teeth") || combined.includes("tooth"))) ||
-    combined.includes("wheel sprocket")
+    !isNonTeethSprocketKey(combined) &&
+    ((combined.includes("rear") && (combined.includes("sprocket") || combined.includes("teeth") || combined.includes("tooth"))) ||
+      combined.includes("wheel sprocket"))
   ) {
     return "rear_sprocket_teeth";
   }
@@ -611,6 +631,13 @@ function matchesAnyTemplateField(
   const kvTokens = tokenizeSpecName(stripParentheticalUnit(rawKey));
 
   for (const field of templateFields) {
+    const fieldConcept = inferSpecConcept(field.key || "", field.label || "");
+    if (
+      (fieldConcept === "front_sprocket_teeth" || fieldConcept === "rear_sprocket_teeth") &&
+      isNonTeethSprocketKey(rawKey)
+    ) {
+      continue;
+    }
     const fNormKey = normalizeLookupKey(field.key || "");
     const fNormLabel = normalizeLookupKey(field.label || "");
     const fStrippedLabel = normalizeLookupKey(stripParentheticalUnit(field.label || ""));
@@ -764,6 +791,7 @@ function normalizeMatchedKvValue(
     }
   }
   if (concept === "front_sprocket_teeth" || concept === "rear_sprocket_teeth") {
+    if (isNonTeethSprocketKey(kv.rawKey)) return "";
     const extracted = extractConceptFromTexts(
       concept,
       { primaryText: `${kv.rawKey}: ${val}`, bodyText: "", allText: `${kv.rawKey}: ${val}` },
@@ -771,11 +799,23 @@ function normalizeMatchedKvValue(
     );
     if (extracted) return extracted;
     const bareNum = val.match(/^\s*(\d{1,2})\s*T?\s*$/i);
-    if (bareNum) return `${bareNum[1]}T`;
+    if (bareNum) {
+      const num = Number(bareNum[1]);
+      const min = concept === "front_sprocket_teeth" ? FRONT_SPROCKET_MIN_TEETH : REAR_SPROCKET_MIN_TEETH;
+      const max = concept === "front_sprocket_teeth" ? FRONT_SPROCKET_MAX_TEETH : REAR_SPROCKET_MAX_TEETH;
+      if (num >= min && num <= max) return `${num}T`;
+    }
     return "";
   }
   if (concept === "chain_links") {
-    if (/^\s*\d{2,3}\s*$/.test(val)) return val.trim();
+    const bareLinks = val.match(/^\s*(\d{2,3})(?:\s*(\+\s*\d{1,2}))?\s*$/);
+    if (bareLinks) {
+      const num = Number(bareLinks[1]);
+      if (num >= 60 && num <= 160) {
+        return bareLinks[2] ? `${num}${bareLinks[2].replace(/\s+/g, "")}` : `${num}`;
+      }
+      return "";
+    }
     const extracted = extractConceptFromTexts(
       concept,
       { primaryText: `${kv.rawKey}: ${val}`, bodyText: "", allText: `${kv.rawKey}: ${val}` },
@@ -811,6 +851,12 @@ function resolveFromStructuredKeyValues(
   let best: { kv: ExtractedKeyValue; score: number } | null = null;
 
   for (const kv of kvEntries) {
+    if (
+      (concept === "front_sprocket_teeth" || concept === "rear_sprocket_teeth") &&
+      isNonTeethSprocketKey(kv.rawKey)
+    ) {
+      continue;
+    }
     let score = 0;
     const strippedKvNorm = normalizeLookupKey(stripParentheticalUnit(kv.rawKey));
     const singularKv = kv.normKey.replace(/s$/, "");
@@ -1384,7 +1430,7 @@ function extractConceptFromTexts(
         allText.match(/\bfront\s+sprocket\b[^.\n]{0,35}?[-–]\s*(\d{1,2})\s*(?:teeth\b|T\b)/i);
       if (m) {
         const num = Number(m[1]);
-        if (num >= 8 && num <= 25) return `${num}T`;
+        if (num >= FRONT_SPROCKET_MIN_TEETH && num <= FRONT_SPROCKET_MAX_TEETH) return `${num}T`;
       }
       return "";
     }
@@ -1401,21 +1447,25 @@ function extractConceptFromTexts(
         allText.match(/\brear\s+sprocket\b[^.\n]{0,35}?[-–]\s*(\d{2})\s*(?:teeth\b|T\b)/i);
       if (m) {
         const num = Number(m[1]);
-        if (num >= 24 && num <= 75) return `${num}T`;
+        if (num >= REAR_SPROCKET_MIN_TEETH && num <= REAR_SPROCKET_MAX_TEETH) return `${num}T`;
       }
       return "";
     }
 
     case "chain_links": {
       const m =
-        allText.match(/\b(?:no\.?\s*of|number\s+of|total)\s+(?:chain\s+)?links?\s*[:\-–=]\s*(\d{2,3})\b/i) ||
-        allText.match(/\bchain\s*(?:links?|length|size)\s*[:\-–=]\s*(?:(?:420|428|520|525|530|532)[A-Z]{0,3}\s*[-–/xX]\s*)?(\d{2,3})\b/i) ||
-        allText.match(/\bchain\s*(?:links?|length|size)?\s*[:\-–=]?\s*(?:(?:420|428|520|525|530|532)[A-Z]{0,3}\s*[-–/xX]\s*)?(\d{2,3})\s*(?:L\b|links?\b)/i) ||
-        allText.match(/\b(\d{2,3})\s*(?:links?|L)\s*(?:chain|o[- ]?ring|x[- ]?ring|drive\s*chain|brass\s*chain)\b/i) ||
-        allText.match(/\b(?:420|428|520|525|530|532)[A-Z]{0,3}\s*[-–/xX]\s*(\d{2,3})\s*L?\b/i);
+        allText.match(/\b(?:no\.?\s*of|number\s+of|total)\s+(?:chain\s+)?links?\s*[:\-–=]\s*(\d{2,3})(\s*\+\s*\d{1,2})?\b/i) ||
+        allText.match(/\bchain\s*(?:links?|length|size)\s*[:\-–=]\s*(?:(?:420|428|520|525|530|532)[A-Z]{0,3}\s*[-–/xX]\s*)?(\d{2,3})(\s*\+\s*\d{1,2})?\b/i) ||
+        allText.match(/\bchain\s*(?:links?|length|size)?\s*[:\-–=]?\s*(?:(?:420|428|520|525|530|532)[A-Z]{0,3}\s*[-–/xX]\s*)?(\d{2,3})(\s*\+\s*\d{1,2})?\s*(?:L\b|links?\b)/i) ||
+        allText.match(/\b(\d{2,3})(\s*\+\s*\d{1,2})?\s*(?:links?|L)\s*(?:chain|o[- ]?ring|x[- ]?ring|drive\s*chain|brass\s*chain)\b/i) ||
+        allText.match(/\b(?:420|428|520|525|530|532)[A-Z]{0,3}\s*[-–/xX]\s*(\d{2,3})(\s*\+\s*\d{1,2})?\s*L?\b/i) ||
+        allText.match(/\b(\d{2,3})(\s*\+\s*\d{1,2})?\s*links?\b/i);
       if (m) {
         const num = Number(m[1]);
-        if (num >= 60 && num <= 160) return `${num} Links`;
+        if (num >= 60 && num <= 160) {
+          const suffix = m[2] ? m[2].replace(/\s+/g, "") : "";
+          return `${num}${suffix} Links`;
+        }
       }
       return "";
     }

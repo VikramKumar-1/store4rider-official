@@ -212,6 +212,7 @@ const navbarGroupMongooseSchema = new Schema(
     isVisible: { type: Boolean, default: true },
     sortOrder: { type: Number },
     items: { type: [navbarSubItemMongooseSchema], default: [] },
+    subGroups: { type: [navbarNestedGroupMongooseSchema], default: undefined },
   },
   { _id: false }
 );
@@ -350,7 +351,7 @@ if ((cachedSettingModel as any)?.schema && typeof (cachedSettingModel as any).sc
       },
     });
   } else {
-    const hasSubGroups = Boolean(
+    const hasItemSubGroups = Boolean(
       (cachedSettingModel as any).schema
         .path("navbarConfig")
         ?.schema?.path("items")
@@ -358,7 +359,14 @@ if ((cachedSettingModel as any)?.schema && typeof (cachedSettingModel as any).sc
         ?.schema?.path("items")
         ?.schema?.path("subGroups")
     );
-    if (!hasSubGroups) {
+    const hasGroupSubGroups = Boolean(
+      (cachedSettingModel as any).schema
+        .path("navbarConfig")
+        ?.schema?.path("items")
+        ?.schema?.path("megaMenuGroups")
+        ?.schema?.path("subGroups")
+    );
+    if (!hasItemSubGroups || !hasGroupSubGroups) {
       delete (mongoose.models as Record<string, any>).Setting;
     }
   }

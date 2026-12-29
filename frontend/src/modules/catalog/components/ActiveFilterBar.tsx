@@ -62,7 +62,11 @@ export const ActiveFilterBar: React.FC<ActiveFilterBarProps> = ({
     if (activePriceObj || currentMinPrice || currentMaxPrice) {
       const display = activePriceObj
         ? activePriceObj.label
-        : `₹${currentMinPrice || 0} - ₹${currentMaxPrice || "Above"}`;
+        : `₹${(currentMinPrice ?? 0).toLocaleString("en-IN")} - ${
+            currentMaxPrice !== undefined
+              ? `₹${currentMaxPrice.toLocaleString("en-IN")}`
+              : "Above"
+          }`;
       list.push({
         label: "Price",
         param: "price",

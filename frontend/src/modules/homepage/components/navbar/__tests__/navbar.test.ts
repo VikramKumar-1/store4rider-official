@@ -1140,5 +1140,57 @@ describe("Navbar & Submenu Navigation Integrity Suite", () => {
         overriddenHelmets?.megaMenuItems?.[0].items[0].subGroups?.[0].items.map((x) => x.label)
       ).toEqual(["Under 5K"]);
     });
+
+    it("resolves group-level subGroups and keeps groups alive when items is empty but subGroups has visible links", () => {
+      const resolved = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, [], [], {
+        items: [
+          {
+            id: "riding-gear",
+            isCustom: false,
+            isVisible: true,
+            sortOrder: 2,
+            megaMenuGroups: [
+              {
+                group: "Riding Pants",
+                groupHref: "/riding-gear/riding-pants",
+                isVisible: true,
+                sortOrder: 1,
+                items: [],
+                subGroups: [
+                  {
+                    group: "Shop by Budget",
+                    isVisible: true,
+                    sortOrder: 1,
+                    items: [
+                      {
+                        label: "Budget Riding Pants",
+                        href: "/riding-gear/riding-pants/riding-pants-below-rs-7000",
+                        isVisible: true,
+                        sortOrder: 1,
+                      },
+                      {
+                        label: "Hidden Riding Pants",
+                        href: "/riding-gear/riding-pants/hidden",
+                        isVisible: false,
+                        sortOrder: 2,
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+
+      const ridingGear = resolved.find((i) => i.id === "riding-gear");
+      expect(ridingGear?.hasDropdown).toBe(true);
+      const pantsGroup = ridingGear?.megaMenuItems?.find((g) => g.group === "Riding Pants");
+      expect(pantsGroup).toBeDefined();
+      expect(pantsGroup?.items).toEqual([]);
+      expect(pantsGroup?.subGroups).toHaveLength(1);
+      expect(pantsGroup?.subGroups?.[0].group).toBe("Shop by Budget");
+      expect(pantsGroup?.subGroups?.[0].items.map((x) => x.label)).toEqual(["Budget Riding Pants"]);
+    });
   });
 });

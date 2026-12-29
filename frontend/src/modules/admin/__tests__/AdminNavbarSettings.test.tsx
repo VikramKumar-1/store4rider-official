@@ -259,4 +259,53 @@ describe("AdminNavbarSettings", () => {
     expect(helmets.megaMenuGroups[0].items[0].subGroups[0].group).toBe("Shop by Budget");
     expect(helmets.megaMenuGroups[0].items[0].subGroups[0].items).toHaveLength(4);
   });
+
+  it("allows adding a group-level nested menu (Shop by Budget) directly under Riding Pants and saves subGroups on the group", async () => {
+    renderWithQueryClient(<AdminNavbarSettings />);
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Edit Riding Gear menu")).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByLabelText("Edit Riding Gear menu"));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Editing Default Menu: Riding Gear/i)).toBeDefined();
+    });
+
+    const pantsNestedToggle = screen.getByRole("button", {
+      name: "Group Riding Pants nested menu",
+    });
+    fireEvent.click(pantsNestedToggle);
+
+    fireEvent.click(screen.getByRole("button", { name: /add nested section/i }));
+    fireEvent.change(screen.getByPlaceholderText("e.g. Shop by Budget"), {
+      target: { value: "Shop by Budget" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /add nested link/i }));
+    fireEvent.change(screen.getByPlaceholderText("e.g. Riding Pants Below Rs.7000"), {
+      target: { value: "Budget Riding Pants" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("/category/subcategory/..."), {
+      target: { value: "/riding-gear/riding-pants/riding-pants-below-rs-7000" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /save & publish/i }));
+
+    await waitFor(() => {
+      expect(apiPutMock).toHaveBeenCalledTimes(1);
+    });
+
+    const items = apiPutMock.mock.calls[0][1].navbarConfig.items;
+    const ridingGear = items.find((i: any) => i.id === "riding-gear");
+    const pantsGroup = ridingGear.megaMenuGroups.find((g: any) => g.group === "Riding Pants");
+    expect(pantsGroup.subGroups).toHaveLength(1);
+    expect(pantsGroup.subGroups[0].group).toBe("Shop by Budget");
+    expect(pantsGroup.subGroups[0].items[0]).toMatchObject({
+      label: "Budget Riding Pants",
+      href: "/riding-gear/riding-pants/riding-pants-below-rs-7000",
+      isVisible: true,
+    });
+  });
 });

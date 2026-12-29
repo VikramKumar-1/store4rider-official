@@ -91,6 +91,7 @@ export const navbarGroupConfigSchema = z.object({
   isVisible: z.boolean().optional(),
   sortOrder: z.number().finite().min(-1000).max(10000).optional(),
   items: z.array(navbarSubItemConfigSchema).max(60, "Maximum 60 links per group"),
+  subGroups: z.array(navbarNestedGroupConfigSchema).max(4, "Maximum 4 nested groups per column").optional(),
 });
 
 export const navbarSlotConfigSchema = z

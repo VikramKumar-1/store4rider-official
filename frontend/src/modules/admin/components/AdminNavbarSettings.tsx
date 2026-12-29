@@ -114,6 +114,7 @@ function mapRawGroups(rawGroups: any): INavbarGroupConfig[] {
       typeof g?.sortOrder === "number" && Number.isFinite(g.sortOrder)
         ? g.sortOrder
         : gIdx + 1,
+    subGroups: mapRawSubGroups(g?.subGroups),
     items: Array.isArray(g?.items)
       ? g.items.map((sub: any, sIdx: number) => ({
           label: String(sub?.label || ""),
@@ -130,6 +131,14 @@ function mapRawGroups(rawGroups: any): INavbarGroupConfig[] {
         }))
       : [],
   }));
+}
+
+function groupHasContent(group: INavbarGroupConfig): boolean {
+  if (group.items.length > 0) return true;
+  return Boolean(
+    Array.isArray(group.subGroups) &&
+      group.subGroups.some((ng) => Array.isArray(ng.items) && ng.items.length > 0)
+  );
 }
 
 function buildGroupsFromDefaultNav(navId: string): INavbarGroupConfig[] {
@@ -221,7 +230,7 @@ function mergeSavedNavbarConfig(saved?: INavbarConfig): EditableSlot[] {
           ? savedSlot.sortOrder
           : idx + 1,
       hasCustomSubmenu,
-      hasDropdown: hasCustomSubmenu ? savedGroups.some((g) => g.items.length > 0) : def.hasDropdown,
+      hasDropdown: hasCustomSubmenu ? savedGroups.some(groupHasContent) : def.hasDropdown,
       megaMenuGroups: savedGroups,
     };
   });
@@ -556,6 +565,10 @@ export function AdminNavbarSettings() {
 
     let firstNestedKey: string | null = null;
     for (let gIdx = 0; gIdx < initialGroups.length && !firstNestedKey; gIdx += 1) {
+      if ((initialGroups[gIdx].subGroups || []).length > 0) {
+        firstNestedKey = `group-${gIdx}`;
+        break;
+      }
       for (let sIdx = 0; sIdx < initialGroups[gIdx].items.length; sIdx += 1) {
         if ((initialGroups[gIdx].items[sIdx].subGroups || []).length > 0) {
           firstNestedKey = `${gIdx}-${sIdx}`;
@@ -1091,6 +1104,244 @@ export function AdminNavbarSettings() {
     });
   };
 
+  const handleAddGroupNestedGroup = (gIdx: number) => {
+    setExpandedNestedKey(`group-${gIdx}`);
+    setDraftSlot((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        megaMenuGroups: prev.megaMenuGroups.map((g, gi) => {
+          if (gi !== gIdx) return g;
+          const current = Array.isArray(g.subGroups) ? g.subGroups : [];
+          if (current.length >= 4) {
+            toast.error("Maximum 4 nested groups allowed per column.");
+            return g;
+          }
+          return {
+            ...g,
+            subGroups: [
+              ...current,
+              {
+                group: "",
+                groupHref: "",
+                isVisible: true,
+                sortOrder: current.length + 1,
+                items: [],
+              },
+            ],
+          };
+        }),
+      };
+    });
+  };
+
+  const handleUpdateGroupNestedGroup = (
+    gIdx: number,
+    ngIdx: number,
+    patch: Partial<INavbarNestedGroupConfig>
+  ) => {
+    setDraftSlot((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        megaMenuGroups: prev.megaMenuGroups.map((g, gi) => {
+          if (gi !== gIdx) return g;
+          const current = Array.isArray(g.subGroups) ? g.subGroups : [];
+          return {
+            ...g,
+            subGroups: current.map((ng, ni) => (ni === ngIdx ? { ...ng, ...patch } : ng)),
+          };
+        }),
+      };
+    });
+  };
+
+  const handleRemoveGroupNestedGroup = (gIdx: number, ngIdx: number) => {
+    setDraftSlot((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        megaMenuGroups: prev.megaMenuGroups.map((g, gi) => {
+          if (gi !== gIdx) return g;
+          const next = (g.subGroups || [])
+            .filter((_, ni) => ni !== ngIdx)
+            .map((ng, ni) => ({ ...ng, sortOrder: ni + 1 }));
+          return { ...g, subGroups: next };
+        }),
+      };
+    });
+  };
+
+  const handleAddGroupNestedItem = (gIdx: number, ngIdx: number) => {
+    setDraftSlot((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        megaMenuGroups: prev.megaMenuGroups.map((g, gi) => {
+          if (gi !== gIdx) return g;
+          return {
+            ...g,
+            subGroups: (g.subGroups || []).map((ng, ni) => {
+              if (ni !== ngIdx) return ng;
+              if (ng.items.length >= 40) {
+                toast.error("Maximum 40 links per nested group.");
+                return ng;
+              }
+              return {
+                ...ng,
+                items: [
+                  ...ng.items,
+                  {
+                    label: "",
+                    href: "",
+                    isVisible: true,
+                    sortOrder: ng.items.length + 1,
+                    badge: "",
+                    badgeColor: "",
+                    categorySlug: "",
+                  },
+                ],
+              };
+            }),
+          };
+        }),
+      };
+    });
+  };
+
+  const handleUpdateGroupNestedItem = (
+    gIdx: number,
+    ngIdx: number,
+    lIdx: number,
+    patch: Partial<INavbarSubItemConfig>
+  ) => {
+    setDraftSlot((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        megaMenuGroups: prev.megaMenuGroups.map((g, gi) => {
+          if (gi !== gIdx) return g;
+          return {
+            ...g,
+            subGroups: (g.subGroups || []).map((ng, ni) => {
+              if (ni !== ngIdx) return ng;
+              return {
+                ...ng,
+                items: ng.items.map((leaf, li) =>
+                  li === lIdx ? { ...leaf, ...patch } : leaf
+                ),
+              };
+            }),
+          };
+        }),
+      };
+    });
+  };
+
+  const handleRemoveGroupNestedItem = (gIdx: number, ngIdx: number, lIdx: number) => {
+    setDraftSlot((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        megaMenuGroups: prev.megaMenuGroups.map((g, gi) => {
+          if (gi !== gIdx) return g;
+          return {
+            ...g,
+            subGroups: (g.subGroups || []).map((ng, ni) => {
+              if (ni !== ngIdx) return ng;
+              return {
+                ...ng,
+                items: ng.items
+                  .filter((_, li) => li !== lIdx)
+                  .map((leaf, li) => ({ ...leaf, sortOrder: li + 1 })),
+              };
+            }),
+          };
+        }),
+      };
+    });
+  };
+
+  const handleMoveGroupNestedItem = (
+    gIdx: number,
+    ngIdx: number,
+    lIdx: number,
+    direction: -1 | 1
+  ) => {
+    setDraftSlot((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        megaMenuGroups: prev.megaMenuGroups.map((g, gi) => {
+          if (gi !== gIdx) return g;
+          return {
+            ...g,
+            subGroups: (g.subGroups || []).map((ng, ni) => {
+              if (ni !== ngIdx) return ng;
+              const target = lIdx + direction;
+              if (target < 0 || target >= ng.items.length) return ng;
+              const nextItems = [...ng.items];
+              const temp = nextItems[lIdx];
+              nextItems[lIdx] = nextItems[target];
+              nextItems[target] = temp;
+              return {
+                ...ng,
+                items: nextItems.map((leaf, li) => ({ ...leaf, sortOrder: li + 1 })),
+              };
+            }),
+          };
+        }),
+      };
+    });
+  };
+
+  const validateAndCleanNestedGroups = (
+    rawSubGroups: INavbarNestedGroupConfig[] | undefined,
+    contextLabel: string
+  ): INavbarNestedGroupConfig[] | null => {
+    const cleanedNestedGroups: INavbarNestedGroupConfig[] = [];
+    const list = Array.isArray(rawSubGroups) ? rawSubGroups : [];
+    for (let ngIdx = 0; ngIdx < list.length; ngIdx += 1) {
+      const ng = list[ngIdx];
+      const cleanNgHref = ng.groupHref ? normalizeInternalPath(ng.groupHref) : "";
+      if (cleanNgHref && !isValidInternalPath(cleanNgHref)) {
+        toast.error(`${contextLabel}, Nested #${ngIdx + 1}: Heading URL must start with /.`);
+        return null;
+      }
+      const cleanedLeafItems: INavbarSubItemConfig[] = [];
+      for (let lIdx = 0; lIdx < ng.items.length; lIdx += 1) {
+        const leaf = ng.items[lIdx];
+        const lLabel = String(leaf.label || "").trim();
+        const lHref = normalizeInternalPath(leaf.href);
+        if (!lLabel) {
+          toast.error(`${contextLabel}, Nested #${ngIdx + 1}, Link #${lIdx + 1}: label is required.`);
+          return null;
+        }
+        if (!isValidInternalPath(lHref)) {
+          toast.error(`${contextLabel}, Nested #${ngIdx + 1}, Link #${lIdx + 1}: URL must start with /.`);
+          return null;
+        }
+        cleanedLeafItems.push({
+          label: lLabel,
+          href: lHref,
+          isVisible: leaf.isVisible !== false,
+          sortOrder: lIdx + 1,
+          badge: leaf.badge?.trim() || "",
+          badgeColor: leaf.badgeColor?.trim() || "",
+          categorySlug: leaf.categorySlug?.trim() || "",
+        });
+      }
+      cleanedNestedGroups.push({
+        group: String(ng.group || "").trim(),
+        groupHref: cleanNgHref,
+        isVisible: ng.isVisible !== false,
+        sortOrder: ngIdx + 1,
+        items: cleanedLeafItems,
+      });
+    }
+    return cleanedNestedGroups;
+  };
+
   const handleResetDefaultSubmenu = async (slot: EditableSlot) => {
     const nextSlots = sortAndReindexSlots(
       slots.map((s) =>
@@ -1140,6 +1391,12 @@ export function AdminNavbarSettings() {
         return;
       }
 
+      const cleanedGroupNestedGroups = validateAndCleanNestedGroups(
+        grp.subGroups,
+        `Group #${gIdx + 1}${grp.group.trim() ? ` "${grp.group.trim()}"` : ""}`
+      );
+      if (cleanedGroupNestedGroups === null) return;
+
       const cleanedItems: INavbarSubItemConfig[] = [];
       for (let sIdx = 0; sIdx < grp.items.length; sIdx += 1) {
         const sub = grp.items[sIdx];
@@ -1154,46 +1411,11 @@ export function AdminNavbarSettings() {
           return;
         }
 
-        const cleanedNestedGroups: INavbarNestedGroupConfig[] = [];
-        const rawSubGroups = Array.isArray(sub.subGroups) ? sub.subGroups : [];
-        for (let ngIdx = 0; ngIdx < rawSubGroups.length; ngIdx += 1) {
-          const ng = rawSubGroups[ngIdx];
-          const cleanNgHref = ng.groupHref ? normalizeInternalPath(ng.groupHref) : "";
-          if (cleanNgHref && !isValidInternalPath(cleanNgHref)) {
-            toast.error(`Group #${gIdx + 1}, Link #${sIdx + 1}, Nested #${ngIdx + 1}: Heading URL must start with /.`);
-            return;
-          }
-          const cleanedLeafItems: INavbarSubItemConfig[] = [];
-          for (let lIdx = 0; lIdx < ng.items.length; lIdx += 1) {
-            const leaf = ng.items[lIdx];
-            const lLabel = String(leaf.label || "").trim();
-            const lHref = normalizeInternalPath(leaf.href);
-            if (!lLabel) {
-              toast.error(`Group #${gIdx + 1}, "${sLabel}" Nested #${ngIdx + 1}, Link #${lIdx + 1}: label is required.`);
-              return;
-            }
-            if (!isValidInternalPath(lHref)) {
-              toast.error(`Group #${gIdx + 1}, "${sLabel}" Nested #${ngIdx + 1}, Link #${lIdx + 1}: URL must start with /.`);
-              return;
-            }
-            cleanedLeafItems.push({
-              label: lLabel,
-              href: lHref,
-              isVisible: leaf.isVisible !== false,
-              sortOrder: lIdx + 1,
-              badge: leaf.badge?.trim() || "",
-              badgeColor: leaf.badgeColor?.trim() || "",
-              categorySlug: leaf.categorySlug?.trim() || "",
-            });
-          }
-          cleanedNestedGroups.push({
-            group: String(ng.group || "").trim(),
-            groupHref: cleanNgHref,
-            isVisible: ng.isVisible !== false,
-            sortOrder: ngIdx + 1,
-            items: cleanedLeafItems,
-          });
-        }
+        const cleanedNestedGroups = validateAndCleanNestedGroups(
+          sub.subGroups,
+          `Group #${gIdx + 1}, "${sLabel}"`
+        );
+        if (cleanedNestedGroups === null) return;
 
         cleanedItems.push({
           label: sLabel,
@@ -1212,6 +1434,7 @@ export function AdminNavbarSettings() {
         groupHref: cleanGroupHref,
         isVisible: grp.isVisible !== false,
         sortOrder: gIdx + 1,
+        subGroups: cleanedGroupNestedGroups.length > 0 ? cleanedGroupNestedGroups : undefined,
         items: cleanedItems,
       });
     }
@@ -1232,7 +1455,7 @@ export function AdminNavbarSettings() {
           id: finalId,
           isCustom: false,
           hasCustomSubmenu: cleanedGroups.length > 0,
-          hasDropdown: cleanedGroups.some((g) => g.items.length > 0),
+          hasDropdown: cleanedGroups.some(groupHasContent),
           megaMenuGroups: cleanedGroups,
         }
       : {
@@ -1241,7 +1464,7 @@ export function AdminNavbarSettings() {
           isCustom: true,
           label,
           href,
-          hasDropdown: cleanedGroups.some((g) => g.items.length > 0),
+          hasDropdown: cleanedGroups.some(groupHasContent),
           megaMenuGroups: cleanedGroups,
         };
 
@@ -1299,12 +1522,34 @@ export function AdminNavbarSettings() {
   ): Promise<boolean> => {
     setSaving(true);
     try {
+      const serializeNestedGroups = (subGroups?: INavbarNestedGroupConfig[]) =>
+        Array.isArray(subGroups) && subGroups.length > 0
+          ? {
+              subGroups: subGroups.map((ng, ngIdx) => ({
+                group: String(ng.group || "").trim(),
+                groupHref: ng.groupHref ? normalizeInternalPath(ng.groupHref) : "",
+                isVisible: ng.isVisible !== false,
+                sortOrder: ngIdx + 1,
+                items: ng.items.map((leaf, lIdx) => ({
+                  label: String(leaf.label || "").trim(),
+                  href: normalizeInternalPath(leaf.href),
+                  isVisible: leaf.isVisible !== false,
+                  sortOrder: lIdx + 1,
+                  badge: leaf.badge?.trim() || "",
+                  badgeColor: leaf.badgeColor?.trim() || "",
+                  categorySlug: leaf.categorySlug || "",
+                })),
+              })),
+            }
+          : {};
+
       const serializeGroups = (groups: INavbarGroupConfig[]) =>
         groups.map((g, gIdx) => ({
           group: g.group.trim(),
           groupHref: g.groupHref ? normalizeInternalPath(g.groupHref) : "",
           isVisible: g.isVisible !== false,
           sortOrder: gIdx + 1,
+          ...serializeNestedGroups(g.subGroups),
           items: g.items.map((sub, sIdx) => ({
             label: sub.label.trim(),
             href: normalizeInternalPath(sub.href),
@@ -1313,25 +1558,7 @@ export function AdminNavbarSettings() {
             badge: sub.badge?.trim() || "",
             badgeColor: sub.badgeColor?.trim() || "",
             categorySlug: sub.categorySlug || "",
-            ...(Array.isArray(sub.subGroups) && sub.subGroups.length > 0
-              ? {
-                  subGroups: sub.subGroups.map((ng, ngIdx) => ({
-                    group: String(ng.group || "").trim(),
-                    groupHref: ng.groupHref ? normalizeInternalPath(ng.groupHref) : "",
-                    isVisible: ng.isVisible !== false,
-                    sortOrder: ngIdx + 1,
-                    items: ng.items.map((leaf, lIdx) => ({
-                      label: String(leaf.label || "").trim(),
-                      href: normalizeInternalPath(leaf.href),
-                      isVisible: leaf.isVisible !== false,
-                      sortOrder: lIdx + 1,
-                      badge: leaf.badge?.trim() || "",
-                      badgeColor: leaf.badgeColor?.trim() || "",
-                      categorySlug: leaf.categorySlug || "",
-                    })),
-                  })),
-                }
-              : {}),
+            ...serializeNestedGroups(sub.subGroups),
           })),
         }));
 
@@ -1343,7 +1570,7 @@ export function AdminNavbarSettings() {
               isVisible: s.isVisible,
               sortOrder: idx + 1,
               isCustom: false,
-              hasDropdown: s.megaMenuGroups.some((g) => g.items.length > 0),
+              hasDropdown: s.megaMenuGroups.some(groupHasContent),
               megaMenuGroups: serializeGroups(s.megaMenuGroups),
             };
           }
@@ -1363,7 +1590,7 @@ export function AdminNavbarSettings() {
           href: normalizeInternalPath(s.href),
           categorySlug: s.categorySlug || "",
           categoryId: s.categoryId || "",
-          hasDropdown: s.megaMenuGroups.some((g) => g.items.length > 0),
+          hasDropdown: s.megaMenuGroups.some(groupHasContent),
           megaMenuGroups: serializeGroups(s.megaMenuGroups),
         };
       });
@@ -1413,6 +1640,255 @@ export function AdminNavbarSettings() {
   const selectedChoice = selectedCategoryKey
     ? categoryChoiceMap.get(selectedCategoryKey)
     : undefined;
+
+  const renderNestedSectionEditor = (params: {
+    nestedKey: string;
+    keyPrefix: string;
+    nestedGroups: INavbarNestedGroupConfig[];
+    ownerLabel: string;
+    toggleAriaLabel?: string;
+    buttonLabelWhenEmpty: string;
+    onAddSection: () => void;
+    onUpdateSection: (ngIdx: number, patch: Partial<INavbarNestedGroupConfig>) => void;
+    onRemoveSection: (ngIdx: number) => void;
+    onAddItem: (ngIdx: number) => void;
+    onUpdateItem: (ngIdx: number, lIdx: number, patch: Partial<INavbarSubItemConfig>) => void;
+    onRemoveItem: (ngIdx: number, lIdx: number) => void;
+    onMoveItem: (ngIdx: number, lIdx: number, dir: -1 | 1) => void;
+  }) => {
+    const {
+      nestedKey,
+      keyPrefix,
+      nestedGroups,
+      ownerLabel,
+      toggleAriaLabel,
+      buttonLabelWhenEmpty,
+      onAddSection,
+      onUpdateSection,
+      onRemoveSection,
+      onAddItem,
+      onUpdateItem,
+      onRemoveItem,
+      onMoveItem,
+    } = params;
+    const nestedLinkCount = nestedGroups.reduce((sum, ng) => sum + ng.items.length, 0);
+    const isExpanded = expandedNestedKey === nestedKey;
+
+    return (
+      <div className="pt-2 border-t border-slate-100">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            aria-label={toggleAriaLabel}
+            aria-expanded={isExpanded}
+            onClick={() => setExpandedNestedKey(isExpanded ? null : nestedKey)}
+            className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 py-1 rounded-md border transition-colors cursor-pointer ${
+              nestedGroups.length > 0
+                ? "bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100"
+                : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+            }`}
+          >
+            {isExpanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+            <span>
+              {nestedGroups.length > 0
+                ? `Nested Menu (${nestedGroups.length} section${nestedGroups.length > 1 ? "s" : ""} · ${nestedLinkCount} links)`
+                : buttonLabelWhenEmpty}
+            </span>
+          </button>
+          {isExpanded && (
+            <button
+              type="button"
+              onClick={onAddSection}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-700 hover:text-indigo-900 cursor-pointer"
+            >
+              <Plus className="w-3 h-3" />
+              Add Nested Section
+            </button>
+          )}
+        </div>
+
+        {isExpanded && (
+          <div className="mt-2.5 ml-2 pl-3 border-l-2 border-indigo-200 space-y-2.5">
+            {nestedGroups.length === 0 ? (
+              <div className="text-[11px] text-slate-400 py-1">
+                No nested section yet. Click &ldquo;Add Nested Section&rdquo; to show sub-options inside &ldquo;{ownerLabel}&rdquo;.
+              </div>
+            ) : (
+              nestedGroups.map((ng, ngIdx) => (
+                <div
+                  key={`${keyPrefix}-ng-${ngIdx}`}
+                  className="p-2.5 bg-indigo-50/40 border border-indigo-100 rounded-lg space-y-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700">
+                      Nested Section #{ngIdx + 1}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onUpdateSection(ngIdx, { isVisible: ng.isVisible === false })}
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border cursor-pointer ${
+                          ng.isVisible !== false
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : "bg-slate-100 text-slate-500 border-slate-200"
+                        }`}
+                      >
+                        {ng.isVisible !== false ? "Show" : "Hide"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onRemoveSection(ngIdx)}
+                        className="p-0.5 text-slate-400 hover:text-red-600 cursor-pointer"
+                        title="Delete nested section"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold text-slate-600">
+                        Section Heading
+                      </label>
+                      <Input
+                        value={ng.group}
+                        onChange={(e) => onUpdateSection(ngIdx, { group: e.target.value })}
+                        placeholder="e.g. Shop by Budget"
+                        className="text-xs bg-white"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold text-slate-600">
+                        Heading URL (Optional)
+                      </label>
+                      <Input
+                        value={ng.groupHref || ""}
+                        onChange={(e) => onUpdateSection(ngIdx, { groupHref: e.target.value })}
+                        placeholder="e.g. /riding-gear/riding-pants"
+                        className="text-xs bg-white font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {ng.items.map((leaf, lIdx) => (
+                      <div
+                        key={`${keyPrefix}-leaf-${ngIdx}-${lIdx}`}
+                        className="p-3 bg-white border border-slate-200 rounded-lg space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold text-slate-500">
+                            Sub-link #{lIdx + 1}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onMoveItem(ngIdx, lIdx, -1)}
+                              disabled={lIdx === 0}
+                              className="p-1 text-slate-400 hover:text-slate-800 disabled:opacity-25 cursor-pointer"
+                              title="Move up"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onMoveItem(ngIdx, lIdx, 1)}
+                              disabled={lIdx === ng.items.length - 1}
+                              className="p-1 text-slate-400 hover:text-slate-800 disabled:opacity-25 cursor-pointer"
+                              title="Move down"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateItem(ngIdx, lIdx, { isVisible: leaf.isVisible === false })
+                              }
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border cursor-pointer ${
+                                leaf.isVisible !== false
+                                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                  : "bg-slate-100 text-slate-500 border-slate-200"
+                              }`}
+                            >
+                              {leaf.isVisible !== false ? "Show" : "Hide"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onRemoveItem(ngIdx, lIdx)}
+                              className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                              title="Delete sub-link"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+                          <div className="md:col-span-5 space-y-1">
+                            <label className="text-[11px] font-medium text-slate-500">
+                              Display Label *
+                            </label>
+                            <Input
+                              value={leaf.label}
+                              onChange={(e) => onUpdateItem(ngIdx, lIdx, { label: e.target.value })}
+                              placeholder="e.g. Riding Pants Below Rs.7000"
+                              className="text-xs"
+                            />
+                          </div>
+                          <div className="md:col-span-7 space-y-1">
+                            <label className="text-[11px] font-medium text-slate-500">
+                              URL Path *
+                            </label>
+                            <Input
+                              value={leaf.href}
+                              onChange={(e) => onUpdateItem(ngIdx, lIdx, { href: e.target.value })}
+                              placeholder="/category/subcategory/..."
+                              className="text-xs font-mono"
+                            />
+                          </div>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-slate-500">
+                            Quick-Pick Category from Database (Auto-fills Label &amp; URL)
+                          </label>
+                          <SearchableSelect
+                            options={categorySelectOptions}
+                            value={leaf.categorySlug || ""}
+                            onChange={(val) => {
+                              const choice = categoryChoiceMap.get(val);
+                              if (choice) {
+                                onUpdateItem(ngIdx, lIdx, {
+                                  label: choice.name,
+                                  href: choice.href,
+                                  categorySlug: choice.slug,
+                                });
+                              } else {
+                                onUpdateItem(ngIdx, lIdx, { categorySlug: "" });
+                              }
+                            }}
+                            placeholder="Pick category from database..."
+                            className="w-full text-xs"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => onAddItem(ngIdx)}
+                      className="w-full py-1 border border-dashed border-indigo-300 rounded-md text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50 flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      Add Nested Link
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   if (loading) {
     return (
@@ -1539,10 +2015,23 @@ export function AdminNavbarSettings() {
           {slots.map((slot, index) => {
             const isHiddenInCategories =
               !slot.isCustom && hiddenDefaultIds.has(slot.id);
-            const totalSubLinks = slot.megaMenuGroups.reduce(
-              (sum, g) => sum + g.items.filter((i) => i.isVisible !== false).length,
-              0
-            );
+            const totalSubLinks = slot.megaMenuGroups.reduce((sum, g) => {
+              const direct = g.items.filter((i) => i.isVisible !== false).length;
+              const groupNested = (g.subGroups || [])
+                .filter((ng) => ng.isVisible !== false)
+                .reduce((ns, ng) => ns + ng.items.filter((i) => i.isVisible !== false).length, 0);
+              const itemNested = g.items
+                .filter((i) => i.isVisible !== false)
+                .reduce(
+                  (isum, i) =>
+                    isum +
+                    (i.subGroups || [])
+                      .filter((ng) => ng.isVisible !== false)
+                      .reduce((ns, ng) => ns + ng.items.filter((l) => l.isVisible !== false).length, 0),
+                  0
+                );
+              return sum + direct + groupNested + itemNested;
+            }, 0);
 
             return (
               <div
@@ -1748,7 +2237,7 @@ export function AdminNavbarSettings() {
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    Edit columns, links, or click &ldquo;Nested Menu&rdquo; on any link (e.g. Full Face Helmets) to manage sections like Shop by Budget.
+                    Edit columns, links, or click &ldquo;Nested Menu&rdquo; on any column heading (e.g. Riding Pants) or link (e.g. Full Face Helmets) to manage sections like Shop by Budget.
                   </p>
                 </div>
                 {draftSlot.hasCustomSubmenu && (
@@ -1948,6 +2437,29 @@ export function AdminNavbarSettings() {
                         </div>
                       </div>
 
+                      {/* Group-level Nested Menu Editor (e.g. Riding Pants -> Shop by Budget) */}
+                      <div className="bg-white/80 border border-slate-200/80 rounded-lg px-2.5 pb-2">
+                        {renderNestedSectionEditor({
+                          nestedKey: `group-${gIdx}`,
+                          keyPrefix: `grp-${gIdx}`,
+                          nestedGroups: Array.isArray(group.subGroups) ? group.subGroups : [],
+                          ownerLabel: group.group.trim() || `Group #${gIdx + 1}`,
+                          toggleAriaLabel: `Group ${group.group.trim() || `#${gIdx + 1}`} nested menu`,
+                          buttonLabelWhenEmpty: "Nested Menu on this heading (e.g. Shop by Budget)",
+                          onAddSection: () => handleAddGroupNestedGroup(gIdx),
+                          onUpdateSection: (ngIdx, patch) =>
+                            handleUpdateGroupNestedGroup(gIdx, ngIdx, patch),
+                          onRemoveSection: (ngIdx) => handleRemoveGroupNestedGroup(gIdx, ngIdx),
+                          onAddItem: (ngIdx) => handleAddGroupNestedItem(gIdx, ngIdx),
+                          onUpdateItem: (ngIdx, lIdx, patch) =>
+                            handleUpdateGroupNestedItem(gIdx, ngIdx, lIdx, patch),
+                          onRemoveItem: (ngIdx, lIdx) =>
+                            handleRemoveGroupNestedItem(gIdx, ngIdx, lIdx),
+                          onMoveItem: (ngIdx, lIdx, dir) =>
+                            handleMoveGroupNestedItem(gIdx, ngIdx, lIdx, dir),
+                        })}
+                      </div>
+
                       {/* Submenu Items inside Group */}
                       <div className="space-y-2">
                         {group.items.map((sub, sIdx) => (
@@ -2072,261 +2584,25 @@ export function AdminNavbarSettings() {
                             </div>
 
                             {/* Nested 3rd-level Submenu Editor (e.g. Full Face Helmets -> Shop by Budget) */}
-                            {(() => {
-                              const nestedKey = `${gIdx}-${sIdx}`;
-                              const nestedGroups = Array.isArray(sub.subGroups) ? sub.subGroups : [];
-                              const nestedLinkCount = nestedGroups.reduce((sum, ng) => sum + ng.items.length, 0);
-                              const isExpanded = expandedNestedKey === nestedKey;
-
-                              return (
-                                <div className="pt-2 border-t border-slate-100">
-                                  <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setExpandedNestedKey(isExpanded ? null : nestedKey)
-                                      }
-                                      className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 py-1 rounded-md border transition-colors cursor-pointer ${
-                                        nestedGroups.length > 0
-                                          ? "bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100"
-                                          : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
-                                      }`}
-                                    >
-                                      {isExpanded ? (
-                                        <ChevronDown className="w-3 h-3" />
-                                      ) : (
-                                        <ChevronRight className="w-3 h-3" />
-                                      )}
-                                      <span>
-                                        {nestedGroups.length > 0
-                                          ? `Nested Menu (${nestedGroups.length} section${nestedGroups.length > 1 ? "s" : ""} · ${nestedLinkCount} links)`
-                                          : "Nested Menu (e.g. Shop by Budget)"}
-                                      </span>
-                                    </button>
-                                    {isExpanded && (
-                                      <button
-                                        type="button"
-                                        onClick={() => handleAddNestedGroup(gIdx, sIdx)}
-                                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-700 hover:text-indigo-900 cursor-pointer"
-                                      >
-                                        <Plus className="w-3 h-3" />
-                                        Add Nested Section
-                                      </button>
-                                    )}
-                                  </div>
-
-                                  {isExpanded && (
-                                    <div className="mt-2.5 ml-2 pl-3 border-l-2 border-indigo-200 space-y-2.5">
-                                      {nestedGroups.length === 0 ? (
-                                        <div className="text-[11px] text-slate-400 py-1">
-                                          No nested section yet. Click &ldquo;Add Nested Section&rdquo; to show sub-options inside &ldquo;{sub.label || "this item"}&rdquo;.
-                                        </div>
-                                      ) : (
-                                        nestedGroups.map((ng, ngIdx) => (
-                                          <div
-                                            key={`ng-${gIdx}-${sIdx}-${ngIdx}`}
-                                            className="p-2.5 bg-indigo-50/40 border border-indigo-100 rounded-lg space-y-2"
-                                          >
-                                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                              <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700">
-                                                Nested Section #{ngIdx + 1}
-                                              </span>
-                                              <div className="flex items-center gap-1.5">
-                                                <button
-                                                  type="button"
-                                                  onClick={() =>
-                                                    handleUpdateNestedGroup(gIdx, sIdx, ngIdx, {
-                                                      isVisible: ng.isVisible === false,
-                                                    })
-                                                  }
-                                                  className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border cursor-pointer ${
-                                                    ng.isVisible !== false
-                                                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                                      : "bg-slate-100 text-slate-500 border-slate-200"
-                                                  }`}
-                                                >
-                                                  {ng.isVisible !== false ? "Show" : "Hide"}
-                                                </button>
-                                                <button
-                                                  type="button"
-                                                  onClick={() => handleRemoveNestedGroup(gIdx, sIdx, ngIdx)}
-                                                  className="p-0.5 text-slate-400 hover:text-red-600 cursor-pointer"
-                                                  title="Delete nested section"
-                                                >
-                                                  <Trash2 className="w-3.5 h-3.5" />
-                                                </button>
-                                              </div>
-                                            </div>
-
-                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                                              <div className="space-y-1">
-                                                <label className="text-[11px] font-semibold text-slate-600">
-                                                  Section Heading
-                                                </label>
-                                                <Input
-                                                  value={ng.group}
-                                                  onChange={(e) =>
-                                                    handleUpdateNestedGroup(gIdx, sIdx, ngIdx, {
-                                                      group: e.target.value,
-                                                    })
-                                                  }
-                                                  placeholder="e.g. Shop by Budget"
-                                                  className="text-xs bg-white"
-                                                />
-                                              </div>
-                                              <div className="space-y-1">
-                                                <label className="text-[11px] font-semibold text-slate-600">
-                                                  Heading URL (Optional)
-                                                </label>
-                                                <Input
-                                                  value={ng.groupHref || ""}
-                                                  onChange={(e) =>
-                                                    handleUpdateNestedGroup(gIdx, sIdx, ngIdx, {
-                                                      groupHref: e.target.value,
-                                                    })
-                                                  }
-                                                  placeholder="e.g. /motorcycle-helmets/full-face-helmets"
-                                                  className="text-xs bg-white font-mono"
-                                                />
-                                              </div>
-                                            </div>
-
-                                            <div className="space-y-2.5">
-                                              {ng.items.map((leaf, lIdx) => (
-                                                <div
-                                                  key={`leaf-${gIdx}-${sIdx}-${ngIdx}-${lIdx}`}
-                                                  className="p-3 bg-white border border-slate-200 rounded-lg space-y-2.5"
-                                                >
-                                                  <div className="flex items-center justify-between gap-2">
-                                                    <span className="text-[11px] font-bold text-slate-500">
-                                                      Sub-link #{lIdx + 1}
-                                                    </span>
-                                                    <div className="flex items-center gap-1.5">
-                                                      <button
-                                                        type="button"
-                                                        onClick={() =>
-                                                          handleMoveNestedItem(gIdx, sIdx, ngIdx, lIdx, -1)
-                                                        }
-                                                        disabled={lIdx === 0}
-                                                        className="p-1 text-slate-400 hover:text-slate-800 disabled:opacity-25 cursor-pointer"
-                                                        title="Move up"
-                                                      >
-                                                        <ArrowUp className="w-3.5 h-3.5" />
-                                                      </button>
-                                                      <button
-                                                        type="button"
-                                                        onClick={() =>
-                                                          handleMoveNestedItem(gIdx, sIdx, ngIdx, lIdx, 1)
-                                                        }
-                                                        disabled={lIdx === ng.items.length - 1}
-                                                        className="p-1 text-slate-400 hover:text-slate-800 disabled:opacity-25 cursor-pointer"
-                                                        title="Move down"
-                                                      >
-                                                        <ArrowDown className="w-3.5 h-3.5" />
-                                                      </button>
-                                                      <button
-                                                        type="button"
-                                                        onClick={() =>
-                                                          handleUpdateNestedItem(gIdx, sIdx, ngIdx, lIdx, {
-                                                            isVisible: leaf.isVisible === false,
-                                                          })
-                                                        }
-                                                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border cursor-pointer ${
-                                                          leaf.isVisible !== false
-                                                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                                            : "bg-slate-100 text-slate-500 border-slate-200"
-                                                        }`}
-                                                      >
-                                                        {leaf.isVisible !== false ? "Show" : "Hide"}
-                                                      </button>
-                                                      <button
-                                                        type="button"
-                                                        onClick={() =>
-                                                          handleRemoveNestedItem(gIdx, sIdx, ngIdx, lIdx)
-                                                        }
-                                                        className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
-                                                        title="Delete sub-link"
-                                                      >
-                                                        <Trash2 className="w-3.5 h-3.5" />
-                                                      </button>
-                                                    </div>
-                                                  </div>
-                                                  <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
-                                                    <div className="md:col-span-5 space-y-1">
-                                                      <label className="text-[11px] font-medium text-slate-500">
-                                                        Display Label *
-                                                      </label>
-                                                      <Input
-                                                        value={leaf.label}
-                                                        onChange={(e) =>
-                                                          handleUpdateNestedItem(gIdx, sIdx, ngIdx, lIdx, {
-                                                            label: e.target.value,
-                                                          })
-                                                        }
-                                                        placeholder="e.g. Best helmets under Rs.5000"
-                                                        className="text-xs"
-                                                      />
-                                                    </div>
-                                                    <div className="md:col-span-7 space-y-1">
-                                                      <label className="text-[11px] font-medium text-slate-500">
-                                                        URL Path *
-                                                      </label>
-                                                      <Input
-                                                        value={leaf.href}
-                                                        onChange={(e) =>
-                                                          handleUpdateNestedItem(gIdx, sIdx, ngIdx, lIdx, {
-                                                            href: e.target.value,
-                                                          })
-                                                        }
-                                                        placeholder="/motorcycle-helmets/full-face-helmets/..."
-                                                        className="text-xs font-mono"
-                                                      />
-                                                    </div>
-                                                  </div>
-                                                  <div className="space-y-1">
-                                                    <label className="text-[11px] font-medium text-slate-500">
-                                                      Quick-Pick Category from Database (Auto-fills Label &amp; URL)
-                                                    </label>
-                                                    <SearchableSelect
-                                                      options={categorySelectOptions}
-                                                      value={leaf.categorySlug || ""}
-                                                      onChange={(val) => {
-                                                        const choice = categoryChoiceMap.get(val);
-                                                        if (choice) {
-                                                          handleUpdateNestedItem(gIdx, sIdx, ngIdx, lIdx, {
-                                                            label: choice.name,
-                                                            href: choice.href,
-                                                            categorySlug: choice.slug,
-                                                          });
-                                                        } else {
-                                                          handleUpdateNestedItem(gIdx, sIdx, ngIdx, lIdx, {
-                                                            categorySlug: "",
-                                                          });
-                                                        }
-                                                      }}
-                                                      placeholder="Pick category from database..."
-                                                      className="w-full text-xs"
-                                                    />
-                                                  </div>
-                                                </div>
-                                              ))}
-                                              <button
-                                                type="button"
-                                                onClick={() => handleAddNestedItem(gIdx, sIdx, ngIdx)}
-                                                className="w-full py-1 border border-dashed border-indigo-300 rounded-md text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50 flex items-center justify-center gap-1 cursor-pointer"
-                                              >
-                                                <Plus className="w-3 h-3" />
-                                                Add Nested Link
-                                              </button>
-                                            </div>
-                                          </div>
-                                        ))
-                                      )}
-                                    </div>
-                                  )}
-                                </div>
-                              );
-                            })()}
+                            {renderNestedSectionEditor({
+                              nestedKey: `${gIdx}-${sIdx}`,
+                              keyPrefix: `sub-${gIdx}-${sIdx}`,
+                              nestedGroups: Array.isArray(sub.subGroups) ? sub.subGroups : [],
+                              ownerLabel: sub.label || "this item",
+                              buttonLabelWhenEmpty: "Nested Menu (e.g. Shop by Budget)",
+                              onAddSection: () => handleAddNestedGroup(gIdx, sIdx),
+                              onUpdateSection: (ngIdx, patch) =>
+                                handleUpdateNestedGroup(gIdx, sIdx, ngIdx, patch),
+                              onRemoveSection: (ngIdx) =>
+                                handleRemoveNestedGroup(gIdx, sIdx, ngIdx),
+                              onAddItem: (ngIdx) => handleAddNestedItem(gIdx, sIdx, ngIdx),
+                              onUpdateItem: (ngIdx, lIdx, patch) =>
+                                handleUpdateNestedItem(gIdx, sIdx, ngIdx, lIdx, patch),
+                              onRemoveItem: (ngIdx, lIdx) =>
+                                handleRemoveNestedItem(gIdx, sIdx, ngIdx, lIdx),
+                              onMoveItem: (ngIdx, lIdx, dir) =>
+                                handleMoveNestedItem(gIdx, sIdx, ngIdx, lIdx, dir),
+                            })}
                           </div>
                         ))}
 

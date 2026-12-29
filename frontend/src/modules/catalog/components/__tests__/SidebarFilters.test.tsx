@@ -29,6 +29,7 @@ const MOCK_AGGREGATIONS: {
   data: {
     priceStats: { min: number; max: number };
     priceCounts?: Record<string, number>;
+    seoPriceBounds?: { minPrice?: number; maxPrice?: number };
     brands: { name: string; count: number }[];
     sizes: { name: string; count: number }[];
     colors: { name: string; count: number }[];
@@ -501,6 +502,46 @@ describe("SidebarFilters — Attribute Filters, Active Tags & Clear", () => {
           labels[i].compareDocumentPosition(labels[i + 1]) & Node.DOCUMENT_POSITION_FOLLOWING
         ).toBeTruthy();
       }
+    } finally {
+      mockUseProductAggregations.mockReturnValue(MOCK_AGGREGATIONS);
+    }
+  });
+
+  it("caps price bucket labels and query bounds on budget SEO pages like best-helmets-under-rs-5000", () => {
+    currentSearchParams = new URLSearchParams();
+    currentRouteParams = {
+      categorySlug: ["motorcycle-helmets", "full-face-helmets", "best-helmets-under-rs-5000"],
+    };
+    currentPathname = "/motorcycle-helmets/full-face-helmets/best-helmets-under-rs-5000";
+    mockUseProductAggregations.mockReturnValue({
+      isLoading: false,
+      data: {
+        ...MOCK_AGGREGATIONS.data,
+        priceStats: { min: 1500, max: 4999 },
+        priceCounts: {
+          "under-3k": 7,
+          "3k-6k": 28,
+          "6k-10k": 0,
+          "above-10k": 0,
+        },
+        seoPriceBounds: { maxPrice: 5000 },
+      },
+    });
+
+    try {
+      render(<SidebarFilters variant="sidebar" />);
+      fireEvent.click(screen.getByRole("button", { name: /^Price$/i }));
+
+      const under3kLabel = screen.getByText("₹0.00 - ₹2,999.99");
+      const between3k5kLabel = screen.getByText("₹3,000.00 - ₹5,000.00");
+      expect(under3kLabel.closest("button")).toHaveTextContent("(7)");
+      expect(between3k5kLabel.closest("button")).toHaveTextContent("(28)");
+      expect(screen.queryByText("₹3,000.00 - ₹5,999.99")).toBeNull();
+
+      fireEvent.click(between3k5kLabel);
+      expect(mockUpdateQueryUrlShallow).toHaveBeenLastCalledWith(
+        "/motorcycle-helmets/full-face-helmets/best-helmets-under-rs-5000?minPrice=3000&maxPrice=5000"
+      );
     } finally {
       mockUseProductAggregations.mockReturnValue(MOCK_AGGREGATIONS);
     }

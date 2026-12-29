@@ -12,6 +12,7 @@ import {
   extractNormalizedGenders,
   isJunkColorValue,
   normalizeColorCompareKey,
+  resolveCatalogPriceRanges,
   slugify,
   sortSizeEntities,
 } from "@store4riders/shared-utils";
@@ -512,7 +513,14 @@ export function SidebarFilters({
   const currentMinPrice = searchParams.get("minPrice") ? Number(searchParams.get("minPrice")) : undefined;
   const currentMaxPrice = searchParams.get("maxPrice") ? Number(searchParams.get("maxPrice")) : undefined;
 
-  const activePriceObj = PRICE_RANGES.find(p => p.min === currentMinPrice && p.max === currentMaxPrice);
+  const effectivePriceRanges = useMemo(
+    () => resolveCatalogPriceRanges(aggregations?.seoPriceBounds),
+    [aggregations?.seoPriceBounds]
+  );
+
+  const activePriceObj =
+    effectivePriceRanges.find(p => p.min === currentMinPrice && p.max === currentMaxPrice) ||
+    PRICE_RANGES.find(p => p.min === currentMinPrice && p.max === currentMaxPrice);
   const activePriceId = activePriceObj?.id || (currentMinPrice || currentMaxPrice ? "custom" : "all");
 
   const isCategoryActive = (slug: string) => {
@@ -866,7 +874,7 @@ export function SidebarFilters({
             
             // Show price ranges that actually contain products (when priceCounts is returned)
             // or fall back to min/max overlap when counts are unavailable
-            const applicableRanges = PRICE_RANGES.filter(range => {
+            const applicableRanges = effectivePriceRanges.filter(range => {
               if (priceCounts && typeof priceCounts[range.id] === "number") {
                 return priceCounts[range.id] > 0 || activePriceId === range.id;
               }

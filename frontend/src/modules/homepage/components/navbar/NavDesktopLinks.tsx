@@ -155,11 +155,12 @@ export const NavDesktopLinks: React.FC<NavDesktopLinksProps> = React.memo(({
                     const cleanLabel = link.label.trim().toLowerCase();
                     const cleanGroup = menuGroup.group?.trim().toLowerCase();
                     const cleanParent = item.label.trim().toLowerCase();
+                    const hasSubGroups = Array.isArray(link.subGroups) && link.subGroups.length > 0;
 
-                    if (cleanGroup && (cleanLabel === cleanGroup || (menuGroup.groupHref && link.href === menuGroup.groupHref))) {
+                    if (cleanGroup && (cleanLabel === cleanGroup || (!hasSubGroups && menuGroup.groupHref && link.href === menuGroup.groupHref))) {
                       return false;
                     }
-                    if (cleanLabel === cleanParent || link.href === item.href) {
+                    if (cleanLabel === cleanParent || (!hasSubGroups && link.href === item.href)) {
                       return false;
                     }
                     return true;
@@ -237,10 +238,134 @@ export const NavDesktopLinks: React.FC<NavDesktopLinksProps> = React.memo(({
                             {processedGroups.map((groupData, idx) => {
                               const { menuGroup, visibleItems, shouldShowHeader, isWide, isDense } = groupData;
 
+                              const hasGroupSubGroups =
+                                !isMenuSyncing &&
+                                Array.isArray(menuGroup.subGroups) &&
+                                menuGroup.subGroups.length > 0;
+                              const groupHeaderNestedKey = `grp-${item.id}-${idx}`;
+                              const isGroupHeaderNestedOpen =
+                                hasGroupSubGroups && activeNestedLinkKey === groupHeaderNestedKey;
+
                               return (
                                 <div key={idx} className={`min-w-0 w-full ${isWide ? "col-span-2" : "col-span-1"}`}>
                                   {shouldShowHeader ? (
-                                    menuGroup.groupHref ? (
+                                    hasGroupSubGroups ? (
+                                      <div
+                                        className="mb-3.5 w-full"
+                                        onMouseEnter={() => setActiveNestedLinkKey(groupHeaderNestedKey)}
+                                        onMouseLeave={() =>
+                                          setActiveNestedLinkKey((curr) =>
+                                            curr === groupHeaderNestedKey ? null : curr
+                                          )
+                                        }
+                                      >
+                                        <div className="flex items-start justify-between gap-1 border-b border-neutral-200/60 pb-2">
+                                          {menuGroup.groupHref ? (
+                                            <Link
+                                              href={menuGroup.groupHref}
+                                              onMouseEnter={() => schedulePrefetch(menuGroup.groupHref)}
+                                              onFocus={() => setActiveNestedLinkKey(groupHeaderNestedKey)}
+                                              onMouseLeave={cancelPrefetch}
+                                              className="flex-1 min-w-0 cursor-pointer"
+                                            >
+                                              <h4 className="text-[12.5px] font-bold text-neutral-900 uppercase tracking-widest flex items-start gap-2 leading-snug hover:text-brand transition-colors">
+                                                <span className="w-1.5 h-1.5 rounded-full bg-banner shadow-xs shrink-0 mt-1.5" />
+                                                <span className="flex-1 min-w-0 break-words whitespace-normal">{menuGroup.group}</span>
+                                              </h4>
+                                            </Link>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              aria-expanded={isGroupHeaderNestedOpen}
+                                              onFocus={() => setActiveNestedLinkKey(groupHeaderNestedKey)}
+                                              onClick={(e) => {
+                                                e.preventDefault();
+                                                e.stopPropagation();
+                                                setActiveNestedLinkKey((curr) =>
+                                                  curr === groupHeaderNestedKey ? null : groupHeaderNestedKey
+                                                );
+                                              }}
+                                              className="flex-1 min-w-0 text-left cursor-pointer"
+                                            >
+                                              <h4 className="text-[12.5px] font-bold text-neutral-900 uppercase tracking-widest flex items-start gap-2 leading-snug hover:text-brand transition-colors">
+                                                <span className="w-1.5 h-1.5 rounded-full bg-banner shadow-xs shrink-0 mt-1.5" />
+                                                <span className="flex-1 min-w-0 break-words whitespace-normal">{menuGroup.group}</span>
+                                              </h4>
+                                            </button>
+                                          )}
+                                          <button
+                                            type="button"
+                                            aria-label={`Toggle ${menuGroup.group} submenu`}
+                                            aria-expanded={isGroupHeaderNestedOpen}
+                                            onClick={(e) => {
+                                              e.preventDefault();
+                                              e.stopPropagation();
+                                              setActiveNestedLinkKey((curr) =>
+                                                curr === groupHeaderNestedKey ? null : groupHeaderNestedKey
+                                              );
+                                            }}
+                                            className="p-0.5 rounded-md text-neutral-400 hover:text-brand hover:bg-neutral-100 transition-colors shrink-0 cursor-pointer mt-0.5"
+                                          >
+                                            <ChevronDownIcon
+                                              className={`w-3.5 h-3.5 stroke-[2.25] transition-transform duration-200 ease-out ${
+                                                isGroupHeaderNestedOpen ? "rotate-180 text-brand" : ""
+                                              }`}
+                                            />
+                                          </button>
+                                        </div>
+
+                                        {isGroupHeaderNestedOpen && (
+                                          <div
+                                            data-testid="nav-group-nested-submenu-panel"
+                                            className="ml-2 pl-2.5 mt-2 mb-1 border-l-2 border-neutral-200/90 space-y-1.5"
+                                          >
+                                            {(menuGroup.subGroups || []).map((subGroup, sgIdx) => (
+                                              <div key={sgIdx} className="min-w-0">
+                                                {subGroup.group ? (
+                                                  subGroup.groupHref ? (
+                                                    <Link
+                                                      href={subGroup.groupHref}
+                                                      onMouseEnter={() => schedulePrefetch(subGroup.groupHref)}
+                                                      onMouseLeave={cancelPrefetch}
+                                                      className="px-2 pt-1 pb-0.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-neutral-500 hover:text-brand transition-colors"
+                                                    >
+                                                      <span className="w-1 h-1 rounded-full bg-banner shrink-0" />
+                                                      <span>{subGroup.group}</span>
+                                                    </Link>
+                                                  ) : (
+                                                    <div className="px-2 pt-1 pb-0.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-neutral-500">
+                                                      <span className="w-1 h-1 rounded-full bg-banner shrink-0" />
+                                                      <span>{subGroup.group}</span>
+                                                    </div>
+                                                  )
+                                                ) : null}
+                                                <ul className="flex flex-col gap-0.5">
+                                                  {subGroup.items.map((nestedLink, nlIdx) => (
+                                                    <li key={nlIdx} className="w-full">
+                                                      <Link
+                                                        href={nestedLink.href}
+                                                        onMouseEnter={() => schedulePrefetch(nestedLink.href)}
+                                                        onMouseLeave={cancelPrefetch}
+                                                        className="text-[11.5px] font-medium text-neutral-600 hover:text-brand hover:bg-neutral-100/80 rounded-lg px-2 py-1 transition-colors duration-150 ease-out flex items-center gap-1.5 group/nested w-full"
+                                                      >
+                                                        <span className="group-hover/nested:translate-x-0.5 transition-transform duration-150 ease-out flex-1 min-w-0 break-words whitespace-normal leading-snug flex items-center gap-1.5">
+                                                          <span>{nestedLink.label}</span>
+                                                          {nestedLink.badge && (
+                                                            <span className={`inline-flex items-center text-[8px] font-medium px-1.5 py-0.5 rounded-full uppercase tracking-wide text-white leading-none shrink-0 ${nestedLink.badgeColor || "bg-brand"}`}>
+                                                              {nestedLink.badge}
+                                                            </span>
+                                                          )}
+                                                        </span>
+                                                      </Link>
+                                                    </li>
+                                                  ))}
+                                                </ul>
+                                              </div>
+                                            ))}
+                                          </div>
+                                        )}
+                                      </div>
+                                    ) : menuGroup.groupHref ? (
                                       <Link
                                         href={menuGroup.groupHref}
                                         onMouseEnter={() => schedulePrefetch(menuGroup.groupHref)}
@@ -258,6 +383,35 @@ export const NavDesktopLinks: React.FC<NavDesktopLinksProps> = React.memo(({
                                         <span className="flex-1 min-w-0 break-words whitespace-normal">{menuGroup.group}</span>
                                       </h4>
                                     )
+                                  ) : hasGroupSubGroups ? (
+                                    <div className="mb-2 space-y-1.5">
+                                      {(menuGroup.subGroups || []).map((subGroup, sgIdx) => (
+                                        <div key={sgIdx} className="min-w-0">
+                                          {subGroup.group && (
+                                            <div className="px-2 pt-1 pb-0.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-neutral-500">
+                                              <span className="w-1 h-1 rounded-full bg-banner shrink-0" />
+                                              <span>{subGroup.group}</span>
+                                            </div>
+                                          )}
+                                          <ul className="flex flex-col gap-0.5">
+                                            {subGroup.items.map((nestedLink, nlIdx) => (
+                                              <li key={nlIdx} className="w-full">
+                                                <Link
+                                                  href={nestedLink.href}
+                                                  onMouseEnter={() => schedulePrefetch(nestedLink.href)}
+                                                  onMouseLeave={cancelPrefetch}
+                                                  className="text-[12px] font-medium text-neutral-600 hover:text-brand hover:bg-neutral-100/80 rounded-lg px-2 py-1 transition-colors duration-150 ease-out flex items-center gap-1.5 group/nested w-full"
+                                                >
+                                                  <span className="group-hover/nested:translate-x-0.5 transition-transform duration-150 ease-out flex-1 min-w-0 break-words whitespace-normal leading-snug">
+                                                    {nestedLink.label}
+                                                  </span>
+                                                </Link>
+                                              </li>
+                                            ))}
+                                          </ul>
+                                        </div>
+                                      ))}
+                                    </div>
                                   ) : null}
                                   <ul className={isWide ? "grid grid-cols-2 gap-x-5 gap-y-0.5 w-full" : "flex flex-col gap-1 w-full"}>
                                     {isMenuSyncing
