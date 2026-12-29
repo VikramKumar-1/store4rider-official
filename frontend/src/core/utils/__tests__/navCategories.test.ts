@@ -22,7 +22,7 @@ describe("navCategories Suite — Storefront Navbar & Admin Categories Tree", ()
     expect(parentSlugs).toContain("riding-gear");
     expect(parentSlugs).toContain("motorcycle-bags-bike-luggage");
     expect(parentSlugs).toContain("motorcycle-accessories-online");
-    expect(parentSlugs).toContain("spares");
+    expect(parentSlugs).toContain("bike-spares");
     expect(parentSlugs).toContain("exhausts");
     expect(parentSlugs).toContain("gadgets");
 
@@ -53,7 +53,21 @@ describe("navCategories Suite — Storefront Navbar & Admin Categories Tree", ()
     const gadgetSubSlugs = gadgetsNode?.children?.map((c) => c.slug);
     expect(gadgetSubSlugs).toContain("communicators");
 
-    // 2. Riding Gear has groups and subcategories
+    // 2. Spares uses /bike-spares directly with no duplicate nested L1 node
+    const sparesNode = tree.find((n) => n.slug === "bike-spares");
+    expect(sparesNode).toBeDefined();
+    expect(sparesNode?.linkUrl).toBe("/bike-spares");
+    const sparesSubSlugs = sparesNode?.children?.map((c) => c.slug);
+    expect(sparesSubSlugs).toEqual([
+      "chain-sprocket-kits",
+      "iridium-spark-plug",
+      "performance-air-filter-bike",
+      "brake-pads",
+    ]);
+    expect(sparesSubSlugs).not.toContain("bike-spares");
+    expect(sparesSubSlugs).not.toContain("spares");
+
+    // 3. Riding Gear has groups and subcategories
     const ridingGearNode = tree.find((n) => n.slug === "riding-gear");
     expect(ridingGearNode).toBeDefined();
     const gearGroupSlugs = ridingGearNode?.children?.map((c) => c.slug);
@@ -600,7 +614,7 @@ describe("navCategories Suite — Storefront Navbar & Admin Categories Tree", ()
       {
         _id: "507f1f77bcf86cd799439012",
         name: "Spares & Parts",
-        slug: "spares",
+        slug: "bike-spares",
         children: [
           {
             _id: "507f1f77bcf86cd799439013",

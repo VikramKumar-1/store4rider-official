@@ -153,4 +153,67 @@ describe("CartService.processAbandonedCartReminders", () => {
       },
     ]);
   });
+
+  it("getRecoveryCartSummary returns live non-PII items via valid cartToken and rejects invalid or swapped tokens", async () => {
+    const prevSecret = process.env.JWT_ACCESS_SECRET;
+    process.env.JWT_ACCESS_SECRET = "test-cart-recovery-secret-98765";
+    try {
+      const { signCartRecoveryToken, signOrderRetryToken } = await import(
+        "../../../core/utils/guestOrderToken"
+      );
+      const { ProductRepository } = await import("../../product/product.repository");
+      const cartDoc = {
+        _id: "660000000000000000000901",
+        userId: "user_abc",
+        items: [
+          {
+            productId: "prod_h1",
+            variantId: "var_l",
+            quantity: 2,
+            product: { name: "MT Helmet", sku: "MT-L", selectedColor: "Black", selectedSize: "L" },
+          },
+        ],
+      };
+      vi.spyOn(CartRepository, "findById").mockResolvedValue(cartDoc as any);
+      vi.spyOn(ProductRepository, "findById").mockResolvedValue({
+        _id: "prod_h1",
+        name: "MT Helmet",
+        sku: "MT-PARENT",
+        slug: "mt-helmet",
+        basePrice: 6000,
+        stockStatus: 1,
+        images: [{ url: "https://cdn.example.com/mt.jpg" }],
+        variants: [
+          {
+            id: "var_l",
+            sku: "MT-L",
+            price: 5500,
+            stock: 1,
+            attributes: { color: "Matte Black", size: "L" },
+          },
+        ],
+      } as any);
+
+      const validCartToken = signCartRecoveryToken(cartDoc._id, cartDoc.userId);
+      const recovery = await CartService.getRecoveryCartSummary(cartDoc._id, validCartToken);
+
+      expect(recovery.items).toHaveLength(1);
+      expect(recovery.items[0].inStock).toBe(true);
+      expect(recovery.items[0].quantity).toBe(1); // clamped to available stock (1)
+      expect(recovery.items[0].unitPrice).toBe(5500);
+      expect(recovery.items[0].selectedColor).toBe("Matte Black");
+      expect(recovery.items[0].selectedSize).toBe("L");
+      expect(recovery.subtotal).toBe(5500);
+      // Zero PII exposed
+      expect((recovery as any).userId).toBeUndefined();
+
+      // Swapped order retry token must be rejected (domain separation)
+      const wrongToken = signOrderRetryToken(cartDoc._id, "");
+      await expect(
+        CartService.getRecoveryCartSummary(cartDoc._id, wrongToken)
+      ).rejects.toThrow(/recovery link|sign-in/i);
+    } finally {
+      process.env.JWT_ACCESS_SECRET = prevSecret;
+    }
+  });
 });

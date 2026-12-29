@@ -3,7 +3,6 @@
  * @description Direct database access layer for Categories.
  * Keeps Mongoose specifics completely hidden from the Service layer.
  */
-import mongoose from "mongoose";
 import { CategoryModel } from "./category.model";
 import { ICategory } from "@store4riders/shared-types";
 import { CATEGORY_ALIAS_MAP } from "../product/product.category-constants";
@@ -33,17 +32,7 @@ export class CategoryRepository {
   }
 
   static async findAll(): Promise<ICategory[]> {
-    const categories = (await CategoryModel.find().lean().exec()) as unknown as ICategory[];
-    for (const cat of categories) {
-      if (cat.slug === "motorcycle-riding-boots" && cat.name === "Riding Boots") {
-        cat.name = "Motorcycle riding boots";
-        CategoryModel.updateOne({ _id: cat._id }, { $set: { name: "Motorcycle riding boots" } }).exec().catch(() => {});
-      } else if (cat.slug === "motorcycle-bags-bike-luggage" && cat.name === "Luggage & Bags") {
-        cat.name = "Motorcycle Bags / Bike Luggage";
-        CategoryModel.updateOne({ _id: cat._id }, { $set: { name: "Motorcycle Bags / Bike Luggage" } }).exec().catch(() => {});
-      }
-    }
-    return categories;
+    return (await CategoryModel.find().lean().exec()) as unknown as ICategory[];
   }
 
   /**
@@ -72,15 +61,7 @@ export class CategoryRepository {
     const cleanSlug = slug.replace(/\.html$/i, "").toLowerCase().trim();
     const direct = await CategoryModel.findOne({ slug: cleanSlug }).lean().exec();
     if (direct) {
-      const res = direct as unknown as ICategory;
-      if (res.slug === "motorcycle-riding-boots" && res.name === "Riding Boots") {
-        res.name = "Motorcycle riding boots";
-        CategoryModel.updateOne({ _id: res._id }, { $set: { name: "Motorcycle riding boots" } }).exec().catch(() => {});
-      } else if (res.slug === "motorcycle-bags-bike-luggage" && res.name === "Luggage & Bags") {
-        res.name = "Motorcycle Bags / Bike Luggage";
-        CategoryModel.updateOne({ _id: res._id }, { $set: { name: "Motorcycle Bags / Bike Luggage" } }).exec().catch(() => {});
-      }
-      return res;
+      return direct as unknown as ICategory;
     }
 
     // Try singular / plural
@@ -110,19 +91,11 @@ export class CategoryRepository {
     if (!id) return null;
     const cleanId = String(id).trim();
 
-    // 1. Valid MongoDB ObjectId
-    if (mongoose.Types.ObjectId.isValid(cleanId)) {
+    // 1. Strict 24-hex MongoDB ObjectId check (avoids treating 12-char slugs like "riding-boots" as ObjectIds)
+    if (/^[0-9a-fA-F]{24}$/.test(cleanId)) {
       const byId = await CategoryModel.findById(cleanId).lean().exec();
       if (byId) {
-        const res = byId as unknown as ICategory;
-        if (res.slug === "motorcycle-riding-boots" && res.name === "Riding Boots") {
-          res.name = "Motorcycle riding boots";
-          CategoryModel.updateOne({ _id: res._id }, { $set: { name: "Motorcycle riding boots" } }).exec().catch(() => {});
-        } else if (res.slug === "motorcycle-bags-bike-luggage" && res.name === "Luggage & Bags") {
-          res.name = "Motorcycle Bags / Bike Luggage";
-          CategoryModel.updateOne({ _id: res._id }, { $set: { name: "Motorcycle Bags / Bike Luggage" } }).exec().catch(() => {});
-        }
-        return res;
+        return byId as unknown as ICategory;
       }
     }
 
@@ -157,8 +130,9 @@ export class CategoryRepository {
   }
 
   /**
-   * Robust category update by _id, slug, singular/plural, or alias.
-   * Auto-upserts/creates if the category document does not yet exist in MongoDB.
+   * Robust category update by _id or exact template slug.
+   * Returns null for missing 24-hex ObjectIds (never auto-creates ghost docs for invalid/deleted IDs).
+   * Allows first-time save/tombstone upsert only for explicit non-ObjectId template slugs.
    */
   static async update(id: string, data: Partial<ICategory>): Promise<ICategory | null> {
     if (!id) return null;
@@ -166,7 +140,7 @@ export class CategoryRepository {
     // 1. Find existing document; when updating by a non-ObjectId template slug,
     //    match exact slug only so we never hijack an unrelated legacy alias document.
     const cleanId = String(id).trim();
-    const isObjectId = mongoose.Types.ObjectId.isValid(cleanId);
+    const isObjectId = /^[0-9a-fA-F]{24}$/.test(cleanId);
     const existing = !isObjectId
       ? await this.findExactBySlug(cleanId)
       : await this.findById(id);
@@ -190,7 +164,12 @@ export class CategoryRepository {
       return updated as unknown as ICategory;
     }
 
-    // 2. If it does not exist in DB: AUTO-UPSERT / CREATE it
+    // Never auto-upsert when an explicit ObjectId does not exist (deleted or invalid _id -> 404)
+    if (isObjectId) {
+      return null;
+    }
+
+    // 2. For explicit non-ObjectId template slugs not yet in DB: create it cleanly
     const cleanSlug = (data.slug || id)
       .toLowerCase()
       .trim()

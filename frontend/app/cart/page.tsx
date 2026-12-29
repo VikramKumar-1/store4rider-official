@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { CartPageModule } from "@/modules/cart/components/CartPageModule";
 
 export const metadata: Metadata = {
@@ -7,6 +8,10 @@ export const metadata: Metadata = {
 };
 
 export default function CartPageWrapper() {
-  return <CartPageModule />;
+  return (
+    <Suspense fallback={null}>
+      <CartPageModule />
+    </Suspense>
+  );
 }
 

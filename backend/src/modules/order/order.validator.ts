@@ -91,6 +91,40 @@ export class OrderValidator {
   }
 
   /**
+   * Validates query parameters for read-only retry checkout order summary lookup.
+   * Allows guest & logged-in WebViews via signed retryToken/guestToken or authenticated ownership.
+   */
+  static validateRetrySummary(req: NextRequest) {
+    const { z } = require("zod");
+    let userId: string | undefined = undefined;
+    try {
+      userId = extractUserFromAuth(req);
+    } catch {
+      // Allow unauthenticated retry links authenticated by signed retryToken or guestToken
+    }
+    const rawOrderId = req.nextUrl?.searchParams?.get("orderId") || "";
+    const rawRetryToken =
+      req.nextUrl?.searchParams?.get("retryToken") ||
+      req.headers.get("x-order-retry-token") ||
+      undefined;
+    const rawGuestToken =
+      req.nextUrl?.searchParams?.get("guestToken") ||
+      req.headers.get("x-guest-order-token") ||
+      undefined;
+    const parsed = z
+      .object({
+        orderId: z.string().trim().min(1, "Order ID or Order Number is required").max(100),
+      })
+      .parse({ orderId: rawOrderId });
+    return {
+      userId,
+      orderId: parsed.orderId,
+      ...(rawRetryToken?.trim() ? { retryToken: rawRetryToken.trim() } : {}),
+      ...(rawGuestToken?.trim() ? { guestToken: rawGuestToken.trim() } : {}),
+    };
+  }
+
+  /**
    * Extracts the authenticated user's ID.
    * 
    * @param {NextRequest} req - The incoming HTTP request.

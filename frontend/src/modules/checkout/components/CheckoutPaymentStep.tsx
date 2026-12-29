@@ -35,6 +35,22 @@ interface CheckoutPaymentStepProps {
   isCodAvailable?: boolean;
   total?: number;
   codHandlingFeePreview?: number;
+  isCartEmpty?: boolean;
+  hasRetryToken?: boolean;
+  retryOrderState?: {
+    loading: boolean;
+    unauthorized: boolean;
+    notFound: boolean;
+    hasSummary: boolean;
+    orderNumber?: string;
+    total?: number;
+    itemCount?: number;
+    couponCode?: string;
+    allItemsOutOfStock?: boolean;
+    isGuest?: boolean;
+    onRestoreAndRetry?: () => void;
+    signInHref?: string;
+  };
 }
 
 export const CheckoutPaymentStep = ({
@@ -59,7 +75,10 @@ export const CheckoutPaymentStep = ({
   failureReason,
   isCodAvailable = true,
   total,
-  codHandlingFeePreview
+  codHandlingFeePreview,
+  isCartEmpty = false,
+  hasRetryToken = false,
+  retryOrderState
 }: CheckoutPaymentStepProps) => {
   const keyboardBottomOffset = useVirtualKeyboardOffset();
   const { data: settings, isLoading } = usePublicSettings({ staleTime: 30 * 1000 });
@@ -114,9 +133,10 @@ export const CheckoutPaymentStep = ({
     [onVerifiedSuccess]
   );
 
-  // Silent progressive-backoff reconciliation on ?failed=true&orderId=... in case bank settled right after redirect
+  // Silent progressive-backoff reconciliation on ?failed=true&orderId=... in case bank settled right after redirect.
+  // Skip when viewing an empty-cart retry preview via signed retryToken (fetchRetryOrderSummary already reconciles status without 403 risk).
   React.useEffect(() => {
-    if (!isFailedParam || !orderReference || isPendingParam || skipAutoVerify) {
+    if (!isFailedParam || !orderReference || isPendingParam || skipAutoVerify || (hasRetryToken && isCartEmpty)) {
       setIsAutoVerifyingFailed(false);
       return;
     }
@@ -179,7 +199,7 @@ export const CheckoutPaymentStep = ({
       cancelled = true;
       if (retryTimer) clearTimeout(retryTimer);
     };
-  }, [isFailedParam, orderReference, isPendingParam, skipAutoVerify, applyConfirmedRedirect, onResolvedCancelled, onResolvedNotInitiated, onDismissNotice]);
+  }, [isFailedParam, orderReference, isPendingParam, skipAutoVerify, hasRetryToken, isCartEmpty, applyConfirmedRedirect, onResolvedCancelled, onResolvedNotInitiated, onDismissNotice]);
 
   // Automatically re-check once when internet reconnects or app returns to foreground while awaiting pending confirmation
   React.useEffect(() => {
@@ -289,6 +309,17 @@ export const CheckoutPaymentStep = ({
   const busyButtonLabel = isRedirecting
     ? getGatewayRedirectLabel(paymentOption)
     : "PROCESSING ORDER...";
+  const hasRetryRestoreAction = Boolean(
+    isCartEmpty &&
+      retryOrderState?.hasSummary &&
+      retryOrderState?.onRestoreAndRetry &&
+      !retryOrderState?.allItemsOutOfStock
+  );
+  const mobileBarTotal =
+    isCartEmpty && retryOrderState?.hasSummary && typeof retryOrderState.total === "number"
+      ? retryOrderState.total
+      : total;
+  const canPlaceOrderNow = !isCartEmpty && !isBusy && Boolean(paymentOption);
 
   const handleSelectGateway = (method: PaymentMethodType) => {
     if (isBusy) return;
@@ -298,6 +329,114 @@ export const CheckoutPaymentStep = ({
 
   return (
     <div className="flex flex-col gap-4 sm:gap-6 animate-in fade-in duration-300">
+
+      {/* Empty-cart retry order states (e.g. opened in WhatsApp/Email in-app browser without local cart) */}
+      {isCartEmpty && retryOrderState?.loading && (
+        <div className="p-4 bg-white border border-slate-200 rounded-2xl flex items-center gap-3 text-xs text-slate-600 shadow-xs">
+          <div className="w-5 h-5 border-2 border-slate-900 border-t-transparent rounded-full animate-spin shrink-0" />
+          <span className="font-medium">Loading your saved order items...</span>
+        </div>
+      )}
+
+      {isCartEmpty && !retryOrderState?.loading && retryOrderState?.hasSummary && (
+        <div className="p-4 bg-emerald-50/80 border border-emerald-200 rounded-2xl space-y-2.5 shadow-xs">
+          <div className="flex flex-col gap-1">
+            <span className="text-xs sm:text-sm font-bold text-emerald-950">
+              Your items from order #{retryOrderState.orderNumber || effectiveOrderRef} are saved
+            </span>
+            <p className="text-[11.5px] text-emerald-900 leading-snug">
+              {retryOrderState.allItemsOutOfStock
+                ? "All items from this order are currently out of stock. Please browse similar riding gear."
+                : `You opened this link in a fresh browser. Tap below to restore your ${
+                    retryOrderState.itemCount === 1
+                      ? "item"
+                      : `${retryOrderState.itemCount || ""} items`.trim()
+                  } and retry payment — no login required.`}
+            </p>
+            {retryOrderState.couponCode && !retryOrderState.allItemsOutOfStock && (
+              <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5 font-medium">
+                Coupon <strong className="font-mono">{retryOrderState.couponCode}</strong> was applied earlier
+                {retryOrderState.isGuest
+                  ? " — sign in after restoring if you'd like to re-apply it."
+                  : " — we'll pre-fill it so you can re-apply after restoring."}
+              </p>
+            )}
+          </div>
+          {retryOrderState.allItemsOutOfStock ? (
+            <Link
+              href="/products"
+              className="inline-flex w-full sm:w-auto justify-center px-4 py-2.5 bg-slate-900 hover:bg-black text-white font-bold text-xs uppercase tracking-wider rounded-lg transition-colors"
+            >
+              Browse Riding Gear
+            </Link>
+          ) : (
+            <button
+              type="button"
+              onClick={retryOrderState.onRestoreAndRetry}
+              className="w-full sm:w-auto px-4 py-2.5 bg-banner hover:bg-[#e8451c] text-white font-bold text-xs uppercase tracking-wider rounded-lg transition-colors cursor-pointer"
+            >
+              Restore Items &amp; Retry Payment
+            </button>
+          )}
+        </div>
+      )}
+
+      {isCartEmpty && !retryOrderState?.loading && retryOrderState?.unauthorized && (
+        <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-3 shadow-xs">
+          <div className="space-y-1">
+            <span className="text-xs sm:text-sm font-bold text-slate-900 block">
+              Sign in or open from your original browser to view this order
+            </span>
+            <p className="text-[11.5px] text-slate-600 leading-snug">
+              For your privacy, order #{retryOrderState.orderNumber || effectiveOrderRef} can&apos;t be displayed on an older unverified link.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href={retryOrderState.signInHref || "/login?redirect=/checkout"}
+              className="px-4 py-2 bg-slate-900 hover:bg-black text-white font-bold text-xs rounded-lg transition-colors"
+            >
+              Sign In to Retry
+            </Link>
+            <Link
+              href="/cart"
+              className="px-4 py-2 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold text-xs rounded-lg transition-colors"
+            >
+              View Cart
+            </Link>
+          </div>
+        </div>
+      )}
+
+      {isCartEmpty &&
+        !retryOrderState?.loading &&
+        !retryOrderState?.hasSummary &&
+        !retryOrderState?.unauthorized && (
+          <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-2.5 shadow-xs">
+            <span className="text-xs sm:text-sm font-bold text-slate-900 block">
+              Your cart is currently empty in this browser
+            </span>
+            <p className="text-[11.5px] text-slate-600 leading-snug">
+              {retryOrderState?.notFound
+                ? "We couldn't find this order reference. Please return to your cart or continue shopping."
+                : "Add items to your cart or return to the browser where you started checkout to complete your order."}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href="/cart"
+                className="px-4 py-2 bg-slate-900 hover:bg-black text-white font-bold text-xs rounded-lg transition-colors"
+              >
+                Go to Cart
+              </Link>
+              <Link
+                href="/products"
+                className="px-4 py-2 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold text-xs rounded-lg transition-colors"
+              >
+                Continue Shopping
+              </Link>
+            </div>
+          </div>
+        )}
       
       {/* Failure, Pending & Cancellation Diagnostic Banners */}
       {(isFailedParam || isCancelledParam || isPendingParam) && (
@@ -835,21 +974,31 @@ export const CheckoutPaymentStep = ({
             ← Back to Shipping Details
           </button>
 
-          <button
-            type="button"
-            onClick={handleAgreeToPay}
-            disabled={isBusy || !paymentOption}
-            className="bg-banner hover:bg-[#e8451c] text-white font-bold tracking-wider text-xs uppercase py-3.5 px-8 rounded-lg transition-colors disabled:opacity-75 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
-          >
-            {isBusy ? (
-              <>
-                <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                <span>{busyButtonLabel}</span>
-              </>
-            ) : (
-              "PLACE ORDER"
-            )}
-          </button>
+          {hasRetryRestoreAction ? (
+            <button
+              type="button"
+              onClick={retryOrderState?.onRestoreAndRetry}
+              className="bg-banner hover:bg-[#e8451c] text-white font-bold tracking-wider text-xs uppercase py-3.5 px-8 rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+            >
+              RESTORE &amp; RETRY
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleAgreeToPay}
+              disabled={!canPlaceOrderNow}
+              className="bg-banner hover:bg-[#e8451c] text-white font-bold tracking-wider text-xs uppercase py-3.5 px-8 rounded-lg transition-colors disabled:opacity-55 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
+            >
+              {isBusy ? (
+                <>
+                  <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  <span>{busyButtonLabel}</span>
+                </>
+              ) : (
+                "PLACE ORDER"
+              )}
+            </button>
+          )}
         </div>
       </div>
 
@@ -874,30 +1023,48 @@ export const CheckoutPaymentStep = ({
         <div className="flex items-center justify-between gap-3">
           {/* Mobile Total Display */}
           <div className="flex flex-col min-w-0">
-            <span className="text-[10px] text-slate-500 font-semibold uppercase tracking-wider">Total Payable</span>
+            <span className="text-[10px] text-slate-500 font-semibold uppercase tracking-wider">
+              {isCartEmpty && retryOrderState?.hasSummary ? "Saved Order Total" : "Total Payable"}
+            </span>
             <span className="text-base sm:text-lg font-black text-slate-900 leading-tight">
-              {total !== undefined ? new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(total) : "₹0.00"}
+              {isCartEmpty && retryOrderState?.loading
+                ? "Loading..."
+                : isCartEmpty && !retryOrderState?.hasSummary
+                  ? "—"
+                  : mobileBarTotal !== undefined
+                    ? new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(mobileBarTotal)
+                    : "₹0.00"}
             </span>
           </div>
 
-          {/* Continue Button on Mobile */}
-          <button
-            type="button"
-            onClick={handleAgreeToPay}
-            disabled={isBusy || !paymentOption}
-            className="shrink-0 h-10 bg-banner hover:bg-[#e8451c] text-white font-bold tracking-wider text-[11px] sm:text-xs uppercase px-5 rounded-lg transition-colors disabled:opacity-75 disabled:cursor-not-allowed flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
-          >
-            {isBusy ? (
-              <>
-                <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                <span>{busyButtonLabel}</span>
-              </>
-            ) : paymentOption === "cod" && isCodWithAdvance && advanceAmount > 0 ? (
-              `PAY ₹${advanceAmount.toLocaleString("en-IN")} ADVANCE`
-            ) : (
-              "PLACE ORDER"
-            )}
-          </button>
+          {/* Continue / Restore Button on Mobile */}
+          {hasRetryRestoreAction ? (
+            <button
+              type="button"
+              onClick={retryOrderState?.onRestoreAndRetry}
+              className="shrink-0 h-10 bg-banner hover:bg-[#e8451c] text-white font-bold tracking-wider text-[11px] sm:text-xs uppercase px-5 rounded-lg transition-colors flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+            >
+              RESTORE &amp; RETRY
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleAgreeToPay}
+              disabled={!canPlaceOrderNow}
+              className="shrink-0 h-10 bg-banner hover:bg-[#e8451c] text-white font-bold tracking-wider text-[11px] sm:text-xs uppercase px-5 rounded-lg transition-colors disabled:opacity-55 disabled:cursor-not-allowed flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+            >
+              {isBusy ? (
+                <>
+                  <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  <span>{busyButtonLabel}</span>
+                </>
+              ) : paymentOption === "cod" && isCodWithAdvance && advanceAmount > 0 ? (
+                `PAY ₹${advanceAmount.toLocaleString("en-IN")} ADVANCE`
+              ) : (
+                "PLACE ORDER"
+              )}
+            </button>
+          )}
         </div>
       </div>
 

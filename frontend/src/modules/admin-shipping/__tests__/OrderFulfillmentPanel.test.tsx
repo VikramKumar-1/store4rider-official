@@ -281,4 +281,46 @@ describe("OrderFulfillmentPanel - End-to-End Weight & Dimensions Dispatch", () =
       warehouseId: "wh_1",
     });
   });
+
+  it("never doubles mirrored street/addressLine1 and formats historical Snapmint state and suffix cleanly", () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    mockOrderData = {
+      _id: "ord_104",
+      orderNumber: "112701999",
+      paymentStatus: "paid",
+      paymentMethod: "snapmint",
+      createdAt: "2026-12-20T10:00:00.000Z",
+      shippingAddress: {
+        fullName: "Amit Shah",
+        phone: "9876543210",
+        addressLine1:
+          "D/203 Bhardwaj chs 2 floor rushivan kajupada Borivali east mumbai 400066 Mumbai Maharashtra 400066",
+        street:
+          "D/203 Bhardwaj chs 2 floor rushivan kajupada Borivali east mumbai 400066 Mumbai Maharashtra 400066",
+        addressLine2: "",
+        city: "Mumbai",
+        state: "maharashtra",
+        pincode: "400066",
+        country: "India",
+      },
+      items: [{ productId: "prod_1", sku: "AXOR-1", name: "Helmet", quantity: 1, unitPrice: 4999 }],
+    };
+
+    render(<OrderFulfillmentPanel orderId="ord_104" onClose={vi.fn()} />);
+
+    const expectedStreet =
+      "D/203 Bhardwaj chs 2 floor rushivan kajupada Borivali east mumbai 400066";
+    expect(screen.getByText(expectedStreet)).toBeDefined();
+    expect(screen.getByText("Mumbai, Maharashtra (400066)")).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Copy$/i }));
+    expect(writeText).toHaveBeenCalledWith(
+      `Amit Shah\nPhone: 9876543210\n${expectedStreet}\nMumbai, Maharashtra - 400066\nIndia`
+    );
+  });
 });

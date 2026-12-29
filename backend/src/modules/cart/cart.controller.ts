@@ -48,4 +48,12 @@ export class CartController {
     await CartService.clearCart(userId);
     return ApiResponse.success(null, "Cart cleared successfully");
   }
+
+  static async recoverySummary(req: NextRequest) {
+    const { cartId, cartToken } = CartValidator.validateRecoverySummary(req);
+    const summary = await CartService.getRecoveryCartSummary(cartId, cartToken);
+    const res = ApiResponse.success(summary, "Recovery cart summary fetched");
+    res.headers.set("Cache-Control", "no-store");
+    return res;
+  }
 }

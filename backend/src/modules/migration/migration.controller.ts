@@ -7,6 +7,17 @@ import fs from "fs";
 import path from "path";
 import os from "os";
 
+const approvedCategorySlugsSchema = z
+  .array(z.string().trim().min(1).max(160))
+  .max(500)
+  .optional();
+
+const startMigrationSchema = z.object({
+  s3Key: z.string().trim().min(1, "s3Key is required").max(500),
+  fileName: z.string().trim().max(260).optional(),
+  approvedCategorySlugs: approvedCategorySlugsSchema,
+});
+
 const previewS3Schema = z.object({
   s3Key: z.string().trim().min(1, "s3Key is required").max(500),
   fileName: z.string().trim().max(260).optional(),
@@ -38,12 +49,8 @@ export class MigrationController {
    * Starts a background migration job from an S3 key
    */
   static async startMigration(req: NextRequest) {
-    const body = await req.json().catch(() => ({}));
-    const { s3Key, fileName } = body;
-
-    if (!s3Key) {
-      throw new AppError("s3Key is required", 400);
-    }
+    const rawBody = await req.json().catch(() => ({}));
+    const { s3Key, fileName, approvedCategorySlugs } = startMigrationSchema.parse(rawBody);
 
     const { extractAdminFromAuth } = await import("../../core/middlewares/auth");
     const adminId = extractAdminFromAuth(req);
@@ -51,6 +58,7 @@ export class MigrationController {
       s3Key,
       fileName,
       adminId,
+      approvedCategorySlugs,
     });
 
     return ApiResponse.success(result, "Migration started in background", 202);
@@ -69,6 +77,18 @@ export class MigrationController {
       throw new AppError("Only CSV files are allowed", 400);
     }
 
+    let approvedCategorySlugs: string[] | undefined;
+    const rawApproved = formData.get("approvedCategorySlugs");
+    if (typeof rawApproved === "string" && rawApproved.trim()) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawApproved);
+      } catch {
+        throw new AppError("Invalid approvedCategorySlugs JSON payload", 400);
+      }
+      approvedCategorySlugs = approvedCategorySlugsSchema.parse(parsed);
+    }
+
     // Convert Web File to Node.js Buffer
     const arrayBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
@@ -83,7 +103,11 @@ export class MigrationController {
     const adminId = extractAdminFromAuth(req);
 
     // Call service to add to queue
-    const result = await MigrationService.startCsvMigration(filePath, adminId);
+    const result = await MigrationService.startCsvMigration({
+      filePath,
+      adminId,
+      approvedCategorySlugs,
+    });
 
     return ApiResponse.success(result, "Migration started", 202);
   }

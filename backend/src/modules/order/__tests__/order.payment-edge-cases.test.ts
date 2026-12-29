@@ -474,6 +474,54 @@ describe("OrderService Payment & Reconciliation Edge Cases", () => {
       expect(ProductRepository.decrementStock).not.toHaveBeenCalled();
     });
 
+    it("treats Snapmint PENDING_STATUS as not_initiated on sync so backing out returns cleanly to checkout", async () => {
+      vi.mocked(OrderRepository.findById).mockResolvedValue({
+        _id: "ord_snap_unpaid",
+        orderNumber: "OD-SNAP-UNPAID-1",
+        status: "pending_payment",
+        gatewayOrderId: "OD-SNAP-UNPAID-1",
+        paymentMethod: "snapmint",
+        pricing: { total: 10150 },
+      } as any);
+      vi.mocked(PaymentRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "pay_snap_unpaid",
+        orderId: "ord_snap_unpaid",
+        gatewayOrderId: "OD-SNAP-UNPAID-1",
+        status: "created",
+        gateway: "snapmint",
+        amount: 10150,
+      } as any);
+      vi.mocked(PaymentGatewayFactory.create).mockReturnValue({
+        getPaymentStatus: vi.fn().mockResolvedValue({
+          status: "success",
+          order_status: "PENDING_STATUS",
+          order_id: "OD-SNAP-UNPAID-1",
+        }),
+      } as any);
+
+      const syncRes = await OrderService.syncPaymentStatus("OD-SNAP-UNPAID-1");
+      expect(syncRes.isConfirmed).toBe(false);
+      expect(syncRes.isPending).toBe(false);
+      expect(syncRes.isNotInitiated).toBe(true);
+      expect(syncRes.gatewayStatus).toBe("not_initiated");
+
+      // Edge case: if a webhook already marked the payment "pending" (paid & processing),
+      // a lagging PENDING_STATUS read MUST stay pending instead of clearing checkout.
+      vi.mocked(PaymentRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "pay_snap_unpaid",
+        orderId: "ord_snap_unpaid",
+        gatewayOrderId: "OD-SNAP-UNPAID-1",
+        status: "pending",
+        gateway: "snapmint",
+        amount: 10150,
+      } as any);
+      const processingSyncRes = await OrderService.syncPaymentStatus("OD-SNAP-UNPAID-1");
+      expect(processingSyncRes.isConfirmed).toBe(false);
+      expect(processingSyncRes.isPending).toBe(true);
+      expect(processingSyncRes.isNotInitiated).toBe(false);
+      expect(processingSyncRes.gatewayStatus).toBe("pending");
+    });
+
     it("treats PayU verify_payment 'Not Found' string response as not_initiated rather than pending", async () => {
       vi.mocked(OrderRepository.findByGatewayOrderId).mockResolvedValue({
         _id: "ord_nf",
@@ -777,12 +825,12 @@ describe("OrderService Payment & Reconciliation Edge Cases", () => {
         expect.objectContaining({ paymentId: "mih_oos_1" }),
         expect.anything()
       );
-      expect(initiateRefundMock).not.toHaveBeenCalled();
+      expect(initiateRefundMock).toHaveBeenCalledTimes(1);
       expect(OrderRepository.addNote).toHaveBeenCalledWith(
         "ord_oos",
         expect.objectContaining({
           author: "system",
-          text: expect.stringContaining("Manual Refund Required"),
+          text: expect.stringContaining("Automatic refund succeeded"),
         })
       );
       expect(res.isConfirmed).toBe(false);
@@ -1710,6 +1758,181 @@ describe("OrderService Payment & Reconciliation Edge Cases", () => {
       expect(syncSpy).toHaveBeenCalledWith("OD-REC-2");
       expect(syncSpy).toHaveBeenCalledWith("TXN_EX_FEE_1");
       syncSpy.mockRestore();
+    });
+
+    it("cleanupAbandonedOrders deduplicates payment-failed alerts per customer and sends only once for the latest duplicate order", async () => {
+      const olderTime = new Date(Date.now() - 45 * 60 * 1000);
+      const newerTime = new Date(Date.now() - 35 * 60 * 1000);
+      const dupOlder = {
+        _id: "ord_dup_1",
+        orderNumber: "OD-S4R-DUP-1",
+        paymentMethod: "payu",
+        gatewayOrderId: "GW_DUP_1",
+        status: "pending_payment",
+        createdAt: olderTime,
+        pricing: { total: 10150 },
+        shippingAddress: { fullName: "Test Rider", phone: "+919876543210", email: "test@example.com" },
+      };
+      const dupNewer = {
+        _id: "ord_dup_2",
+        orderNumber: "OD-S4R-DUP-2",
+        paymentMethod: "payu",
+        gatewayOrderId: "GW_DUP_2",
+        status: "pending_payment",
+        createdAt: newerTime,
+        pricing: { total: 10150 },
+        shippingAddress: { fullName: "Test Rider", phone: "9876543210", email: "test@example.com" },
+      };
+
+      vi.mocked(OrderRepository.findStalePendingOrders).mockResolvedValueOnce([dupOlder, dupNewer] as any);
+      vi.mocked(OrderRepository.atomicStatusTransition)
+        .mockResolvedValueOnce({ ...dupOlder, status: "failed" } as any)
+        .mockResolvedValueOnce({ ...dupNewer, status: "failed" } as any);
+
+      const syncSpy = vi.spyOn(OrderService, "syncPaymentStatus").mockResolvedValue({
+        isConfirmed: false,
+        isPending: false,
+        isCancelled: false,
+        gatewayStatus: "failed",
+        failureReason: "Bank declined",
+      } as any);
+      const waSpy = vi
+        .spyOn(OrderService as any, "dispatchPaymentFailedWhatsAppOnce")
+        .mockResolvedValue(undefined);
+      const emailSpy = vi
+        .spyOn(OrderService as any, "dispatchPaymentFailedEmailOnce")
+        .mockResolvedValue(undefined);
+
+      const expired = await OrderService.cleanupAbandonedOrders();
+      expect(expired).toBe(2);
+      // Both orders are expired in DB, but WA & Email only fire ONCE for the latest duplicate order
+      expect(waSpy).toHaveBeenCalledTimes(1);
+      expect(emailSpy).toHaveBeenCalledTimes(1);
+      expect(waSpy.mock.calls[0][0].orderNumber).toBe("OD-S4R-DUP-2");
+      expect(emailSpy.mock.calls[0][0].orderNumber).toBe("OD-S4R-DUP-2");
+
+      syncSpy.mockRestore();
+      waSpy.mockRestore();
+      emailSpy.mockRestore();
+    });
+
+    it("getRetryOrderSummary allows guest access via signed retryToken without exposing PII and rejects swapped guestOrderToken", async () => {
+      const prevSecret = process.env.JWT_ACCESS_SECRET;
+      process.env.JWT_ACCESS_SECRET = "test-retry-secret-key-12345";
+      try {
+        const { signOrderRetryToken, signGuestOrderToken } = await import(
+          "../../../core/utils/guestOrderToken"
+        );
+        const orderDoc = {
+          _id: "660000000000000000000325",
+          orderNumber: "OD-S4R-2612100325",
+          status: "failed",
+          paymentMethod: "payu",
+          failureReason: "Bank declined",
+          guestEmail: "secret@example.com",
+          shippingAddress: {
+            fullName: "Secret Name",
+            phone: "+919999988888",
+            addressLine1: "42 Private Street",
+            email: "secret@example.com",
+          },
+          items: [
+            {
+              productId: "prod_1",
+              variantId: "var_1",
+              sku: "JKT-L",
+              name: "Rynox Jacket",
+              quantity: 1,
+              unitPrice: 10150,
+              image: "https://cdn.example.com/jacket.jpg",
+              slug: "rynox-jacket",
+            },
+          ],
+          pricing: {
+            subtotal: 10150,
+            discount: 0,
+            couponDiscount: 0,
+            tax: 1548,
+            taxRate: 18,
+            shipping: 0,
+            total: 10150,
+          },
+        };
+        vi.mocked(OrderRepository.findById).mockResolvedValue(orderDoc as any);
+
+        const validRetryToken = signOrderRetryToken(orderDoc.orderNumber, orderDoc.guestEmail);
+        const summary = await OrderService.getRetryOrderSummary(orderDoc.orderNumber, {
+          retryToken: validRetryToken,
+        });
+        expect(summary.orderNumber).toBe("OD-S4R-2612100325");
+        expect(summary.pricing.total).toBe(10150);
+        expect(summary.items).toHaveLength(1);
+        expect(summary.items[0].name).toBe("Rynox Jacket");
+        // Strictly no PII exposed to unauthenticated retry WebView
+        expect((summary as any).shippingAddress).toBeUndefined();
+        expect((summary as any).guestEmail).toBeUndefined();
+        expect((summary as any).customerEmail).toBeUndefined();
+
+        // Missing token without login must be rejected
+        await expect(OrderService.getRetryOrderSummary(orderDoc.orderNumber)).rejects.toThrow(
+          /retry link|sign-in/i
+        );
+
+        // Domain separation: guestOrderToken must NOT be accepted in retryToken field
+        const wrongPurposeToken = signGuestOrderToken(orderDoc.orderNumber, orderDoc.guestEmail);
+        await expect(
+          OrderService.getRetryOrderSummary(orderDoc.orderNumber, {
+            retryToken: wrongPurposeToken,
+          })
+        ).rejects.toThrow(/retry link|sign-in/i);
+      } finally {
+        process.env.JWT_ACCESS_SECRET = prevSecret;
+      }
+    });
+
+    it("cleanupAbandonedOrders skips payment_failed alerts when lastS2SStatus is not_initiated", async () => {
+      const fortyMinsAgo = new Date(Date.now() - 40 * 60 * 1000);
+      const notInitOrder = {
+        _id: "ord_ni_alert",
+        orderNumber: "OD-S4R-NI-ALERT",
+        paymentMethod: "payu",
+        gatewayOrderId: "GW_NI_ALERT",
+        status: "pending_payment",
+        createdAt: fortyMinsAgo,
+        pricing: { total: 4500 },
+        shippingAddress: { fullName: "Test Rider", phone: "9876543210", email: "ni@example.com" },
+      };
+
+      vi.mocked(OrderRepository.findStalePendingOrders).mockResolvedValueOnce([notInitOrder] as any);
+      vi.mocked(OrderRepository.atomicStatusTransition).mockResolvedValueOnce({
+        ...notInitOrder,
+        status: "failed",
+      } as any);
+
+      const syncSpy = vi.spyOn(OrderService, "syncPaymentStatus").mockResolvedValueOnce({
+        isConfirmed: false,
+        isPending: false,
+        isCancelled: false,
+        isNotInitiated: true,
+        gatewayStatus: "not_initiated",
+        message: "No payment was initiated at the payment gateway yet.",
+      } as any);
+      const waSpy = vi
+        .spyOn(OrderService as any, "dispatchPaymentFailedWhatsAppOnce")
+        .mockResolvedValue(undefined);
+      const emailSpy = vi
+        .spyOn(OrderService as any, "dispatchPaymentFailedEmailOnce")
+        .mockResolvedValue(undefined);
+
+      const expired = await OrderService.cleanupAbandonedOrders();
+      expect(expired).toBe(1);
+      // Still expired cleanly in DB, but NO confusing payment_failed message sent
+      expect(waSpy).not.toHaveBeenCalled();
+      expect(emailSpy).not.toHaveBeenCalled();
+
+      syncSpy.mockRestore();
+      waSpy.mockRestore();
+      emailSpy.mockRestore();
     });
   });
 });

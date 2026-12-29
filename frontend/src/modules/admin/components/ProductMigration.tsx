@@ -28,6 +28,9 @@ interface MigrationCompletionResult {
   updatedProductsCount?: number;
   updatedVariantsCount?: number;
   skippedGarbageCount?: number;
+  createdCategoriesCount?: number;
+  createdCategorySlugs?: string[];
+  skippedCategorySlugs?: string[];
   failCount?: number;
   revalidatedPaths?: string[];
   errors?: Array<{ batch?: number; sku?: string; error?: string; reason?: string }>;
@@ -260,11 +263,15 @@ export function ProductMigration() {
     }
   };
 
-  const handleConfirmMigration = async () => {
+  const handleConfirmMigration = async (options?: { approvedCategorySlugs: string[] }) => {
     if (!file && !pendingS3Key) {
       setStatus({ type: "error", message: "Please select a CSV file first." });
       return;
     }
+
+    const approvedCategorySlugs = Array.isArray(options?.approvedCategorySlugs)
+      ? options.approvedCategorySlugs
+      : [];
 
     setIsPreviewOpen(false);
     setIsUploading(true);
@@ -283,6 +290,7 @@ export function ProductMigration() {
         const startRes = await apiClient.post("/migration/start", {
           s3Key: pendingS3Key,
           fileName: file?.name,
+          approvedCategorySlugs,
         });
         activeJobId = startRes.data?.data?.jobId;
       } else if (file) {
@@ -316,6 +324,7 @@ export function ProductMigration() {
           const startRes = await apiClient.post("/migration/start", {
             s3Key,
             fileName: file.name,
+            approvedCategorySlugs,
           });
 
           activeJobId = startRes.data?.data?.jobId;
@@ -331,6 +340,7 @@ export function ProductMigration() {
           setStatus({ type: "idle", message: "Direct S3 unavailable. Uploading via server route..." });
           const formData = new FormData();
           formData.append("file", file);
+          formData.append("approvedCategorySlugs", JSON.stringify(approvedCategorySlugs));
 
           const response = await apiClient.post("/migration/upload", formData, {
             headers: {
@@ -591,6 +601,24 @@ export function ProductMigration() {
                     </div>
                   </div>
                 </div>
+
+                {((completionResult.createdCategorySlugs && completionResult.createdCategorySlugs.length > 0) ||
+                  (completionResult.skippedCategorySlugs && completionResult.skippedCategorySlugs.length > 0)) && (
+                  <div className="rounded border border-indigo-200 bg-indigo-50/70 p-2.5 text-indigo-950 space-y-1">
+                    {completionResult.createdCategorySlugs && completionResult.createdCategorySlugs.length > 0 && (
+                      <p>
+                        <span className="font-semibold">Created Categories (Hidden from Menu):</span>{" "}
+                        <span className="font-mono">{completionResult.createdCategorySlugs.join(", ")}</span>
+                      </p>
+                    )}
+                    {completionResult.skippedCategorySlugs && completionResult.skippedCategorySlugs.length > 0 && (
+                      <p>
+                        <span className="font-semibold">Skipped Unapproved Categories:</span>{" "}
+                        <span className="font-mono">{completionResult.skippedCategorySlugs.join(", ")}</span>
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 {completionResult.errors && completionResult.errors.length > 0 && (
                   <details className="rounded border border-amber-200 bg-amber-50 p-2 text-amber-900">

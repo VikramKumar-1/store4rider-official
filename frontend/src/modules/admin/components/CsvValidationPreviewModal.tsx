@@ -17,6 +17,14 @@ export interface CsvPreviewRowResult {
   reason?: string;
 }
 
+export interface CsvNewCategoryCandidate {
+  slug: string;
+  name: string;
+  parentSlug?: string;
+  productCount: number;
+  path: string;
+}
+
 export interface CsvMigrationPreviewReport {
   totalRows: number;
   headerAnalysis: {
@@ -36,6 +44,7 @@ export interface CsvMigrationPreviewReport {
   truncatedNormalRows: number;
   newBrandsToCreate?: string[];
   newCategoriesToCreate?: string[];
+  newCategoryCandidates?: CsvNewCategoryCandidate[];
 }
 
 interface CsvValidationPreviewModalProps {
@@ -44,7 +53,25 @@ interface CsvValidationPreviewModalProps {
   report: CsvMigrationPreviewReport | null;
   isConfirming: boolean;
   onCancel: () => void;
-  onConfirm: () => void;
+  onConfirm: (options?: { approvedCategorySlugs: string[] }) => void;
+}
+
+function parseLegacyCategoryCandidate(raw: string): CsvNewCategoryCandidate | null {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return null;
+  const match = trimmed.match(/^(.+?)\s*\(\/([^)]+)\)\s*$/);
+  if (match) {
+    const name = match[1].trim();
+    const slug = match[2].toLowerCase().trim();
+    if (!slug) return null;
+    return { slug, name: name || slug, productCount: 0, path: name || slug };
+  }
+  const slug = trimmed
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (!slug) return null;
+  return { slug, name: trimmed, productCount: 0, path: trimmed };
 }
 
 type PreviewFilter = "all" | "update" | "create" | "variant" | "skip" | "no_change";
@@ -74,10 +101,65 @@ export function CsvValidationPreviewModal({
   const titleId = useId();
   const tableCaptionId = useId();
   const [filter, setFilter] = useState<PreviewFilter>("all");
+  const [approvedCategorySlugs, setApprovedCategorySlugs] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     setFilter("all");
+    // Safe default: never auto-create new categories unless the admin explicitly approves them
+    setApprovedCategorySlugs(new Set());
   }, [report]);
+
+  const categoryCandidates = useMemo<CsvNewCategoryCandidate[]>(() => {
+    if (!report) return [];
+    if (Array.isArray(report.newCategoryCandidates) && report.newCategoryCandidates.length > 0) {
+      return report.newCategoryCandidates;
+    }
+    if (Array.isArray(report.newCategoriesToCreate) && report.newCategoriesToCreate.length > 0) {
+      const seen = new Set<string>();
+      const parsed: CsvNewCategoryCandidate[] = [];
+      for (const raw of report.newCategoriesToCreate) {
+        const candidate = parseLegacyCategoryCandidate(raw);
+        if (candidate && !seen.has(candidate.slug)) {
+          seen.add(candidate.slug);
+          parsed.push(candidate);
+        }
+      }
+      return parsed;
+    }
+    return [];
+  }, [report]);
+
+  const pendingCategoryBySlug = useMemo(() => {
+    const map = new Map<string, CsvNewCategoryCandidate>();
+    for (const c of categoryCandidates) {
+      map.set(c.slug, c);
+    }
+    return map;
+  }, [categoryCandidates]);
+
+  const toggleCategoryApproval = (slug: string, checked: boolean) => {
+    setApprovedCategorySlugs((prev) => {
+      const next = new Set(prev);
+      if (checked) {
+        // Walk up pending ancestors so approving a child automatically includes its new parent chain
+        let cur: string | undefined = slug;
+        const visited = new Set<string>();
+        while (cur && !visited.has(cur)) {
+          visited.add(cur);
+          next.add(cur);
+          const candidate = pendingCategoryBySlug.get(cur);
+          if (candidate?.parentSlug && pendingCategoryBySlug.has(candidate.parentSlug)) {
+            cur = candidate.parentSlug;
+          } else {
+            cur = undefined;
+          }
+        }
+      } else {
+        next.delete(slug);
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -264,10 +346,10 @@ export function CsvValidationPreviewModal({
         )}
 
         {((report.newBrandsToCreate && report.newBrandsToCreate.length > 0) ||
-          (report.newCategoriesToCreate && report.newCategoriesToCreate.length > 0)) && (
-          <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-950 space-y-1.5">
+          categoryCandidates.length > 0) && (
+          <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-950 space-y-2.5">
             <p className="font-semibold">
-              New Brands / Categories Detected (Created as Hidden from Navbar Submenu by Default)
+              New Brands / Categories Detected (Hidden from Navbar Submenu by Default)
             </p>
             {report.newBrandsToCreate && report.newBrandsToCreate.length > 0 && (
               <p className="text-indigo-900">
@@ -275,11 +357,86 @@ export function CsvValidationPreviewModal({
                 <span className="font-mono">{report.newBrandsToCreate.join(", ")}</span>
               </p>
             )}
-            {report.newCategoriesToCreate && report.newCategoriesToCreate.length > 0 && (
-              <p className="text-indigo-900">
-                <span className="font-medium">New Categories ({report.newCategoriesToCreate.length}):</span>{" "}
-                <span className="font-mono">{report.newCategoriesToCreate.join(", ")}</span>
-              </p>
+            {categoryCandidates.length > 0 && (
+              <div className="space-y-2 pt-1 border-t border-indigo-200/70">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium text-indigo-950">
+                    New Categories ({approvedCategorySlugs.size} of {categoryCandidates.length} approved to create):
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setApprovedCategorySlugs(new Set(categoryCandidates.map((c) => c.slug)))
+                      }
+                      className="text-[11px] font-semibold text-indigo-700 hover:text-indigo-950 hover:underline cursor-pointer"
+                    >
+                      Select All
+                    </button>
+                    <span className="text-indigo-300">|</span>
+                    <button
+                      type="button"
+                      onClick={() => setApprovedCategorySlugs(new Set())}
+                      className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 hover:underline cursor-pointer"
+                    >
+                      Skip All
+                    </button>
+                  </div>
+                </div>
+                <p className="text-[11px] text-indigo-900/80">
+                  Unchecked categories will NOT be created. Products and their existing categories will still import normally.
+                </p>
+                <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
+                  {categoryCandidates.map((candidate) => {
+                    const isChecked = approvedCategorySlugs.has(candidate.slug);
+                    const hasSkippedPendingParent =
+                      isChecked &&
+                      Boolean(candidate.parentSlug) &&
+                      pendingCategoryBySlug.has(candidate.parentSlug!) &&
+                      !approvedCategorySlugs.has(candidate.parentSlug!);
+                    return (
+                      <label
+                        key={candidate.slug}
+                        className={`flex items-start gap-2.5 rounded-md border px-2.5 py-2 cursor-pointer transition-colors ${
+                          isChecked
+                            ? "border-indigo-400 bg-white"
+                            : "border-indigo-200/70 bg-white/70 hover:bg-white"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={(e) => toggleCategoryApproval(candidate.slug, e.target.checked)}
+                          className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span className="font-semibold text-slate-900">{candidate.name}</span>
+                            <code className="font-mono text-[11px] text-indigo-700">
+                              /{candidate.slug}
+                            </code>
+                            {candidate.productCount > 0 && (
+                              <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-medium text-indigo-800">
+                                {candidate.productCount} product{candidate.productCount === 1 ? "" : "s"}
+                              </span>
+                            )}
+                          </div>
+                          {candidate.parentSlug && (
+                            <p className="mt-0.5 text-[10.5px] text-slate-500">
+                              Parent: <code className="font-mono">/{candidate.parentSlug}</code>
+                              {hasSkippedPendingParent && (
+                                <span className="ml-1.5 font-medium text-amber-700">
+                                  (Parent skipped — will attach to nearest existing category)
+                                </span>
+                              )}
+                            </p>
+                          )}
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
             )}
           </div>
         )}
@@ -408,6 +565,12 @@ export function CsvValidationPreviewModal({
           {actionableCount > 0
             ? `${actionableCount} change(s) ready to apply cleanly.`
             : "No updates or creations detected in this CSV."}
+          {categoryCandidates.length > 0 && (
+            <span className="ml-2 text-indigo-800 font-medium">
+              ({approvedCategorySlugs.size} new categor{approvedCategorySlugs.size === 1 ? "y" : "ies"} approved ·{" "}
+              {categoryCandidates.length - approvedCategorySlugs.size} skipped)
+            </span>
+          )}
         </span>
         <div className="flex items-center gap-3">
           <button
@@ -421,7 +584,9 @@ export function CsvValidationPreviewModal({
           </button>
           <button
             type="button"
-            onClick={onConfirm}
+            onClick={() =>
+              onConfirm({ approvedCategorySlugs: Array.from(approvedCategorySlugs) })
+            }
             disabled={isConfirming || actionableCount === 0}
             className={`flex items-center rounded-md px-5 py-2 text-sm font-medium text-white transition-colors ${
               isConfirming || actionableCount === 0

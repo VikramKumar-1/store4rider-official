@@ -21,7 +21,7 @@ describe("snapmintCsvParser", () => {
       orderValue: 9251,
       customerName: "Madhan Kumar",
       phone: "6374254565",
-      address: "Hosur fasteners Maruthi nagar hosur Krishnagiri Tamil Nadu 635109",
+      address: "Hosur fasteners Maruthi nagar hosur",
       city: "Krishnagiri",
       pincode: "635109",
       state: "Tamil Nadu",
@@ -30,6 +30,24 @@ describe("snapmintCsvParser", () => {
     expect((rows[0] as any).snapmintOrderId).toBeUndefined();
     expect(rows[1]!.loanAppId).toBe("112701963");
     expect(rows[1]!.phone).toBe("9875516476");
+    expect(rows[1]!.address).toBe("happy family purbaichapur");
+    expect(rows[1]!.state).toBe("West Bengal");
+  });
+
+  it("canonicalizes abbreviated/lowercase states and strips only Snapmint's trailing city/state/pin", async () => {
+    const csv = [
+      "Loan App Id,Authorized Date,OrderID,Product Name,SKU Code,Order Value,Customer Name,Phone Number,Shipping Address,Shipping City,Shipping Zip,Shipping State,Email Id",
+      '999000111,12/20/2026,abc-1,Test Product,TEST-SKU,5000,Amit Shah,9876543210,"D/203 Bhardwaj chs 2 floor rushivan kajupada Borivali east mumbai 400066 Mumbai Maharashtra 400066",Mumbai,400066,maharashtra,amit@example.com',
+      '999000112,12/20/2026,abc-2,Test Product,TEST-SKU,5000,Riya Das,9876543211,"42 Park Street",Kolkata,700016,WB,riya@example.com',
+    ].join("\n");
+
+    const rows = await parseSnapmintOrdersFile(Buffer.from(csv, "utf8"), "edge.csv");
+    expect(rows[0]!.address).toBe(
+      "D/203 Bhardwaj chs 2 floor rushivan kajupada Borivali east mumbai 400066"
+    );
+    expect(rows[0]!.state).toBe("Maharashtra");
+    expect(rows[1]!.address).toBe("42 Park Street");
+    expect(rows[1]!.state).toBe("West Bengal");
   });
 
   it("parses Snapmint XLSX export directly from allOrders sheet", async () => {

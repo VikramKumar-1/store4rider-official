@@ -16,6 +16,7 @@ import {
   ExclamationCircleIcon
 } from "@heroicons/react/24/outline";
 import { OrdersNavTabs } from "./OrdersNavTabs";
+import { OrdersPaginationJump } from "./OrdersPaginationJump";
 
 /**
  * Formats an order failureReason into a concise pill label for the Failed Transactions table.
@@ -413,9 +414,13 @@ export const FailedTransactionsModule = () => {
             >
               Previous
             </button>
-            <span className="font-bold text-slate-800 px-2 font-mono">
-              Page {page} of {totalPages}
-            </span>
+            <OrdersPaginationJump
+              page={page}
+              totalPages={totalPages}
+              disabled={isFetching}
+              onPageChange={setPage}
+              tone="slate"
+            />
             <button
               type="button"
               disabled={page >= totalPages || isFetching}

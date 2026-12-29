@@ -210,6 +210,50 @@ describe("CsvValidationPreviewModal & ProductMigration workflow", () => {
     expect(screen.getByText(/Hidden from Navbar Submenu by Default/i)).toBeDefined();
     expect(screen.getByText("RevZilla Exclusive")).toBeDefined();
     expect(screen.getByText("Fresh CSV Category")).toBeDefined();
+    expect(screen.getByText(/0 of 1 approved to create/i)).toBeDefined();
+  });
+
+  it("keeps new category checkboxes unchecked by default, auto-approves pending parent when child is checked, and passes exact approved slugs", () => {
+    const onConfirm = vi.fn();
+    const candidateReport: CsvMigrationPreviewReport = {
+      ...SAMPLE_REPORT,
+      newCategoriesToCreate: ["New Parent (/new-parent)", "New Child (/new-child)"],
+      newCategoryCandidates: [
+        { slug: "new-parent", name: "New Parent", productCount: 3, path: "Motorcycle Helmets > New Parent" },
+        { slug: "new-child", name: "New Child", parentSlug: "new-parent", productCount: 2, path: "Motorcycle Helmets > New Parent > New Child" },
+      ],
+    };
+
+    render(
+      <CsvValidationPreviewModal
+        isOpen={true}
+        fileName="cats.csv"
+        report={candidateReport}
+        isConfirming={false}
+        onCancel={vi.fn()}
+        onConfirm={onConfirm}
+      />
+    );
+
+    const checkboxes = screen.getAllByRole("checkbox") as HTMLInputElement[];
+    expect(checkboxes).toHaveLength(2);
+    expect(checkboxes[0].checked).toBe(false);
+    expect(checkboxes[1].checked).toBe(false);
+
+    // Checking child auto-checks its pending parent
+    fireEvent.click(checkboxes[1]);
+    expect(checkboxes[0].checked).toBe(true);
+    expect(checkboxes[1].checked).toBe(true);
+    expect(screen.getByText(/2 of 2 approved to create/i)).toBeDefined();
+
+    // Unchecking parent warns that child will attach to nearest existing category
+    fireEvent.click(checkboxes[0]);
+    expect(checkboxes[0].checked).toBe(false);
+    expect(checkboxes[1].checked).toBe(true);
+    expect(screen.getByText(/Parent skipped — will attach to nearest existing category/i)).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", { name: /Confirm & Apply Changes/i }));
+    expect(onConfirm).toHaveBeenCalledWith({ approvedCategorySlugs: ["new-child"] });
   });
 
   it("validates file extension, calls dry-run preview before queueing upload, and shows final completion counters", async () => {
@@ -308,6 +352,7 @@ describe("CsvValidationPreviewModal & ProductMigration workflow", () => {
         expect(mockApiPost).toHaveBeenCalledWith("/migration/start", {
           s3Key: "migrations/1-patch.csv",
           fileName: "patch.csv",
+          approvedCategorySlugs: [],
         });
       },
       { timeout: 10000 }

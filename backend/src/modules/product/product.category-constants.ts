@@ -617,7 +617,7 @@ export const NAVBAR_TO_DB_SLUG_MAP: Record<string, string> = {
   "auxiliary-light-wiring-harness-switch": "auxiliary-light-wiring-harness-and-switch",
   "off-beat-motorcycle-accessories": "off-beat-accessories",
   "rally-tower": "rally-tower",
-  "bike-spares": "spares",
+  "bike-spares": "bike-spares",
   "iridium-spark-plugs": "iridium-spark-plug",
   "performance-air-filters": "performance-air-filters-for-bikes",
   "performance-air-filter-bike": "performance-air-filters-for-bikes",
@@ -791,9 +791,9 @@ export const MAGENTO_PATH_TO_NAVBAR_SLUG: Record<string, string> = {
   "motorcycle smart display": "motorcycle-smart-display",
 
   // Spares
-  "spares": "spares",
-  "bike spare parts online": "spares",
-  "bike spares": "spares",
+  "spares": "bike-spares",
+  "bike spare parts online": "bike-spares",
+  "bike spares": "bike-spares",
   "chain sprocket kits": "chain-sprocket-kits",
   "chain/sprocket kits": "chain-sprocket-kits",
   "chain / sprocket kits": "chain-sprocket-kits",
@@ -803,8 +803,8 @@ export const MAGENTO_PATH_TO_NAVBAR_SLUG: Record<string, string> = {
   "performance air filters": "performance-air-filters",
   "performance air filters for bikes": "performance-air-filters",
   "brake pads": "brake-pads",
-  "oils & lubes": "spares",
-  "oils lubes": "spares",
+  "oils & lubes": "bike-spares",
+  "oils lubes": "bike-spares",
 
   // Generic parent categories & additional CSV mappings
   "sale": "sale",
@@ -995,10 +995,10 @@ export const LEAF_TO_PARENT_MAP: Record<string, string> = {
   "sale": "sale",
 
   // Spares
-  "chain-sprocket-kits": "spares",
-  "iridium-spark-plugs": "spares",
-  "performance-air-filters": "spares",
-  "brake-pads": "spares",
+  "chain-sprocket-kits": "bike-spares",
+  "iridium-spark-plugs": "bike-spares",
+  "performance-air-filters": "bike-spares",
+  "brake-pads": "bike-spares",
   "bike-exhausts": "exhausts",
   "exhausts": "exhausts",
   "exauts": "exhausts",
@@ -1162,7 +1162,7 @@ export function resolveCanonicalCategorySlugs(product: {
       // Handle Sprocket segment
       if (seg.includes('sprocket')) {
         resolved.add('chain-sprocket-kits');
-        resolved.add('spares');
+        resolved.add('bike-spares');
         break;
       }
 
@@ -1342,7 +1342,7 @@ export function resolveCanonicalCategorySlugs(product: {
 
   if (isSprocket) {
     resolved.add('chain-sprocket-kits');
-    resolved.add('spares');
+    resolved.add('bike-spares');
   }
 
   if (isBikeGuard) {

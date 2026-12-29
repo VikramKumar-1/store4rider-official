@@ -8,6 +8,7 @@ const {
   mockProductFindOne,
   mockBrandFind,
   mockBrandFindOneAndUpdate,
+  mockCategoryFind,
   mockCategoryFindOne,
   mockCategoryFindOneAndUpdate,
   mockIndexProduct,
@@ -22,6 +23,7 @@ const {
   mockProductFindOne: vi.fn(),
   mockBrandFind: vi.fn(),
   mockBrandFindOneAndUpdate: vi.fn(),
+  mockCategoryFind: vi.fn(),
   mockCategoryFindOne: vi.fn(),
   mockCategoryFindOneAndUpdate: vi.fn(),
   mockIndexProduct: vi.fn(),
@@ -74,6 +76,7 @@ vi.mock("../../brand/brand.model", () => ({
 
 vi.mock("../../category/category.model", () => ({
   CategoryModel: {
+    find: mockCategoryFind,
     findOne: mockCategoryFindOne,
     findOneAndUpdate: mockCategoryFindOneAndUpdate,
   },
@@ -110,6 +113,7 @@ describe("processMigrationJob - Full End-to-End CSV Worker Regression", () => {
     mockCategoryInvalidateCache.mockResolvedValue(undefined);
     mockProductUpdateOne.mockResolvedValue({ modifiedCount: 1 });
     mockBrandFind.mockImplementation(() => makeQueryMock([]));
+    mockCategoryFind.mockImplementation(() => makeQueryMock([]));
     mockCategoryFindOne.mockImplementation(() => makeQueryMock(null));
     mockCategoryFindOneAndUpdate.mockImplementation((filter: any, update: any) => {
       const slug = update?.$setOnInsert?.slug || filter?.slug;
@@ -560,15 +564,17 @@ describe("processMigrationJob - Full End-to-End CSV Worker Regression", () => {
         },
       ])
     );
-    mockCategoryFindOne.mockImplementation((query: any) => {
+    mockCategoryFind.mockImplementation((query: any) => {
       const slugs: string[] = query?.slug?.$in || [];
+      if (slugs.length === 0) return makeQueryMock([]);
+      const docs: any[] = [];
       if (slugs.includes("motorcycle-helmets")) {
-        return makeQueryMock({ _id: "cat_helmets", slug: "motorcycle-helmets", isDeleted: false });
+        docs.push({ _id: "cat_helmets", slug: "motorcycle-helmets", isDeleted: false });
       }
       if (slugs.includes("deleted-subcat")) {
-        return makeQueryMock({ _id: "cat_deleted", slug: "deleted-subcat", isDeleted: true });
+        docs.push({ _id: "cat_deleted", slug: "deleted-subcat", isDeleted: true });
       }
-      return makeQueryMock(null);
+      return makeQueryMock(docs);
     });
     mockBulkWrite.mockImplementation(async (ops: any[]) => ({
       upsertedCount: ops.length,
@@ -578,7 +584,11 @@ describe("processMigrationJob - Full End-to-End CSV Worker Regression", () => {
 
     const result = await processMigrationJob({
       id: "job-reg-alias-safe",
-      data: { s3Key: "migrations/alias-and-opt-in.csv", adminId: "admin_1" },
+      data: {
+        s3Key: "migrations/alias-and-opt-in.csv",
+        adminId: "admin_1",
+        approvedCategorySlugs: ["fresh-csv-category"],
+      },
       updateProgress: vi.fn().mockResolvedValue(undefined),
     } as any);
 
@@ -632,5 +642,161 @@ describe("processMigrationJob - Full End-to-End CSV Worker Regression", () => {
     expect(mockClearProductCaches).toHaveBeenCalled();
     expect(mockClearBrandCaches).toHaveBeenCalled();
     expect(mockCategoryInvalidateCache).toHaveBeenCalled();
+  });
+
+  it("blocks unapproved category auto-creation, attaches approved child to nearest existing ancestor, and never revives deleted tombstones", async () => {
+    const csvContent = [
+      "sku,name,product_type,price,qty,categories,status",
+      'UNAPP-1,"Plain Helmet",simple,3999,4,"Default Category/Motorcycle Helmets/Ghost Unapproved Cat",1',
+      'CHILD-OK-1,"Deep Helmet",simple,4999,3,"Default Category/Motorcycle Helmets/Skipped New Parent/Approved Grandchild",1',
+      'DEL-TRY-1,"Deleted Cat Helmet",simple,2999,2,"Default Category/Deleted Subcat/Child Under Deleted",1',
+    ].join("\n");
+
+    mockGetS3Stream.mockResolvedValue(Readable.from(Buffer.from(csvContent, "utf-8")));
+    mockProductFind.mockImplementation(() => makeQueryMock([]));
+    mockProductFindOne.mockImplementation(() => makeQueryMock(null));
+    mockCategoryFind.mockImplementation((query: any) => {
+      const slugs: string[] = query?.slug?.$in || [];
+      if (slugs.length === 0) return makeQueryMock([]);
+      const docs: any[] = [];
+      if (slugs.includes("motorcycle-helmets")) {
+        docs.push({ _id: "cat_helmets", slug: "motorcycle-helmets", isDeleted: false });
+      }
+      if (slugs.includes("deleted-subcat")) {
+        docs.push({ _id: "cat_deleted", slug: "deleted-subcat", isDeleted: true });
+      }
+      return makeQueryMock(docs);
+    });
+    mockBulkWrite.mockImplementation(async (ops: any[]) => ({
+      upsertedCount: ops.length,
+      modifiedCount: 0,
+      matchedCount: 0,
+    }));
+
+    const result = await processMigrationJob({
+      id: "job-reg-category-approval",
+      data: {
+        s3Key: "migrations/category-approval.csv",
+        adminId: "admin_1",
+        approvedCategorySlugs: ["approved-grandchild", "deleted-subcat", "child-under-deleted"],
+      },
+      updateProgress: vi.fn().mockResolvedValue(undefined),
+    } as any);
+
+    expect(result.createdProductsCount).toBe(3);
+
+    // Only "approved-grandchild" created — attached safely to nearest existing ancestor "cat_helmets".
+    // "ghost-unapproved-cat", "skipped-new-parent", "deleted-subcat", and "child-under-deleted" must NOT be created.
+    expect(mockCategoryFindOneAndUpdate).toHaveBeenCalledTimes(1);
+    expect(mockCategoryFindOneAndUpdate).toHaveBeenCalledWith(
+      { slug: "approved-grandchild" },
+      {
+        $setOnInsert: {
+          name: "Approved Grandchild",
+          slug: "approved-grandchild",
+          parentId: "cat_helmets",
+          includeInMenu: false,
+        },
+      },
+      { upsert: true, new: true }
+    );
+    expect(result.createdCategorySlugs).toEqual(["approved-grandchild"]);
+    expect(result.skippedCategorySlugs).toEqual(
+      expect.arrayContaining(["ghost-unapproved-cat", "skipped-new-parent"])
+    );
+
+    const ops = mockBulkWrite.mock.calls[0][0];
+    const unappOp = ops.find((op: any) => op.updateOne.filter.sku === "UNAPP-1");
+    expect(unappOp.updateOne.update.$set.categorySlugs).not.toContain("ghost-unapproved-cat");
+    expect(unappOp.updateOne.update.$set.categorySlugs).toContain("motorcycle-helmets");
+    expect(unappOp.updateOne.update.$set.categoryId).not.toBe("ghost-unapproved-cat");
+  });
+
+  it("prefers active canonical category over deleted alias tombstone and clears categoryId if only unapproved category existed", async () => {
+    const csvContent = [
+      "sku,name,product_type,price,qty,categories,status",
+      'SPARE-1,"Chain Kit",simple,1800,5,"Default Category/Spares/Chain Sprocket Kits",1',
+      'ONLY-UNAPP-1,"Mystery Item",simple,999,2,"Default Category/Totally Unknown Brand New Cat",1',
+    ].join("\n");
+
+    mockGetS3Stream.mockResolvedValue(Readable.from(Buffer.from(csvContent, "utf-8")));
+    mockProductFind.mockImplementation(() => makeQueryMock([]));
+    mockProductFindOne.mockImplementation(() => makeQueryMock(null));
+    mockCategoryFind.mockImplementation((query: any) => {
+      const slugs: string[] = query?.slug?.$in || [];
+      if (slugs.length === 0) {
+        return makeQueryMock([
+          { _id: "cat_spares_deleted", slug: "spares", isDeleted: true },
+          { _id: "cat_bike_spares", slug: "bike-spares", isDeleted: false },
+          { _id: "cat_csk", slug: "chain-sprocket-kits", isDeleted: false },
+        ]);
+      }
+      const matches: any[] = [];
+      // Return deleted tombstone BEFORE active canonical doc to verify active wins
+      if (slugs.includes("spares")) {
+        matches.push({ _id: "cat_spares_deleted", slug: "spares", isDeleted: true });
+      }
+      if (slugs.includes("bike-spares")) {
+        matches.push({ _id: "cat_bike_spares", slug: "bike-spares", isDeleted: false });
+      }
+      if (slugs.includes("chain-sprocket-kits")) {
+        matches.push({ _id: "cat_csk", slug: "chain-sprocket-kits", isDeleted: false });
+      }
+      return makeQueryMock(matches);
+    });
+    mockBulkWrite.mockImplementation(async (ops: any[]) => ({
+      upsertedCount: ops.length,
+      modifiedCount: 0,
+      matchedCount: 0,
+    }));
+
+    const result = await processMigrationJob({
+      id: "job-reg-active-over-tombstone",
+      data: { s3Key: "migrations/active-over-tombstone.csv", adminId: "admin_1" },
+      updateProgress: vi.fn().mockResolvedValue(undefined),
+    } as any);
+
+    expect(result.createdProductsCount).toBe(2);
+    expect(mockCategoryFindOneAndUpdate).not.toHaveBeenCalled();
+    expect(result.skippedCategorySlugs).toContain("totally-unknown-brand-new-cat");
+
+    const ops = mockBulkWrite.mock.calls[0][0];
+    const onlyUnappOp = ops.find((op: any) => op.updateOne.filter.sku === "ONLY-UNAPP-1");
+    expect(onlyUnappOp.updateOne.update.$set.categorySlugs).not.toContain("totally-unknown-brand-new-cat");
+    expect(onlyUnappOp.updateOne.update.$set.categoryId).not.toBe("totally-unknown-brand-new-cat");
+  });
+
+  it("creates zero categories when approvedCategorySlugs is omitted", async () => {
+    const csvContent = [
+      "sku,name,product_type,price,qty,categories,status",
+      'NO-APPROVAL-1,"Helmet Item",simple,2999,5,"Default Category/Motorcycle Helmets/Random Auto Cat",1',
+    ].join("\n");
+
+    mockGetS3Stream.mockResolvedValue(Readable.from(Buffer.from(csvContent, "utf-8")));
+    mockProductFind.mockImplementation(() => makeQueryMock([]));
+    mockProductFindOne.mockImplementation(() => makeQueryMock(null));
+    mockCategoryFindOne.mockImplementation((query: any) => {
+      const slugs: string[] = query?.slug?.$in || [];
+      if (slugs.includes("motorcycle-helmets")) {
+        return makeQueryMock({ _id: "cat_helmets", slug: "motorcycle-helmets", isDeleted: false });
+      }
+      return makeQueryMock(null);
+    });
+    mockBulkWrite.mockImplementation(async (ops: any[]) => ({
+      upsertedCount: ops.length,
+      modifiedCount: 0,
+      matchedCount: 0,
+    }));
+
+    const result = await processMigrationJob({
+      id: "job-reg-no-approval",
+      data: { s3Key: "migrations/no-approval.csv", adminId: "admin_1" },
+      updateProgress: vi.fn().mockResolvedValue(undefined),
+    } as any);
+
+    expect(result.createdProductsCount).toBe(1);
+    expect(mockCategoryFindOneAndUpdate).not.toHaveBeenCalled();
+    expect(result.skippedCategorySlugs).toContain("random-auto-cat");
+    expect(result.createdCategoriesCount).toBe(0);
   });
 });

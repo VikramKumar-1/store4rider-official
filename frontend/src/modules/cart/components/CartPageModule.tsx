@@ -4,7 +4,7 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useProductsBySkus } from "@/core/hooks/useProducts";
 import Link from "next/link";
 import CdnImage from "@/components/ui/CdnImage";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCartStore } from "@/stores/useCartStore";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { formatPrice, resolveOrderQuantityBounds, resolveCartItemUnitPrice, resolveActiveSpecialPrice, buildCouponItemsPayload, formatCouponScopeLabel, checkCouponCartScopeEligibility } from "@store4riders/shared-utils";
@@ -18,6 +18,7 @@ import { usePublicCoupons, useValidateCoupon } from "@/core/hooks/useCoupons";
 import { ICoupon } from "@store4riders/shared-types";
 import { toast } from "sonner";
 import { CartItemImage } from "@/components/ui/CartItemImage";
+import { fetchRecoveryCartSummary, RecoveryCartSummary } from "@/core/hooks/useCheckout";
 
 const FALLBACK_IMAGE = "/no-image.svg";
 
@@ -28,8 +29,105 @@ interface AppliedCouponState {
 
 export const CartPageModule = () => {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const recoveryCartId = searchParams?.get("cartId") || "";
+  const recoveryCartToken = searchParams?.get("cartToken") || "";
   const { isAuthenticated, user } = useAuthStore();
   const { items, removeItem, updateQuantity, addItem, isLoaded } = useCartStore();
+  const [recoveryCart, setRecoveryCart] = useState<RecoveryCartSummary | null>(null);
+  const [isLoadingRecovery, setIsLoadingRecovery] = useState(false);
+  const [recoveryError, setRecoveryError] = useState<"expired" | "not_found" | null>(null);
+  const fetchedRecoveryKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!isLoaded || !recoveryCartId || !recoveryCartToken) {
+      return;
+    }
+    if (items.length > 0) {
+      setRecoveryCart(null);
+      fetchedRecoveryKeyRef.current = null;
+      return;
+    }
+    const recoveryKey = `${recoveryCartId}:${recoveryCartToken}`;
+    if (fetchedRecoveryKeyRef.current === recoveryKey) {
+      return;
+    }
+    fetchedRecoveryKeyRef.current = recoveryKey;
+
+    let cancelled = false;
+    setIsLoadingRecovery(true);
+    setRecoveryError(null);
+    fetchRecoveryCartSummary(recoveryCartId, recoveryCartToken)
+      .then((data) => {
+        if (cancelled) return;
+        if (!data || !Array.isArray(data.items) || data.items.length === 0) {
+          setRecoveryError("not_found");
+          return;
+        }
+        setRecoveryCart(data);
+      })
+      .catch((err: any) => {
+        if (cancelled) return;
+        const status = err?.response?.status;
+        if (status === 401 || status === 403) setRecoveryError("expired");
+        else if (status === 404) setRecoveryError("not_found");
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingRecovery(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isLoaded, items.length, recoveryCartId, recoveryCartToken]);
+
+  const handleRestoreRecoveryCart = (goToCheckout: boolean) => {
+    if (!recoveryCart) return;
+    const skippedNames: string[] = [];
+    let restoredCount = 0;
+    for (const it of recoveryCart.items) {
+      if (!it.inStock) {
+        skippedNames.push(it.name);
+        continue;
+      }
+      addItem({
+        productId: it.productId,
+        variantId: it.variantId || undefined,
+        quantity: it.availableStock !== null && it.availableStock > 0
+          ? Math.min(Math.max(1, it.quantity), it.availableStock)
+          : Math.max(1, it.quantity),
+        price: Number(it.unitPrice || 0),
+        originalPrice: it.originalPrice ? Number(it.originalPrice) : undefined,
+        sku: it.sku || undefined,
+        name: it.name || "Riding Gear",
+        image: it.image || undefined,
+        product: {
+          _id: it.productId,
+          name: it.name || "Riding Gear",
+          sku: it.sku || undefined,
+          slug: it.slug || undefined,
+          basePrice: Number(it.originalPrice || it.unitPrice || 0),
+          specialPrice: it.originalPrice && it.originalPrice > it.unitPrice ? Number(it.unitPrice) : undefined,
+          selectedColor: it.selectedColor || undefined,
+          selectedSize: it.selectedSize || undefined,
+          images: it.image ? [{ url: it.image }] : [],
+        },
+      });
+      restoredCount++;
+    }
+    if (skippedNames.length > 0) {
+      toast.warning(`Skipped out-of-stock item(s): ${skippedNames.join(", ")}`);
+    }
+    if (restoredCount === 0) {
+      toast.error("All saved items are currently out of stock.");
+      return;
+    }
+    setRecoveryCart(null);
+    if (goToCheckout) {
+      router.push("/checkout");
+    } else {
+      toast.success("Your saved cart has been restored!");
+    }
+  };
 
   // Extract Cross-Sell SKUs configured on products currently in the cart
   const crosssellSkus = useMemo(() => {
@@ -431,24 +529,146 @@ export const CartPageModule = () => {
       {/* 2. Main Content Area */}
       <main className="max-w-[1400px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 md:py-10 flex-1">
         {items.length === 0 ? (
-          /* Empty Cart State */
-          <div className="py-16 md:py-24 text-center max-w-lg mx-auto flex flex-col items-center">
-            <div className="w-20 h-20 rounded-full bg-neutral-100 flex items-center justify-center text-neutral-400 mb-6">
-              <ShoppingBag className="w-9 h-9" />
+          isLoadingRecovery ? (
+            <div className="py-16 md:py-24 text-center max-w-lg mx-auto flex flex-col items-center gap-4">
+              <div className="w-10 h-10 border-4 border-brand border-t-transparent rounded-full animate-spin" />
+              <p className="text-sm font-medium text-neutral-600">Loading your saved cart items...</p>
             </div>
-            <h2 className="font-sans font-extrabold text-2xl md:text-3xl text-neutral-900 mb-3 uppercase tracking-wide">
-              Your Cart is Empty
-            </h2>
-            <p className="text-sm text-neutral-500 mb-8 leading-relaxed">
-              Looks like you haven't added any riding gear to your bag yet. Explore our collection of premium motorcycle helmets, jackets, and accessories.
-            </p>
-            <Link
-              href="/products"
-              className="bg-banner hover:bg-orange-600 text-white px-8 py-3.5 rounded-sm text-xs font-bold tracking-widest uppercase transition-all shadow-md"
-            >
-              CONTINUE SHOPPING
-            </Link>
-          </div>
+          ) : recoveryCart && recoveryCart.items.length > 0 ? (
+            <div className="max-w-2xl mx-auto py-6 md:py-10 space-y-5">
+              <div className="p-4 sm:p-5 bg-emerald-50/80 border border-emerald-200 rounded-2xl space-y-1.5">
+                <h2 className="font-sans font-extrabold text-lg sm:text-xl text-emerald-950">
+                  Your saved riding gear is ready
+                </h2>
+                <p className="text-xs sm:text-sm text-emerald-900 leading-relaxed">
+                  You opened this cart link in a fresh browser. Review your items below and continue straight to checkout — no login required.
+                </p>
+              </div>
+
+              <div className="bg-white border border-neutral-200 rounded-2xl divide-y divide-neutral-100 overflow-hidden shadow-xs">
+                {recoveryCart.items.map((it, idx) => (
+                  <div key={`${it.productId}-${it.variantId || idx}`} className="p-4 flex items-start gap-3.5">
+                    <div className="relative w-16 h-16 sm:w-20 sm:h-20 bg-neutral-50 rounded-lg border border-neutral-200 overflow-hidden shrink-0">
+                      <CartItemImage
+                        item={{
+                          productId: it.productId,
+                          variantId: it.variantId,
+                          quantity: it.quantity,
+                          image: it.image,
+                          product: {
+                            _id: it.productId,
+                            name: it.name,
+                            sku: it.sku,
+                            slug: it.slug,
+                            images: it.image ? [{ url: it.image }] : [],
+                          },
+                        }}
+                        alt={it.name}
+                        className="object-contain p-1"
+                        sizes="80px"
+                      />
+                    </div>
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <p className="text-xs sm:text-sm font-bold text-neutral-900 uppercase leading-snug line-clamp-2">
+                        {it.name}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-neutral-600">
+                        <span>Qty: {it.quantity}</span>
+                        {it.selectedColor && <span>• {it.selectedColor}</span>}
+                        {it.selectedSize && <span>• Size: {it.selectedSize}</span>}
+                        {!it.inStock && (
+                          <span className="px-1.5 py-0.5 rounded bg-red-100 text-red-700 font-bold text-[10px] uppercase">
+                            Out of Stock
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      {it.originalPrice && it.originalPrice > it.unitPrice && (
+                        <div className="text-[11px] text-neutral-400 line-through">
+                          {formatPrice(it.originalPrice * it.quantity)}
+                        </div>
+                      )}
+                      <div className="text-sm font-bold text-neutral-900">
+                        {formatPrice(it.unitPrice * it.quantity)}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="bg-neutral-50 border border-neutral-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <span className="text-xs text-neutral-500 font-semibold uppercase tracking-wider block">
+                    Estimated Subtotal
+                  </span>
+                  <span className="text-xl font-black text-neutral-900">
+                    {formatPrice(recoveryCart.subtotal)}
+                  </span>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2.5 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={() => handleRestoreRecoveryCart(false)}
+                    disabled={!recoveryCart.items.some((it) => it.inStock)}
+                    className="px-5 py-3 rounded-lg border border-neutral-300 bg-white hover:bg-neutral-100 text-neutral-800 text-xs font-bold uppercase tracking-wider transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    Restore Cart
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRestoreRecoveryCart(true)}
+                    disabled={!recoveryCart.items.some((it) => it.inStock)}
+                    className="px-6 py-3 rounded-lg bg-banner hover:bg-orange-600 text-white text-xs font-bold uppercase tracking-wider transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    Restore &amp; Checkout
+                  </button>
+                </div>
+              </div>
+              {!user && (
+                <p className="text-center text-xs text-neutral-500">
+                  Have a coupon or saved address?{" "}
+                  <Link
+                    href={`/login?redirect=${encodeURIComponent(`/cart?cartId=${encodeURIComponent(recoveryCartId)}&cartToken=${encodeURIComponent(recoveryCartToken)}`)}`}
+                    className="font-bold text-neutral-900 underline"
+                  >
+                    Sign in
+                  </Link>
+                </p>
+              )}
+            </div>
+          ) : (
+            /* Empty Cart State */
+            <div className="py-16 md:py-24 text-center max-w-lg mx-auto flex flex-col items-center">
+              <div className="w-20 h-20 rounded-full bg-neutral-100 flex items-center justify-center text-neutral-400 mb-6">
+                <ShoppingBag className="w-9 h-9" />
+              </div>
+              <h2 className="font-sans font-extrabold text-2xl md:text-3xl text-neutral-900 mb-3 uppercase tracking-wide">
+                {recoveryError === "expired" ? "Cart Link Expired" : "Your Cart is Empty"}
+              </h2>
+              <p className="text-sm text-neutral-500 mb-8 leading-relaxed">
+                {recoveryError === "expired"
+                  ? "This saved cart link has expired. Please sign in to view your account cart or continue shopping."
+                  : "Looks like you haven't added any riding gear to your bag yet. Explore our collection of premium motorcycle helmets, jackets, and accessories."}
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                {recoveryError === "expired" && (
+                  <Link
+                    href="/login?redirect=/cart"
+                    className="bg-neutral-900 hover:bg-black text-white px-7 py-3.5 rounded-sm text-xs font-bold tracking-widest uppercase transition-all shadow-md"
+                  >
+                    SIGN IN
+                  </Link>
+                )}
+                <Link
+                  href="/products"
+                  className="bg-banner hover:bg-orange-600 text-white px-8 py-3.5 rounded-sm text-xs font-bold tracking-widest uppercase transition-all shadow-md"
+                >
+                  CONTINUE SHOPPING
+                </Link>
+              </div>
+            </div>
+          )
         ) : (
           /* Two Column Cart Layout */
           <div className="flex flex-col lg:flex-row gap-10 lg:gap-16 items-start">

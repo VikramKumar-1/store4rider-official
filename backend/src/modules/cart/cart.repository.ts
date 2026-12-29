@@ -1,7 +1,13 @@
+import mongoose from "mongoose";
 import { CartModel } from "./cart.model";
 import { ICart } from "@store4riders/shared-types";
 
 export class CartRepository {
+  static async findById(cartId: string): Promise<ICart | null> {
+    if (!cartId || !mongoose.Types.ObjectId.isValid(cartId)) return null;
+    return CartModel.findById(cartId).lean().exec() as unknown as ICart | null;
+  }
+
   static async findByUserId(userId: string): Promise<ICart | null> {
     return CartModel.findOne({ userId }).lean().exec() as unknown as ICart | null;
   }

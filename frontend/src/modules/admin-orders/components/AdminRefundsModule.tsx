@@ -14,6 +14,7 @@ import {
   ShieldExclamationIcon,
 } from "@heroicons/react/24/outline";
 import { OrdersNavTabs } from "./OrdersNavTabs";
+import { OrdersPaginationJump } from "./OrdersPaginationJump";
 
 function getRefundStatusBadge(status: string) {
   const s = String(status || "").toLowerCase();
@@ -250,6 +251,11 @@ export const AdminRefundsModule: React.FC = () => {
               >
                 Previous
               </button>
+              <OrdersPaginationJump
+                page={page}
+                totalPages={totalPages}
+                onPageChange={setPage}
+              />
               <button
                 type="button"
                 disabled={page >= totalPages}

@@ -43,7 +43,7 @@ import { CheckoutShippingDelivery } from "./CheckoutShippingDelivery";
 import { CheckoutPaymentStep } from "./CheckoutPaymentStep";
 import { DirectUpiModal } from "./DirectUpiModal";
 import { PostCheckoutRegisterForm } from "./PostCheckoutRegisterForm";
-import { useCheckout, syncOrderPaymentStatus } from "@/core/hooks/useCheckout";
+import { useCheckout, syncOrderPaymentStatus, fetchRetryOrderSummary, RetryOrderSummary } from "@/core/hooks/useCheckout";
 import { useProductsBySkus } from "@/core/hooks/useProducts";
 import { useValidateCoupon, usePublicCoupons } from "@/core/hooks/useCoupons";
 import { useUserAddresses, useAddAddress, useUpdateAddress, useDeleteAddress } from "@/core/hooks/useAddresses";
@@ -103,7 +103,7 @@ export const CheckoutPageModule = () => {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user } = useAuthStore();
-  const { items, clearCart, isLoaded } = useCartStore();
+  const { items, addItem, clearCart, isLoaded } = useCartStore();
 
   const checkoutSkus = React.useMemo(() => {
     const skus = items
@@ -328,6 +328,7 @@ export const CheckoutPageModule = () => {
   const isCancelledParam = searchParams?.get("cancelled") === "true";
   const orderIdParam = searchParams?.get("orderId");
   const guestTokenParam = searchParams?.get("guestToken");
+  const retryTokenParam = searchParams?.get("retryToken");
   const urlNoticeSignature = `${isVerifyingParam}:${isPendingUrlParam}:${isFailedParam}:${isCancelledParam}:${orderIdParam || ""}`;
   const hasPaymentUrlNotice = Boolean(
     isVerifyingParam || isPendingUrlParam || isFailedParam || isCancelledParam || orderIdParam
@@ -370,6 +371,10 @@ export const CheckoutPageModule = () => {
   const [isRecoveryCheckDone, setIsRecoveryCheckDone] = useState(false);
   const [isCheckingPendingStatus, setIsCheckingPendingStatus] = useState(false);
   const [pendingStatusNote, setPendingStatusNote] = useState<string | null>(null);
+  const [retrySummary, setRetrySummary] = useState<RetryOrderSummary | null>(null);
+  const [isLoadingRetrySummary, setIsLoadingRetrySummary] = useState(false);
+  const [retrySummaryUnauthorized, setRetrySummaryUnauthorized] = useState(false);
+  const [retrySummaryNotFound, setRetrySummaryNotFound] = useState(false);
   const totalVerifySeconds = React.useMemo(
     () => Math.max(15, Math.ceil(PAYMENT_VERIFY_RETRY_DELAYS_MS.reduce((sum, ms) => sum + ms, 0) / 1000)),
     []
@@ -1488,10 +1493,11 @@ export const CheckoutPageModule = () => {
           setVerificationPhase("cancelled");
           setCurrentStep(2);
           if (typeof window !== "undefined") {
+            const retrySuffix = retryTokenParam ? `&retryToken=${encodeURIComponent(retryTokenParam)}` : "";
             window.history.replaceState(
               null,
               "",
-              `/checkout?cancelled=true&orderId=${encodeURIComponent(result.orderNumber || activeVerifyOrderId)}`
+              `/checkout?cancelled=true&orderId=${encodeURIComponent(result.orderNumber || activeVerifyOrderId)}${retrySuffix}`
             );
           }
           return;
@@ -1503,10 +1509,11 @@ export const CheckoutPageModule = () => {
           setVerificationPhase("failed");
           setCurrentStep(2);
           if (typeof window !== "undefined") {
+            const retrySuffix = retryTokenParam ? `&retryToken=${encodeURIComponent(retryTokenParam)}` : "";
             window.history.replaceState(
               null,
               "",
-              `/checkout?failed=true&orderId=${encodeURIComponent(result.orderNumber || activeVerifyOrderId)}`
+              `/checkout?failed=true&orderId=${encodeURIComponent(result.orderNumber || activeVerifyOrderId)}${retrySuffix}`
             );
           }
           return;
@@ -1623,6 +1630,165 @@ export const CheckoutPageModule = () => {
     }
   }, [activeOrderIdParam]);
 
+  // Hydrate retry order summary when a failed/cancelled/pending order link is opened in a fresh browser
+  // (e.g. WhatsApp/Email in-app WebView) where local cart is empty — works for both guest and logged-in orders.
+  useEffect(() => {
+    if (
+      !mounted ||
+      !isLoaded ||
+      items.length > 0 ||
+      currentStep === 3 ||
+      isSuccessParam ||
+      isOrderCompleted ||
+      (!hasPaymentIssue && !activeIsPendingUrlParam) ||
+      !activeOrderIdParam
+    ) {
+      if (items.length > 0) {
+        setRetrySummary(null);
+        setRetrySummaryUnauthorized(false);
+        setRetrySummaryNotFound(false);
+      }
+      return;
+    }
+
+    let cancelled = false;
+    setIsLoadingRetrySummary(true);
+    setRetrySummaryUnauthorized(false);
+    setRetrySummaryNotFound(false);
+
+    fetchRetryOrderSummary(
+      activeOrderIdParam,
+      retryTokenParam || undefined,
+      guestTokenParam || undefined
+    )
+      .then((summary) => {
+        if (cancelled) return;
+        if (!summary) {
+          setRetrySummaryNotFound(true);
+          return;
+        }
+        // If order was already confirmed (e.g. paid late via webhook/S2S), never let user pay twice
+        if (["confirmed", "processing", "shipped", "delivered"].includes(summary.status)) {
+          handleVerifiedSuccess(summary.orderNumber || activeOrderIdParam, summary.paymentMethod);
+          return;
+        }
+        setRetrySummary(summary);
+        setIsMobileSummaryOpen(true);
+        if (summary.failureReason) {
+          setResolvedFailureReason((prev) => prev || summary.failureReason);
+        }
+      })
+      .catch((err: any) => {
+        if (cancelled) return;
+        const status = err?.response?.status;
+        if (status === 401 || status === 403) {
+          setRetrySummaryUnauthorized(true);
+        } else if (status === 404) {
+          setRetrySummaryNotFound(true);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsLoadingRetrySummary(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    mounted,
+    isLoaded,
+    items.length,
+    currentStep,
+    isSuccessParam,
+    isOrderCompleted,
+    hasPaymentIssue,
+    activeIsPendingUrlParam,
+    activeOrderIdParam,
+    retryTokenParam,
+    guestTokenParam,
+    handleVerifiedSuccess,
+  ]);
+
+  const handleRestoreRetryOrderItems = React.useCallback(() => {
+    if (!retrySummary || !Array.isArray(retrySummary.items) || retrySummary.items.length === 0) {
+      return;
+    }
+    const skippedOos: string[] = [];
+    const priceChangedNames: string[] = [];
+    let restoredCount = 0;
+
+    for (const it of retrySummary.items) {
+      if (!it.productId) continue;
+      if (it.inStock === false) {
+        skippedOos.push(it.name || "Item");
+        continue;
+      }
+      const targetQty =
+        typeof it.availableStock === "number" && it.availableStock > 0
+          ? Math.min(Math.max(1, Number(it.quantity) || 1), it.availableStock)
+          : Math.max(1, Number(it.quantity) || 1);
+      const effectivePrice =
+        typeof it.liveUnitPrice === "number" && it.liveUnitPrice > 0
+          ? it.liveUnitPrice
+          : Number(it.unitPrice || 0);
+      if (it.priceChanged) {
+        priceChangedNames.push(it.name || "Item");
+      }
+
+      addItem({
+        productId: it.productId,
+        variantId: it.variantId || undefined,
+        quantity: targetQty,
+        price: effectivePrice,
+        sku: it.sku || undefined,
+        name: it.name || "Riding Gear",
+        image: it.image || undefined,
+        product: {
+          _id: it.productId,
+          name: it.name || "Riding Gear",
+          sku: it.sku || undefined,
+          slug: it.slug || undefined,
+          basePrice: effectivePrice,
+          selectedColor: it.selectedColor || undefined,
+          selectedSize: it.selectedSize || undefined,
+          images: it.image ? [{ url: it.image }] : [],
+        },
+      });
+      restoredCount++;
+    }
+
+    if (skippedOos.length > 0) {
+      toast.warning(`Skipped out-of-stock item(s): ${skippedOos.join(", ")}`);
+    }
+    if (priceChangedNames.length > 0) {
+      toast.info(`Live prices updated for: ${priceChangedNames.join(", ")}`);
+    }
+    if (restoredCount === 0) {
+      toast.error("All items from this order are currently out of stock.");
+      return;
+    }
+
+    if (retrySummary.pricing?.couponCode) {
+      if (user) {
+        setCouponInput(retrySummary.pricing.couponCode);
+        toast.info(`Coupon ${retrySummary.pricing.couponCode} pre-filled — tap Apply to re-validate.`);
+      } else {
+        toast.info(`Sign in if you'd like to re-apply coupon ${retrySummary.pricing.couponCode}.`);
+      }
+    }
+
+    setRetrySummary(null);
+    if (user && effectiveAddresses.length > 0) {
+      toast.success("Order items restored! Choose a payment method to retry.");
+      setCurrentStep(2);
+    } else {
+      toast.success("Order items restored! Please confirm your delivery details to pay.");
+      setCurrentStep(1);
+    }
+  }, [retrySummary, addItem, user, effectiveAddresses.length]);
+
   const pendingDisplayOrderRef = activeOrderIdParam || recoveredOrderId || generatedOrderNumber || "";
   const isDedicatedPendingView =
     (verificationPhase === "pending_timeout" || activeIsPendingUrlParam) &&
@@ -1655,10 +1821,11 @@ export const CheckoutPageModule = () => {
         setVerificationPhase("cancelled");
         setCurrentStep(2);
         if (typeof window !== "undefined") {
+          const retrySuffix = retryTokenParam ? `&retryToken=${encodeURIComponent(retryTokenParam)}` : "";
           window.history.replaceState(
             null,
             "",
-            `/checkout?cancelled=true&orderId=${encodeURIComponent(result.orderNumber || refToCheck)}`
+            `/checkout?cancelled=true&orderId=${encodeURIComponent(result.orderNumber || refToCheck)}${retrySuffix}`
           );
         }
         toast.info("Payment was not completed at the gateway. No money was captured.");
@@ -1671,10 +1838,11 @@ export const CheckoutPageModule = () => {
         setVerificationPhase("failed");
         setCurrentStep(2);
         if (typeof window !== "undefined") {
+          const retrySuffix = retryTokenParam ? `&retryToken=${encodeURIComponent(retryTokenParam)}` : "";
           window.history.replaceState(
             null,
             "",
-            `/checkout?failed=true&orderId=${encodeURIComponent(result.orderNumber || refToCheck)}`
+            `/checkout?failed=true&orderId=${encodeURIComponent(result.orderNumber || refToCheck)}${retrySuffix}`
           );
         }
         return true;
@@ -2698,6 +2866,115 @@ export const CheckoutPageModule = () => {
   };
 
   const totalItemCount = items.reduce((s, it) => s + it.quantity, 0);
+  const isShowingRetryPreview = items.length === 0 && Boolean(retrySummary && retrySummary.items.length > 0);
+  const retryAllItemsOutOfStock = Boolean(
+    retrySummary &&
+      retrySummary.items.length > 0 &&
+      retrySummary.items.every((it) => it.inStock === false)
+  );
+  const retryPreviewItemCount = retrySummary
+    ? retrySummary.items.reduce((s, it) => s + Math.max(1, Number(it.quantity) || 1), 0)
+    : 0;
+  const displayItemCount = isShowingRetryPreview ? retryPreviewItemCount : totalItemCount;
+  const displayTotalAmount = isShowingRetryPreview
+    ? Number(retrySummary?.pricing?.total || 0)
+    : total;
+
+  const renderRetryPreviewSummaryDetails = () => {
+    if (!retrySummary) return null;
+    const p = retrySummary.pricing;
+    return (
+      <div className="space-y-3">
+        <div className="px-2.5 py-1.5 rounded-lg bg-slate-100 border border-slate-200 text-[11px] text-slate-700 flex items-center justify-between gap-2">
+          <span className="truncate font-medium">
+            Saved from order <strong className="font-mono font-bold text-slate-900">#{retrySummary.orderNumber}</strong>
+          </span>
+          <span className="text-[10px] font-bold uppercase text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded shrink-0">
+            Unpaid
+          </span>
+        </div>
+
+        <div className="flex flex-col divide-y divide-slate-100">
+          {retrySummary.items.map((it, idx) => (
+            <div key={`${it.productId}-${it.variantId || idx}`} className="flex items-start gap-2.5 py-2 first:pt-0 last:pb-0">
+              <div className="relative w-11 h-11 bg-slate-50 rounded-lg overflow-hidden shrink-0 border border-slate-200">
+                <CartItemImage
+                  item={{
+                    productId: it.productId,
+                    variantId: it.variantId,
+                    quantity: it.quantity,
+                    image: it.image,
+                    product: {
+                      _id: it.productId,
+                      name: it.name,
+                      sku: it.sku,
+                      slug: it.slug,
+                      images: it.image ? [{ url: it.image }] : [],
+                    },
+                  }}
+                  alt={it.name}
+                  className="object-contain p-0.5"
+                  sizes="44px"
+                />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-[11.5px] font-bold text-slate-900 uppercase leading-snug line-clamp-2">
+                  {it.name}
+                </p>
+                <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10.5px] text-slate-500 font-medium">
+                  <span>Qty: {it.quantity}</span>
+                  {it.selectedColor && <span>• {it.selectedColor}</span>}
+                  {it.selectedSize && <span>• Size: {it.selectedSize}</span>}
+                  {it.inStock === false && (
+                    <span className="px-1.5 py-0.5 rounded bg-red-100 text-red-700 font-bold text-[9.5px] uppercase">
+                      Out of Stock
+                    </span>
+                  )}
+                  {it.inStock !== false && it.priceChanged && typeof it.liveUnitPrice === "number" && (
+                    <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-[9.5px]">
+                      Now {formatPrice(it.liveUnitPrice)}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="text-xs font-bold text-slate-900 shrink-0">
+                {formatPrice(Number(it.unitPrice || 0) * Math.max(1, Number(it.quantity) || 1))}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="pt-2.5 border-t border-slate-200/80 space-y-1.5 text-xs text-slate-600">
+          <div className="flex justify-between">
+            <span>Subtotal</span>
+            <span className="font-semibold text-slate-900">{formatPrice(p.subtotal)}</span>
+          </div>
+          {p.discount > 0 && (
+            <div className="flex justify-between text-emerald-700 font-semibold">
+              <span>Discount{p.couponCode ? ` (${p.couponCode})` : ""}</span>
+              <span>-{formatPrice(p.discount)}</span>
+            </div>
+          )}
+          <div className="flex justify-between">
+            <span>Shipping</span>
+            <span className="font-bold text-emerald-700">
+              {p.shipping === 0 ? "FREE" : formatPrice(p.shipping)}
+            </span>
+          </div>
+          {(p.codHandlingFee || 0) > 0 && (
+            <div className="flex justify-between">
+              <span>COD Handling Fee</span>
+              <span className="font-semibold text-slate-900">+{formatPrice(p.codHandlingFee || 0)}</span>
+            </div>
+          )}
+          <div className="flex justify-between text-sm font-black text-slate-900 pt-2 border-t border-slate-200/80">
+            <span>Total Payable</span>
+            <span>{formatPrice(p.total)}</span>
+          </div>
+        </div>
+      </div>
+    );
+  };
 
   const renderOrderSummaryDetails = () => (
     <>
@@ -3699,11 +3976,19 @@ export const CheckoutPageModule = () => {
                           Order Summary
                         </span>
                         <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded">
-                          {totalItemCount} {totalItemCount === 1 ? "item" : "items"}
+                          {isLoadingRetrySummary && items.length === 0
+                            ? "Loading..."
+                            : `${displayItemCount} ${displayItemCount === 1 ? "item" : "items"}`}
                         </span>
                       </div>
                       <span className="text-[11px] font-medium text-slate-500 flex items-center gap-1 mt-0.5">
-                        {isMobileSummaryOpen ? "Hide details & promo" : appliedCoupon ? `Coupon ${appliedCoupon.code} applied • View details` : "View items & apply promo"}
+                        {isMobileSummaryOpen
+                          ? "Hide details & promo"
+                          : isShowingRetryPreview
+                            ? "View saved order items"
+                            : appliedCoupon
+                              ? `Coupon ${appliedCoupon.code} applied • View details`
+                              : "View items & apply promo"}
                         {isMobileSummaryOpen ? (
                           <ChevronUpIcon className="w-3.5 h-3.5 stroke-[2.2]" />
                         ) : (
@@ -3714,14 +3999,18 @@ export const CheckoutPageModule = () => {
                   </div>
                   <div className="text-right shrink-0">
                     <span className="text-base font-black text-slate-900 tracking-tight">
-                      {formatPrice(total)}
+                      {items.length === 0 && !isShowingRetryPreview
+                        ? isLoadingRetrySummary
+                          ? "..."
+                          : "—"
+                        : formatPrice(displayTotalAmount)}
                     </span>
                   </div>
                 </button>
 
                 {isMobileSummaryOpen && (
                   <div className="px-3.5 pb-3.5 pt-2.5 border-t border-slate-100 animate-in fade-in duration-150">
-                    {renderOrderSummaryDetails()}
+                    {isShowingRetryPreview ? renderRetryPreviewSummaryDetails() : renderOrderSummaryDetails()}
                   </div>
                 )}
               </div>
@@ -3795,10 +4084,11 @@ export const CheckoutPageModule = () => {
                       if (ordNum) setGeneratedOrderNumber(ordNum);
                       setVerificationPhase("cancelled");
                       if (typeof window !== "undefined") {
+                        const retrySuffix = retryTokenParam ? `&retryToken=${encodeURIComponent(retryTokenParam)}` : "";
                         window.history.replaceState(
                           null,
                           "",
-                          ordNum ? `/checkout?cancelled=true&orderId=${encodeURIComponent(ordNum)}` : "/checkout?cancelled=true"
+                          ordNum ? `/checkout?cancelled=true&orderId=${encodeURIComponent(ordNum)}${retrySuffix}` : "/checkout?cancelled=true"
                         );
                       }
                     }}
@@ -3823,6 +4113,28 @@ export const CheckoutPageModule = () => {
                     isCodAvailable={isCodAvailable}
                     total={total}
                     codHandlingFeePreview={codHandlingFeePreview}
+                    isCartEmpty={items.length === 0}
+                    hasRetryToken={Boolean(retryTokenParam)}
+                    retryOrderState={{
+                      loading: isLoadingRetrySummary,
+                      unauthorized: retrySummaryUnauthorized,
+                      notFound: retrySummaryNotFound,
+                      hasSummary: isShowingRetryPreview,
+                      orderNumber: retrySummary?.orderNumber || activeOrderIdParam || undefined,
+                      total: retrySummary?.pricing?.total,
+                      itemCount: retryPreviewItemCount,
+                      couponCode: retrySummary?.pricing?.couponCode,
+                      allItemsOutOfStock: retryAllItemsOutOfStock,
+                      isGuest: !user,
+                      onRestoreAndRetry: handleRestoreRetryOrderItems,
+                      signInHref: `/login?redirect=${encodeURIComponent(
+                        `/checkout${
+                          activeOrderIdParam
+                            ? `?${activeIsCancelledParam ? "cancelled" : activeIsPendingUrlParam ? "pending" : "failed"}=true&orderId=${encodeURIComponent(activeOrderIdParam)}${retryTokenParam ? `&retryToken=${encodeURIComponent(retryTokenParam)}` : ""}${guestTokenParam ? `&guestToken=${encodeURIComponent(guestTokenParam)}` : ""}`
+                            : ""
+                        }`
+                      )}`,
+                    }}
                   />
                 )}
 
@@ -3845,11 +4157,13 @@ export const CheckoutPageModule = () => {
                       Order Summary
                     </h2>
                     <span className="text-[11px] font-semibold text-slate-500">
-                      {totalItemCount} {totalItemCount === 1 ? "item" : "items"}
+                      {isLoadingRetrySummary && items.length === 0
+                        ? "Loading..."
+                        : `${displayItemCount} ${displayItemCount === 1 ? "item" : "items"}`}
                     </span>
                   </div>
 
-                  {renderOrderSummaryDetails()}
+                  {isShowingRetryPreview ? renderRetryPreviewSummaryDetails() : renderOrderSummaryDetails()}
 
                   {/* Desktop Step 2 Place Order Button - positioned directly below Total in Order Summary */}
                   {currentStep === 2 && (
@@ -3863,27 +4177,37 @@ export const CheckoutPageModule = () => {
                         </div>
                       )}
 
-                      <button
-                        type="button"
-                        onClick={handleAgreeToPay}
-                        disabled={isProcessing || isPlacingOrder || isRedirectingToGateway || !paymentOption}
-                        className="w-full bg-banner hover:bg-[#e8451c] text-white font-bold tracking-wider text-xs uppercase py-3.5 px-5 rounded-lg transition-colors disabled:opacity-75 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
-                      >
-                        {isProcessing || isPlacingOrder || isRedirectingToGateway ? (
-                          <>
-                            <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                            <span>
-                              {isRedirectingToGateway
-                                ? getGatewayRedirectLabel(paymentOption)
-                                : "PROCESSING ORDER..."}
-                            </span>
-                          </>
-                        ) : isCodWithAdvance && advanceAmount > 0 ? (
-                          `PAY ₹${advanceAmount.toLocaleString("en-IN")} ADVANCE`
-                        ) : (
-                          "PLACE ORDER"
-                        )}
-                      </button>
+                      {isShowingRetryPreview && !retryAllItemsOutOfStock ? (
+                        <button
+                          type="button"
+                          onClick={handleRestoreRetryOrderItems}
+                          className="w-full bg-banner hover:bg-[#e8451c] text-white font-bold tracking-wider text-xs uppercase py-3.5 px-5 rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                        >
+                          RESTORE &amp; RETRY
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={handleAgreeToPay}
+                          disabled={items.length === 0 || isProcessing || isPlacingOrder || isRedirectingToGateway || !paymentOption}
+                          className="w-full bg-banner hover:bg-[#e8451c] text-white font-bold tracking-wider text-xs uppercase py-3.5 px-5 rounded-lg transition-colors disabled:opacity-55 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
+                        >
+                          {isProcessing || isPlacingOrder || isRedirectingToGateway ? (
+                            <>
+                              <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                              <span>
+                                {isRedirectingToGateway
+                                  ? getGatewayRedirectLabel(paymentOption)
+                                  : "PROCESSING ORDER..."}
+                              </span>
+                            </>
+                          ) : isCodWithAdvance && advanceAmount > 0 ? (
+                            `PAY ₹${advanceAmount.toLocaleString("en-IN")} ADVANCE`
+                          ) : (
+                            "PLACE ORDER"
+                          )}
+                        </button>
+                      )}
 
                       {isRedirectingToGateway && (
                         <p className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md px-2.5 py-1.5 text-center font-medium">

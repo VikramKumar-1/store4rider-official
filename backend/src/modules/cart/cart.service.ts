@@ -3,7 +3,8 @@ import { ProductRepository } from "../product/product.repository";
 import { SettingRepository } from "../settings/setting.repository";
 import { ICart, ICartItem } from "@store4riders/shared-types";
 import { calculateTax, calculateInclusiveTax, getTaxRateFromClass, resolveOrderQuantityBounds, findMatchingEmbeddedVariant, resolveActiveSpecialPrice } from "@store4riders/shared-utils";
-import { ValidationError } from "@/core/errors/AppError";
+import { ValidationError, ForbiddenError, NotFoundError } from "@/core/errors/AppError";
+import { verifyCartRecoveryToken } from "../../core/utils/guestOrderToken";
 
 /**
  * @class CartService
@@ -462,7 +463,7 @@ export class CartService {
       const [
         { UserRepository },
         { OrderModel },
-        { buildOrderItemsSummary, sendAbandonedCartWhatsApp },
+        { buildOrderItemsSummary, buildCartRecoveryUrl, sendAbandonedCartWhatsApp },
         { addEmailJob },
         { EmailSubjects, renderAbandonedCartEmail },
         { logger },
@@ -479,8 +480,6 @@ export class CartService {
         CartRepository.findAbandonedCartsForReminder1(oneHourAgo, fortyEightHoursAgo, 30),
         CartRepository.findAbandonedCartsForReminder2(fortyEightHoursAgo, seventyTwoHoursAgo, 30),
       ]);
-
-      const frontendBase = (process.env.FRONTEND_URL || "https://store4riders.com").trim().replace(/\/+$/, "");
 
       const processStage = async (
         carts: any[],
@@ -571,7 +570,7 @@ export class CartService {
                 const html = renderAbandonedCartEmail({
                   customerName,
                   itemsSummary,
-                  cartUrl: `${frontendBase}/cart`,
+                  cartUrl: buildCartRecoveryUrl(cart),
                 });
                 await addEmailJob(String(user.email).trim(), EmailSubjects.abandonedCart(), html);
                 emailSent = true;
@@ -608,5 +607,152 @@ export class CartService {
     } finally {
       this.isProcessingAbandonedCarts = false;
     }
+  }
+
+  /**
+   * Returns a privacy-safe (non-PII) abandoned cart recovery summary enriched with live catalog
+   * price, stock, image, and variant attributes for WhatsApp/email WebViews without requiring login.
+   */
+  static async getRecoveryCartSummary(cartId: string, cartToken: string) {
+    const cart = await CartRepository.findById(cartId);
+    if (!cart) {
+      throw new NotFoundError("Cart");
+    }
+    if (!verifyCartRecoveryToken(cartToken, cart as any)) {
+      throw new ForbiddenError("Valid cart recovery link or sign-in is required to view this cart");
+    }
+
+    const rawItems = Array.isArray(cart.items) ? cart.items : [];
+    const items: Array<{
+      productId: string;
+      variantId?: string;
+      sku: string;
+      name: string;
+      quantity: number;
+      unitPrice: number;
+      originalPrice?: number;
+      image?: string;
+      slug?: string;
+      selectedColor?: string;
+      selectedSize?: string;
+      inStock: boolean;
+      availableStock: number | null;
+    }> = [];
+
+    for (const raw of rawItems) {
+      const productId = String(raw?.productId || "").trim();
+      if (!productId) continue;
+      const variantId = raw?.variantId ? String(raw.variantId).trim() : undefined;
+      const quantity = Math.max(1, Number(raw?.quantity) || 1);
+      const snapProduct: any = (raw as any)?.product || {};
+
+      let liveProduct: any = null;
+      try {
+        liveProduct = await ProductRepository.findById(productId);
+      } catch {
+        liveProduct = null;
+      }
+
+      if (!liveProduct) {
+        items.push({
+          productId,
+          variantId,
+          sku: String(snapProduct?.sku || ""),
+          name: String(snapProduct?.name || "Riding Gear"),
+          quantity,
+          unitPrice: Number(snapProduct?.specialPrice ?? snapProduct?.basePrice ?? (raw as any)?.price ?? 0),
+          image: snapProduct?.images?.[0]?.url || snapProduct?.image || undefined,
+          slug: snapProduct?.slug || undefined,
+          selectedColor: snapProduct?.selectedColor || undefined,
+          selectedSize: snapProduct?.selectedSize || undefined,
+          inStock: false,
+          availableStock: 0,
+        });
+        continue;
+      }
+
+      const { matchedVariant, linkedChild } = await this.resolveItemVariantOrChild(liveProduct, variantId);
+      const effectiveNode: any = matchedVariant || linkedChild;
+      const parentDates = {
+        specialPriceFromDate: liveProduct.specialPriceFromDate,
+        specialPriceToDate: liveProduct.specialPriceToDate,
+      };
+      const basePrice = Number(effectiveNode?.price || effectiveNode?.basePrice || liveProduct.basePrice || 0);
+      const activeSpecial = effectiveNode
+        ? resolveActiveSpecialPrice(
+            {
+              basePrice,
+              specialPrice: effectiveNode.specialPrice,
+              specialPriceFromDate: effectiveNode.specialPriceFromDate,
+              specialPriceToDate: effectiveNode.specialPriceToDate,
+            },
+            undefined,
+            parentDates
+          )
+        : resolveActiveSpecialPrice({
+            basePrice,
+            specialPrice: liveProduct.specialPrice,
+            ...parentDates,
+          });
+      const unitPrice = activeSpecial !== undefined ? activeSpecial : basePrice;
+
+      const availableStock = matchedVariant
+        ? Number(matchedVariant.stock)
+        : linkedChild
+          ? typeof linkedChild.qty === "number"
+            ? Number(linkedChild.qty)
+            : linkedChild.stockStatus === 0
+              ? 0
+              : null
+          : typeof liveProduct.qty === "number"
+            ? Number(liveProduct.qty)
+            : liveProduct.stockStatus === 0
+              ? 0
+              : null;
+      const allowBackorders = Boolean(
+        (linkedChild && linkedChild.allowBackorders) || liveProduct.allowBackorders
+      );
+      const inStock =
+        allowBackorders ||
+        ((linkedChild ? linkedChild.stockStatus !== 0 : liveProduct.stockStatus !== 0) &&
+          (availableStock === null || availableStock > 0));
+
+      const attrs: any = effectiveNode?.attributes || {};
+      const selectedColor = attrs.color || attrs.Color || snapProduct?.selectedColor || undefined;
+      const selectedSize = attrs.size || attrs.Size || snapProduct?.selectedSize || undefined;
+      const image =
+        effectiveNode?.imageUrl ||
+        effectiveNode?.images?.[0]?.url ||
+        liveProduct.images?.[0]?.url ||
+        snapProduct?.images?.[0]?.url ||
+        undefined;
+
+      items.push({
+        productId,
+        variantId,
+        sku: String(effectiveNode?.sku || liveProduct.sku || snapProduct?.sku || ""),
+        name: String(liveProduct.name || snapProduct?.name || "Riding Gear"),
+        quantity: availableStock !== null && availableStock > 0 && !allowBackorders
+          ? Math.min(quantity, availableStock)
+          : quantity,
+        unitPrice,
+        ...(basePrice > unitPrice ? { originalPrice: basePrice } : {}),
+        image,
+        slug: liveProduct.slug || snapProduct?.slug || undefined,
+        selectedColor,
+        selectedSize,
+        inStock,
+        availableStock,
+      });
+    }
+
+    const subtotal = items
+      .filter((it) => it.inStock)
+      .reduce((sum, it) => sum + it.unitPrice * it.quantity, 0);
+
+    return {
+      items,
+      subtotal: Math.round(subtotal * 100) / 100,
+    };
   }
 }

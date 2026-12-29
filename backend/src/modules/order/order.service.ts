@@ -12,7 +12,7 @@ import { PaymentRepository } from "../payment/payment.repository";
 import { PaymentGatewayFactory } from "../../core/payments/PaymentGatewayFactory";
 import { IOrder, IPayment, IPaymentSummary, IExchangeDetails, IExchangeItem, IProductVariant } from "@store4riders/shared-types";
 import { AppError, ConflictError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from "../../core/errors/AppError";
-import { signGuestOrderToken, verifyGuestOrderToken } from "../../core/utils/guestOrderToken";
+import { signGuestOrderToken, verifyGuestOrderToken, verifyOrderRetryToken } from "../../core/utils/guestOrderToken";
 import { addEmailJob } from "../../core/queue/email.queue";
 import { isEmailConfigured } from "../../core/email/ses";
 import {
@@ -30,6 +30,7 @@ import {
 } from "../../core/email/emailTemplates";
 import {
   buildOrderItemsSummary,
+  buildOrderRetryUrl,
   clearOrderNotificationIssue,
   recordOrderNotificationIssue,
   sendExchangeUpdateWhatsApp,
@@ -45,9 +46,9 @@ import {
 } from "../../core/notifications/whatsapp";
 import { logger } from "../../core/utils/logger";
 import { ENV } from "../../core/config/env";
-import { calculateTax, calculateInclusiveTax, getTaxRateFromClass, parseExchangeNote, findExchangeRequestNote, inferExchangeProgressFromNotes, getExchangeWindowStatus, getOrderItemExchangeEligibility, resolveOrderQuantityBounds, findMatchingEmbeddedVariant, resolveActiveSpecialPrice } from "@store4riders/shared-utils";
+import { calculateTax, calculateInclusiveTax, getTaxRateFromClass, parseExchangeNote, findExchangeRequestNote, inferExchangeProgressFromNotes, getExchangeWindowStatus, getOrderItemExchangeEligibility, resolveOrderQuantityBounds, findMatchingEmbeddedVariant, resolveActiveSpecialPrice, formatIndianStateName } from "@store4riders/shared-utils";
 import { normalizeIndianState } from "../../core/utils/invoiceGenerator";
-import { getCache, setCache, deleteCache } from "../../core/cache/redis";
+import { getCache, setCache, setCacheIfAbsent, deleteCache } from "../../core/cache/redis";
 import { withTransactionSafe } from "../../core/database/transaction";
 
 export class OrderService {
@@ -374,8 +375,84 @@ export class OrderService {
     }
   }
 
+  private static getFrontendBaseUrl(): string {
+    return (ENV.FRONTEND_URL || "https://store4riders.com")
+      .split(",")[0]
+      .trim()
+      .replace(/\/+$/, "");
+  }
+
   /**
-   * Sends the payment_failed WhatsApp notification at most once per order using an atomic DB timestamp guard.
+   * Builds normalized customer identity filters (userId, phone variants, email)
+   * to prevent duplicate payment-failed alerts across retry orders for the same customer.
+   */
+  private static buildCustomerIdentityClauses(order: any, user?: any): Record<string, any>[] {
+    const clauses: Record<string, any>[] = [];
+    const uid = String(order?.userId || user?._id || user?.id || "").trim();
+    if (uid) {
+      clauses.push({ userId: uid });
+    }
+
+    const rawPhone = String(order?.shippingAddress?.phone || user?.phone || "").trim();
+    const digits = rawPhone.replace(/\D/g, "");
+    const last10 = digits.length >= 10 ? digits.slice(-10) : "";
+    if (last10 && last10 !== "0000000000") {
+      const variants = Array.from(new Set([rawPhone, last10, `91${last10}`, `+91${last10}`].filter(Boolean)));
+      clauses.push({ "shippingAddress.phone": { $in: variants } });
+    }
+
+    const email = this.resolveOrderEmailRecipient(order, user)?.toLowerCase();
+    if (email) {
+      clauses.push({ customerEmail: email });
+      clauses.push({ guestEmail: email });
+      clauses.push({ "shippingAddress.email": email });
+    }
+    return clauses;
+  }
+
+  private static getCustomerDedupKey(order: any, user?: any): string {
+    const uid = String(order?.userId || user?._id || user?.id || "").trim();
+    if (uid) return `user:${uid}`;
+    const rawPhone = String(order?.shippingAddress?.phone || user?.phone || "").trim();
+    const digits = rawPhone.replace(/\D/g, "");
+    const last10 = digits.length >= 10 ? digits.slice(-10) : "";
+    if (last10 && last10 !== "0000000000") return `phone:${last10}`;
+    const email = this.resolveOrderEmailRecipient(order, user)?.toLowerCase();
+    if (email) return `email:${email}`;
+    return `order:${String(order?.orderNumber || order?._id || order?.id || "")}`;
+  }
+
+  private static async hasRecentPaymentFailedAlert(
+    OrderModel: any,
+    order: any,
+    user: any,
+    field: "paymentFailedWaSentAt" | "paymentFailedEmailSentAt",
+    windowMs = 60 * 60 * 1000
+  ): Promise<boolean> {
+    if (mongoose.connection?.readyState !== 1 || typeof OrderModel?.exists !== "function") {
+      return false;
+    }
+    const identityClauses = this.buildCustomerIdentityClauses(order, user);
+    if (identityClauses.length === 0) return false;
+
+    const orderDbId = String((order as any)?._id || (order as any)?.id || "").trim();
+    const cutoff = new Date(Date.now() - windowMs);
+    const query: Record<string, any> = {
+      $and: [
+        { $or: identityClauses },
+        { [field]: { $gte: cutoff } },
+      ],
+    };
+    if (orderDbId && mongoose.Types.ObjectId.isValid(orderDbId)) {
+      query.$and.push({ _id: { $ne: orderDbId } });
+    }
+    const existing = await OrderModel.exists(query).catch(() => null);
+    return Boolean(existing);
+  }
+
+  /**
+   * Sends the payment_failed WhatsApp notification at most once per order using an atomic DB timestamp guard
+   * plus a 60-minute per-customer cooldown so duplicate retry orders never trigger multiple messages.
    */
   private static async dispatchPaymentFailedWhatsAppOnce(
     order: any,
@@ -402,6 +479,28 @@ export class OrderService {
 
       const orderDbId = String((order as any)?._id || (order as any)?.id || "").trim();
       const { OrderModel } = await import("./order.model");
+
+      // Prevent duplicate WhatsApp blasts across multiple failed/stale orders from the same customer within 60 mins
+      // Combine DB history check + atomic Redis/memory NX lock to eliminate concurrent multi-webhook races.
+      const waDedupKey = this.getCustomerDedupKey(order, resolvedUser);
+      const waLockKey = `s4r:wa_fail_lock:${waDedupKey}`;
+      if (await this.hasRecentPaymentFailedAlert(OrderModel, order, resolvedUser, "paymentFailedWaSentAt")) {
+        logger.info(
+          `[OrderService] Skipped duplicate payment_failed WA for ${order?.orderNumber || orderDbId} (recent alert already sent within 60m)`
+        );
+        return;
+      }
+      const waLockAcquired =
+        typeof setCacheIfAbsent === "function"
+          ? await setCacheIfAbsent(waLockKey, orderDbId || "1", 3600).catch(() => true)
+          : true;
+      if (!waLockAcquired) {
+        logger.info(
+          `[OrderService] Skipped concurrent duplicate payment_failed WA for ${order?.orderNumber || orderDbId}`
+        );
+        return;
+      }
+
       const canUseDbClaim =
         Boolean(orderDbId) &&
         mongoose.Types.ObjectId.isValid(orderDbId) &&
@@ -426,6 +525,9 @@ export class OrderService {
       }
 
       const res = await sendPaymentFailedWhatsApp(order, failureReason, resolvedUser);
+      if (!res.sent) {
+        await deleteCache(waLockKey).catch(() => {});
+      }
       if (!res.sent && !res.skipped && claimed) {
         await OrderModel.updateOne(
           { _id: orderDbId },
@@ -502,6 +604,27 @@ export class OrderService {
 
       const orderDbId = String((order as any)?._id || (order as any)?.id || "").trim();
       const { OrderModel } = await import("./order.model");
+
+      // Prevent duplicate email blasts across multiple failed/stale orders from the same customer within 60 mins
+      const emailDedupKey = this.getCustomerDedupKey(order, resolvedUser);
+      const emailLockKey = `s4r:email_fail_lock:${emailDedupKey}`;
+      if (await this.hasRecentPaymentFailedAlert(OrderModel, order, resolvedUser, "paymentFailedEmailSentAt")) {
+        logger.info(
+          `[OrderService] Skipped duplicate payment_failed email for ${order?.orderNumber || orderDbId} (recent alert already sent within 60m)`
+        );
+        return;
+      }
+      const emailLockAcquired =
+        typeof setCacheIfAbsent === "function"
+          ? await setCacheIfAbsent(emailLockKey, orderDbId || "1", 3600).catch(() => true)
+          : true;
+      if (!emailLockAcquired) {
+        logger.info(
+          `[OrderService] Skipped concurrent duplicate payment_failed email for ${order?.orderNumber || orderDbId}`
+        );
+        return;
+      }
+
       const canUseDbClaim =
         Boolean(orderDbId) &&
         mongoose.Types.ObjectId.isValid(orderDbId) &&
@@ -526,8 +649,7 @@ export class OrderService {
       const failOrderRef = String(order.orderNumber || orderDbId);
       const rawTotal = Number(order?.pricing?.total || 0);
       const totalAmount = rawTotal > 0 ? (Number.isInteger(rawTotal) ? String(rawTotal) : rawTotal.toFixed(2)) : undefined;
-      const frontendBase = (ENV.FRONTEND_URL || "https://store4riders.com").trim().replace(/\/+$/, "");
-      const retryUrl = `${frontendBase}/checkout?failed=true&orderId=${encodeURIComponent(failOrderRef)}`;
+      const retryUrl = buildOrderRetryUrl(order, failOrderRef);
       const failHtml = renderPaymentFailedEmail({
         orderNumber: failOrderRef,
         customerName: order.shippingAddress?.fullName || (resolvedUser as any)?.firstName,
@@ -569,6 +691,7 @@ export class OrderService {
           } catch {}
         }
       } catch (sendErr: any) {
+        await deleteCache(emailLockKey).catch(() => {});
         if (claimed) {
           await OrderModel.updateOne(
             { _id: orderDbId },
@@ -783,8 +906,11 @@ export class OrderService {
       }
 
       const orderNumber = String(order?.orderNumber || orderDbId);
-      const frontendBase = (ENV.FRONTEND_URL || "https://store4riders.com").trim().replace(/\/+$/, "");
-      const orderUrl = `${frontendBase}/account/orders/${encodeURIComponent(orderDbId || orderNumber)}`;
+      const frontendBase = this.getFrontendBaseUrl();
+      // Guest orders cannot access /account/orders/:id without login; route them to public /track-order
+      const orderUrl = order?.userId
+        ? `${frontendBase}/account/orders/${encodeURIComponent(orderDbId || orderNumber)}`
+        : `${frontendBase}/track-order?order=${encodeURIComponent(orderNumber)}`;
       const html = renderOrderDeliveredEmail({
         orderNumber,
         customerName: order?.shippingAddress?.fullName || order?.shippingAddress?.name || (resolvedUser as any)?.firstName,
@@ -886,7 +1012,7 @@ export class OrderService {
 
       const orderNumber = String(order?.orderNumber || orderDbId);
       const itemsSummary = await buildOrderItemsSummary(order);
-      const frontendBase = (ENV.FRONTEND_URL || "https://store4riders.com").trim().replace(/\/+$/, "");
+      const frontendBase = this.getFrontendBaseUrl();
       const html = renderOrderCancelledEmail({
         orderNumber,
         customerName: order?.shippingAddress?.fullName || order?.shippingAddress?.name || (resolvedUser as any)?.firstName,
@@ -1741,56 +1867,143 @@ export class OrderService {
     const orderIdStr = String(order?._id || order?.id || "");
     const paymentIdStr = String(payment?._id || payment?.id || "");
     const effectiveGatewayPaymentId = gatewayPaymentId || payment?.gatewayPaymentId;
-    const capturedAmount = Number(payment?.amount) || 0;
-    const gatewayLabel = String(payment?.gateway || order?.paymentMethod || "gateway").toUpperCase();
-    const supportErrMsg =
-      "Automatic refunds are disabled by store policy. Process refund manually via Admin Panel (Issue Refund).";
-
-    logger.warn(
-      `MANUAL REFUND REQUIRED [${contextLabel}]: Stock exhausted after capture for order ${order?.orderNumber || orderIdStr} (Payment ${paymentIdStr || "N/A"}, Gateway: ${gatewayLabel}, Amount: INR ${capturedAmount}). No automatic gateway refund was triggered.`
-    );
 
     try {
-      if (orderIdStr) {
-        await OrderRepository.updateStatus(orderIdStr, "failed", {
-          failureReason: `URGENT MANUAL REFUND REQUIRED: Stock exhausted after payment capture (Payment Ref: ${effectiveGatewayPaymentId || "N/A"})`,
-        });
-        if (typeof OrderRepository.addNote === "function") {
-          await OrderRepository.addNote(orderIdStr, {
-            text: `Manual Refund Required: Payment of INR ${capturedAmount} was captured via ${gatewayLabel} (Ref: ${effectiveGatewayPaymentId || "N/A"}), but one or more items went out of stock. Automatic refunds are disabled — use Issue Refund in Admin Panel to process manually.`,
-            author: "system",
-            timestamp: new Date(),
-          });
+      return await this.withPaymentRefundLock(paymentIdStr || orderIdStr, paymentIdStr || undefined, async () => {
+        const freshPayment =
+          (paymentIdStr && typeof PaymentRepository.findById === "function"
+            ? await PaymentRepository.findById(paymentIdStr)
+            : null) || payment;
+        const freshPayStatus = String(freshPayment?.status || "").toLowerCase();
+        if (["refunded", "partially_refunded"].includes(freshPayStatus)) {
+          return {
+            refunded: freshPayStatus === "refunded",
+            errorMessage: `Payment already in ${freshPayment?.status || "refunded"} state`,
+          };
         }
-      }
 
-      const emailTarget = this.resolveOrderEmailRecipient(order);
-      if (emailTarget) {
-        addEmailJob(
-          emailTarget,
-          `Order Stock Update & Refund Pending — Order #${order?.orderNumber || orderIdStr}`,
-          renderTransactionalNoticeEmail({
-            title: "Order Stock Update & Refund Pending",
-            customerName: order?.shippingAddress?.fullName,
-            tone: "warning",
-            paragraphs: [
-              `We received your payment of INR ${capturedAmount} for Order #${order?.orderNumber || orderIdStr}, however one or more items went out of stock.`,
-              `Our finance team has been alerted to process your refund manually within 1–5 business days.`,
-            ],
-            highlightBox: `Order Reference: #${order?.orderNumber || orderIdStr}`,
-          })
-        );
-      }
+        const gateway = PaymentGatewayFactory.create(freshPayment.gateway);
+        const refundResult = await gateway.initiateRefund({
+          ...(freshPayment as unknown as IPayment),
+          gatewayPaymentId: effectiveGatewayPaymentId,
+        });
 
-      try {
-        const { adminEventHub } = await import("../../core/events/adminEventHub");
-        adminEventHub.publish("ORDER_UPDATED", { orderId: orderIdStr });
-      } catch {}
+        if (refundResult?.success) {
+          const refundId = refundResult.refundId || `auto_ref_${Date.now()}`;
+          try {
+            if (typeof PaymentRepository.addRefund === "function") {
+              await PaymentRepository.addRefund(paymentIdStr, {
+                refundId,
+                amount: Number(freshPayment.amount) || 0,
+                status: "processed",
+                createdAt: new Date(),
+              });
+            }
+            await PaymentRepository.atomicStatusTransition(
+              paymentIdStr,
+              "captured",
+              "refunded",
+              effectiveGatewayPaymentId ? { gatewayPaymentId: effectiveGatewayPaymentId } : {}
+            );
+            if (orderIdStr) {
+              await OrderRepository.updateStatus(orderIdStr, "failed", {
+                failureReason: `Insufficient stock after capture; automatic refund initiated (Ref: ${refundId})`,
+              });
+              if (typeof OrderRepository.addNote === "function") {
+                await OrderRepository.addNote(orderIdStr, {
+                  text: `Stock exhausted after payment capture. Automatic refund succeeded (Refund Ref: ${refundId}, Payment Ref: ${effectiveGatewayPaymentId || "N/A"}).`,
+                  author: "system",
+                  timestamp: new Date(),
+                });
+              }
+            }
+          } catch (persistErr: any) {
+            logger.error(`[${contextLabel}] Refund succeeded (${refundId}) but failed persisting refund metadata: ${persistErr.message}`);
+          }
+
+          const emailTarget = this.resolveOrderEmailRecipient(order);
+          if (emailTarget) {
+            addEmailJob(
+              emailTarget,
+              `Automatic Refund Initiated — Order #${order?.orderNumber || orderIdStr}`,
+              renderTransactionalNoticeEmail({
+                title: "Automatic Refund Initiated",
+                customerName: order?.shippingAddress?.fullName,
+                tone: "warning",
+                paragraphs: [
+                  `Your payment of INR ${freshPayment.amount} for Order #${order?.orderNumber || orderIdStr} was received, however one or more items became unavailable.`,
+                  `An automatic refund (Reference: ${refundId}) has been initiated and will be credited back to your original payment method within 1–5 business days.`,
+                ],
+                highlightBox: `Order: #${order?.orderNumber || orderIdStr} | Refund Reference: ${refundId}`,
+              })
+            );
+          }
+
+          try {
+            const { adminEventHub } = await import("../../core/events/adminEventHub");
+            adminEventHub.publish("ORDER_UPDATED", { orderId: orderIdStr });
+          } catch {}
+
+          logger.info(`[${contextLabel}] Initiated automatic refund (${refundId}) for payment ${paymentIdStr} due to insufficient stock.`);
+          return { refunded: true, refundId };
+        }
+
+        const reason = refundResult?.message || "Gateway declined automatic refund request";
+        throw new Error(reason);
+      });
     } catch (err: any) {
-      logger.error(`[${contextLabel}] Failed recording manual refund queue note for ${orderIdStr}: ${err?.message || err}`);
-    }
+      if (err instanceof ConflictError) {
+        return { refunded: false, errorMessage: err.message };
+      }
+      const rawErrMsg = err?.message || "Unknown refund failure";
+      const isHtmlOrJsonParseError =
+        rawErrMsg.includes("Unexpected token") || rawErrMsg.includes("<!DOCTYPE");
+      const supportErrMsg = isHtmlOrJsonParseError
+        ? "Payment gateway returned an invalid response. Please process the refund manually from the gateway dashboard."
+        : rawErrMsg;
+      logger.error(
+        `CRITICAL REFUND ALERT [${contextLabel}]: Stock exhausted after capture for order ${order?.orderNumber || orderIdStr} (Payment ${paymentIdStr}), automatic refund FAILED: ${rawErrMsg}`
+      );
+      try {
+        if (orderIdStr) {
+          await OrderRepository.updateStatus(orderIdStr, "failed", {
+            failureReason: `URGENT MANUAL REFUND REQUIRED: Stock exhausted after payment capture; automatic refund failed (${supportErrMsg})`,
+          });
+          if (typeof OrderRepository.addNote === "function") {
+            await OrderRepository.addNote(orderIdStr, {
+              text: `Manual Refund Required: Payment of INR ${payment?.amount || 0} was captured (Ref: ${effectiveGatewayPaymentId || "N/A"}), but the item went out of stock. Automatic refund could not be completed (${supportErrMsg}).`,
+              author: "system",
+              timestamp: new Date(),
+            });
+          }
+        }
+        const emailTarget = this.resolveOrderEmailRecipient(order);
+        if (emailTarget) {
+          addEmailJob(
+            emailTarget,
+            `Order Stock Update & Refund Pending — Order #${order?.orderNumber || orderIdStr}`,
+            renderTransactionalNoticeEmail({
+              title: "Order Stock Update & Refund Pending",
+              customerName: order?.shippingAddress?.fullName,
+              tone: "warning",
+              paragraphs: [
+                `We received your payment of INR ${payment?.amount || 0} for Order #${order?.orderNumber || orderIdStr}, however one or more items went out of stock.`,
+                `Our finance team has been alerted to process your refund manually within 1–5 business days.`,
+              ],
+              highlightBox: `Order Reference: #${order?.orderNumber || orderIdStr}`,
+            })
+          );
+        }
+        try {
+          const { adminEventHub } = await import("../../core/events/adminEventHub");
+          adminEventHub.publish("ORDER_UPDATED", { orderId: orderIdStr });
+        } catch {}
+      } catch (noteErr: any) {
+        logger.error(`[${contextLabel}] Failed recording manual refund fallback note for ${orderIdStr}: ${noteErr?.message || noteErr}`);
+      }
 
-    return { refunded: false, errorMessage: supportErrMsg };
+      return { refunded: false, errorMessage: supportErrMsg };
+    }
   }
 
   static async verifyPayment(
@@ -2002,7 +2215,7 @@ export class OrderService {
             if (s2sCheck.gatewayPaymentId && paymentEntity && !paymentEntity.id) {
               paymentEntity.id = s2sCheck.gatewayPaymentId;
             }
-          } else if (s2sCheck.isPending) {
+          } else if (s2sCheck.isPending || s2sCheck.isNotInitiated) {
             logger.info(`Snapmint webhook capture downgraded to pending after S2S check for ${gatewayOrderId}`);
             eventName = "payment.pending";
           } else {
@@ -2708,6 +2921,7 @@ export class OrderService {
         (snapStatus === "not_initiated" ||
           snapStatus === "not_found" ||
           snapStatus === "initiated" ||
+          snapStatus === "pending_status" ||
           snapCode === "SNM0002");
       isCancelled =
         !isSuccess &&
@@ -2726,7 +2940,6 @@ export class OrderService {
         !isCancelled &&
         (!snapStatus ||
           snapStatus === "pending" ||
-          snapStatus === "pending_status" ||
           snapStatus === "in_progress" ||
           snapStatus === "in progress" ||
           snapStatus === "processing" ||
@@ -2799,6 +3012,201 @@ export class OrderService {
         ...(order?.pricing?.couponCode ? { couponCode: String(order.pricing.couponCode) } : {}),
       },
       items,
+    };
+  }
+
+  /**
+   * Returns a privacy-safe, non-PII retry order summary (items, quantities, pricing, status)
+   * for checkout retry links opened in fresh browsers/WebViews (e.g. WhatsApp/Email) without forced login.
+   * Requires either a valid signed retryToken, valid guestOrderToken, or authenticated ownership.
+   */
+  static async getRetryOrderSummary(
+    orderIdOrNumber: string,
+    options?: { userId?: string; retryToken?: string; guestToken?: string }
+  ) {
+    // Call findById first so OrderRepository.populateItemImages populates any missing item images/slugs
+    let order = await OrderRepository.findById(orderIdOrNumber);
+    if (!order) {
+      const byGw = await OrderRepository.findByGatewayOrderId(orderIdOrNumber);
+      if (byGw) {
+        order = (await OrderRepository.findById(String((byGw as any)._id || byGw.orderNumber || orderIdOrNumber))) || byGw;
+      }
+    }
+
+    if (!order) {
+      throw new NotFoundError("Order");
+    }
+
+    const hasValidRetryToken = verifyOrderRetryToken(options?.retryToken, order);
+    const hasValidGuestToken = verifyGuestOrderToken(options?.guestToken, order);
+    let isOwner = false;
+
+    if (options?.userId) {
+      if (order.userId && String(order.userId) === String(options.userId)) {
+        isOwner = true;
+      } else if (!order.userId) {
+        const caller = await UserRepository.findById(options.userId).catch(() => null);
+        const callerEmail = String(caller?.email || "").trim().toLowerCase();
+        const orderEmail = this.resolveOrderEmailRecipient(order)?.toLowerCase() || "";
+        if (callerEmail && orderEmail && callerEmail === orderEmail) {
+          isOwner = true;
+        }
+      }
+    }
+
+    if (!hasValidRetryToken && !hasValidGuestToken && !isOwner) {
+      throw new ForbiddenError("Valid retry link or sign-in is required to view this order");
+    }
+
+    // Enrich items with live catalog stock, price changes, and variant attributes (non-PII)
+    const rawItems = Array.isArray(order.items) ? order.items : [];
+    const uniquePids = Array.from(
+      new Set(rawItems.map((it: any) => String(it?.productId || "")).filter(Boolean))
+    );
+    const liveProductMap = new Map<string, any>();
+    await Promise.all(
+      uniquePids.map(async (pid) => {
+        try {
+          const prod =
+            typeof ProductRepository.findById === "function"
+              ? await ProductRepository.findById(pid)
+              : null;
+          if (prod) liveProductMap.set(pid, prod);
+        } catch {
+          // Non-fatal: fall back to order item snapshot
+        }
+      })
+    );
+
+    const items = await Promise.all(
+      rawItems.map(async (it: any) => {
+        const productId = String(it?.productId || "");
+        const variantId = it?.variantId ? String(it.variantId) : undefined;
+        const oldUnitPrice = Number(it?.unitPrice ?? it?.price ?? 0);
+        const liveProd = liveProductMap.get(productId);
+
+        let inStock = true;
+        let availableStock: number | null = null;
+        let liveUnitPrice = oldUnitPrice;
+        let selectedColor: string | undefined;
+        let selectedSize: string | undefined;
+        let resolvedImage = it?.image ? String(it.image) : undefined;
+        let resolvedSlug = it?.slug ? String(it.slug) : undefined;
+
+        if (liveProd) {
+          const hasEmbeddedVariants = Array.isArray(liveProd.variants) && liveProd.variants.length > 0;
+          const embeddedMatch =
+            hasEmbeddedVariants && variantId
+              ? findMatchingEmbeddedVariant<IProductVariant>(liveProd.variants, variantId)
+              : undefined;
+          const matchedVariant: any = embeddedMatch?.variant;
+          const linkedChild: any =
+            !hasEmbeddedVariants &&
+            variantId &&
+            typeof ProductRepository.findLinkedChildProduct === "function"
+              ? await ProductRepository.findLinkedChildProduct(liveProd, variantId).catch(() => null)
+              : null;
+          const effectiveNode: any = matchedVariant || linkedChild;
+
+          const parentDates = {
+            specialPriceFromDate: liveProd.specialPriceFromDate,
+            specialPriceToDate: liveProd.specialPriceToDate,
+          };
+          const basePrice = Number(effectiveNode?.price || effectiveNode?.basePrice || liveProd.basePrice || 0);
+          const activeSpecial = effectiveNode
+            ? resolveActiveSpecialPrice(
+                {
+                  basePrice,
+                  specialPrice: effectiveNode.specialPrice,
+                  specialPriceFromDate: effectiveNode.specialPriceFromDate,
+                  specialPriceToDate: effectiveNode.specialPriceToDate,
+                },
+                undefined,
+                parentDates
+              )
+            : resolveActiveSpecialPrice({
+                basePrice,
+                specialPrice: liveProd.specialPrice,
+                ...parentDates,
+              });
+          if (activeSpecial !== undefined) {
+            liveUnitPrice = activeSpecial;
+          } else if (basePrice > 0) {
+            liveUnitPrice = basePrice;
+          }
+
+          availableStock = matchedVariant
+            ? Number(matchedVariant.stock)
+            : linkedChild
+              ? typeof linkedChild.qty === "number"
+                ? Number(linkedChild.qty)
+                : linkedChild.stockStatus === 0
+                  ? 0
+                  : null
+              : typeof (liveProd as any).qty === "number"
+                ? Number((liveProd as any).qty)
+                : liveProd.stockStatus === 0
+                  ? 0
+                  : null;
+          const allowBackorders = Boolean(
+            (linkedChild && linkedChild.allowBackorders) || liveProd.allowBackorders
+          );
+          inStock =
+            allowBackorders ||
+            ((linkedChild ? linkedChild.stockStatus !== 0 : liveProd.stockStatus !== 0) &&
+              (availableStock === null || availableStock > 0));
+
+          const attrs: any = effectiveNode?.attributes || {};
+          selectedColor = attrs.color || attrs.Color || undefined;
+          selectedSize = attrs.size || attrs.Size || undefined;
+          resolvedImage =
+            resolvedImage ||
+            effectiveNode?.imageUrl ||
+            effectiveNode?.images?.[0]?.url ||
+            liveProd.images?.[0]?.url ||
+            undefined;
+          resolvedSlug = resolvedSlug || liveProd.slug || undefined;
+        }
+
+        const priceChanged = liveProd ? Math.abs(liveUnitPrice - oldUnitPrice) >= 0.01 : false;
+
+        return {
+          productId,
+          variantId,
+          sku: String(it?.sku || ""),
+          name: String(it?.name || "Riding Gear"),
+          quantity: Math.max(1, Number(it?.quantity) || 1),
+          unitPrice: oldUnitPrice,
+          liveUnitPrice,
+          priceChanged,
+          inStock,
+          availableStock,
+          selectedColor,
+          selectedSize,
+          image: resolvedImage,
+          slug: resolvedSlug,
+        };
+      })
+    );
+
+    return {
+      orderNumber: String(order.orderNumber || ""),
+      status: String(order.status || "failed"),
+      failureReason: order.failureReason ? String(order.failureReason) : undefined,
+      paymentMethod: String(order.paymentMethod || ""),
+      createdAt: order.createdAt || undefined,
+      items,
+      pricing: {
+        subtotal: Number(order?.pricing?.subtotal ?? 0),
+        discount: Number(order?.pricing?.discount ?? 0),
+        couponCode: order?.pricing?.couponCode ? String(order.pricing.couponCode) : undefined,
+        couponDiscount: Number(order?.pricing?.couponDiscount ?? 0),
+        tax: Number(order?.pricing?.tax ?? 0),
+        taxRate: Number(order?.pricing?.taxRate ?? 0),
+        shipping: Number(order?.pricing?.shipping ?? 0),
+        codHandlingFee: Number(order?.pricing?.codHandlingFee ?? 0),
+        total: Number(order?.pricing?.total ?? 0),
+      },
     };
   }
 
@@ -3118,7 +3526,9 @@ export class OrderService {
         };
       }
 
-      if (evaluated.isPending) {
+      // If a webhook/callback already marked the payment as pending (bank processing),
+      // do not downgrade a lagging PENDING_STATUS / not_initiated S2S read to "never attempted".
+      if (evaluated.isPending || (evaluated.isNotInitiated && payment.status === "pending")) {
         return {
           status: order.status,
           orderNumber: order.orderNumber,
@@ -4805,10 +5215,12 @@ export class OrderService {
 
     if (action === "reject") {
       const rejectionReason = adminNote?.trim() || "Exchange request rejected per store policy guidelines.";
+      const alreadyPaidOnReject = ["paid_online", "paid_manual"].includes(baseDetails.shippingFeeStatus);
       const updatedExchange: IExchangeDetails = {
         ...baseDetails,
         stage: "rejected",
         rejectionReason,
+        ...(alreadyPaidOnReject ? {} : { shippingFee: 0 }),
       };
       const nextStatus = this.computeAggregateExchangeOrderStatus(order, updatedExchange, "delivered");
       const updated = await OrderRepository.updateExchangeDetails(dbId, updatedExchange, nextStatus, {
@@ -5096,6 +5508,7 @@ export class OrderService {
         qcInspectedBy: adminUserId,
         reverseStatus: "delivered_to_hub",
         rejectionReason: payload.qcNotes,
+        ...(alreadyPaid ? {} : { shippingFee: 0 }),
       };
       const nextStatus = this.computeAggregateExchangeOrderStatus(order, updatedExchange, "return_picked");
       const updated = await OrderRepository.updateExchangeDetails(dbId, updatedExchange, nextStatus, {
@@ -5195,7 +5608,9 @@ export class OrderService {
 
     const customerEmail = this.resolveOrderEmailRecipient(order);
     if (customerEmail && finalFeeStatus === "pending" && effectiveFee > 0) {
-      const orderUrl = `${ENV.FRONTEND_URL}/account/orders/${encodeURIComponent(dbId)}`;
+      const orderUrl = order.userId
+        ? `${this.getFrontendBaseUrl()}/account/orders/${encodeURIComponent(dbId)}`
+        : `${this.getFrontendBaseUrl()}/track-order?order=${encodeURIComponent(order.orderNumber || dbId)}`;
       addEmailJob(
         customerEmail,
         `QC Passed! Pay Rs. ${effectiveFee} Shipping Fee for Exchange #${order.orderNumber}`,
@@ -5318,7 +5733,9 @@ export class OrderService {
 
     const customerEmail = this.resolveOrderEmailRecipient(order);
     if (customerEmail && isOnlinePending) {
-      const orderUrl = `${ENV.FRONTEND_URL}/account/orders/${encodeURIComponent(dbId)}`;
+      const orderUrl = order.userId
+        ? `${this.getFrontendBaseUrl()}/account/orders/${encodeURIComponent(dbId)}`
+        : `${this.getFrontendBaseUrl()}/track-order?order=${encodeURIComponent(order.orderNumber || dbId)}`;
       addEmailJob(
         customerEmail,
         `Pay Rs. ${effectiveFee} Exchange Shipping Fee — Order #${order.orderNumber}`,
@@ -6274,6 +6691,12 @@ export class OrderService {
         lastS2SStatus: string;
         failureReason: string;
       }> = [];
+      // Collect expired orders eligible for payment_failed alerts and send at most ONE alert per customer
+      // (the latest expired order) when multiple duplicate pending_payment orders expire in the same cron sweep.
+      const latestAlertCandidateByCustomer = new Map<
+        string,
+        { updated: any; orderDbId: string; orderRef: string; failureReason: string; createdAtMs: number }
+      >();
 
       for (const staleOrder of staleOrders) {
         const orderRef = staleOrder.orderNumber || String((staleOrder as any)._id || staleOrder.id || "");
@@ -6362,25 +6785,43 @@ export class OrderService {
               },
               `Expired unpaid order ${orderRef}: ${resolvedFailureReason} (hasGatewaySession=${hasGatewaySession}, lastS2SStatus=${lastS2SStatus})`
             );
-            if (hasGatewaySession || (staleOrder.paymentMethod && staleOrder.paymentMethod !== "cod")) {
-              void this.dispatchPaymentFailedEmailOnce(updated, resolvedFailureReason).catch(() => {});
-              void this.dispatchPaymentFailedWhatsAppOnce(
-                updated,
-                resolvedFailureReason
-              ).catch((waErr: any) => {
-                logger.warn(
-                  {
-                    event: "payment.stale_whatsapp_failed",
-                    orderId: orderDbId,
-                    orderNumber: orderRef,
-                    error: waErr?.message,
-                  },
-                  `WhatsApp failure alert failed for ${orderRef}`
-                );
-              });
+            if (
+              lastS2SStatus !== "not_initiated" &&
+              (hasGatewaySession || (staleOrder.paymentMethod && staleOrder.paymentMethod !== "cod"))
+            ) {
+              const dedupKey = this.getCustomerDedupKey(updated);
+              const createdAtMs = staleOrder.createdAt ? new Date(staleOrder.createdAt).getTime() : 0;
+              const prev = latestAlertCandidateByCustomer.get(dedupKey);
+              if (!prev || createdAtMs >= prev.createdAtMs) {
+                latestAlertCandidateByCustomer.set(dedupKey, {
+                  updated,
+                  orderDbId,
+                  orderRef,
+                  failureReason: resolvedFailureReason,
+                  createdAtMs,
+                });
+              }
             }
           }
         }
+      }
+
+      for (const candidate of latestAlertCandidateByCustomer.values()) {
+        void this.dispatchPaymentFailedEmailOnce(candidate.updated, candidate.failureReason).catch(() => {});
+        void this.dispatchPaymentFailedWhatsAppOnce(
+          candidate.updated,
+          candidate.failureReason
+        ).catch((waErr: any) => {
+          logger.warn(
+            {
+              event: "payment.stale_whatsapp_failed",
+              orderId: candidate.orderDbId,
+              orderNumber: candidate.orderRef,
+              error: waErr?.message,
+            },
+            `WhatsApp failure alert failed for ${candidate.orderRef}`
+          );
+        });
       }
 
       if (recoveredCount > 0 || expiredCount > 0) {
@@ -7414,7 +7855,7 @@ export class OrderService {
                   {
                     street: primaryRow.address,
                     city: primaryRow.city || "",
-                    state: normalizeIndianState(primaryRow.state),
+                    state: formatIndianStateName(primaryRow.state),
                     pincode: primaryRow.pincode || "",
                     country: "India",
                     isDefault: true,
@@ -7652,7 +8093,7 @@ export class OrderService {
                 street: primaryRow.address,
                 addressLine1: primaryRow.address,
                 city: primaryRow.city,
-                state: normalizeIndianState(primaryRow.state),
+                state: formatIndianStateName(primaryRow.state),
                 pincode: primaryRow.pincode,
                 country: "India",
                 email: primaryRow.email || undefined,

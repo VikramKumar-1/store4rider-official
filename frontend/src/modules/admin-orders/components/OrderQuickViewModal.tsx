@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { CartItemImage } from "@/components/ui/CartItemImage";
 import { formatISTDateTime } from "@/core/utils/istDate";
-import { formatPrice } from "@store4riders/shared-utils";
+import { formatPrice, formatFullOrderAddress } from "@store4riders/shared-utils";
 import { 
   XMarkIcon, 
   PhoneIcon, 
@@ -53,21 +53,7 @@ export const OrderQuickViewModal: React.FC<OrderQuickViewModalProps> = ({ order,
   const cleanPhone = customerPhone.replace(/[^0-9]/g, "");
   const formattedPhone = cleanPhone.startsWith("91") ? cleanPhone : `91${cleanPhone}`;
 
-  const address = order.shippingAddress ? [
-    order.shippingAddress?.addressLine1,
-    order.shippingAddress?.addressLine2 || order.shippingAddress?.street,
-    order.shippingAddress?.city,
-    order.shippingAddress?.state,
-    order.shippingAddress?.pincode,
-    order.shippingAddress?.country || "India",
-  ].filter(Boolean).join(", ") : [
-    order.customer?.addressLine1,
-    order.customer?.addressLine2 || order.customer?.street,
-    order.customer?.city,
-    order.customer?.state,
-    order.customer?.pincode,
-    order.customer?.country || "India",
-  ].filter(Boolean).join(", ");
+  const address = formatFullOrderAddress(order.shippingAddress, order.customer);
 
   const isPaymentFailed = order.status === "failed";
   const isPendingPayment = order.status === "pending_payment";

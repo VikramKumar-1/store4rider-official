@@ -288,3 +288,294 @@ export const getIstDayBounds = (dateStr: string): { start: Date; end: Date } | n
     end: new Date(`${istDate}T23:59:59.999+05:30`),
   };
 };
+
+export interface IAddressLike {
+  addressLine1?: string | null;
+  addressLine2?: string | null;
+  street?: string | null;
+  city?: string | null;
+  state?: string | null;
+  pincode?: string | null;
+  country?: string | null;
+}
+
+const INDIAN_STATE_CANONICAL_MAP: Record<string, string> = {
+  andhrapradesh: "Andhra Pradesh",
+  ap: "Andhra Pradesh",
+  arunachalpradesh: "Arunachal Pradesh",
+  ar: "Arunachal Pradesh",
+  assam: "Assam",
+  as: "Assam",
+  bihar: "Bihar",
+  br: "Bihar",
+  chhattisgarh: "Chhattisgarh",
+  chattisgarh: "Chhattisgarh",
+  cg: "Chhattisgarh",
+  ct: "Chhattisgarh",
+  goa: "Goa",
+  ga: "Goa",
+  gujarat: "Gujarat",
+  gj: "Gujarat",
+  haryana: "Haryana",
+  hr: "Haryana",
+  himachalpradesh: "Himachal Pradesh",
+  hp: "Himachal Pradesh",
+  jharkhand: "Jharkhand",
+  jh: "Jharkhand",
+  karnataka: "Karnataka",
+  ka: "Karnataka",
+  kerala: "Kerala",
+  kl: "Kerala",
+  madhyapradesh: "Madhya Pradesh",
+  mp: "Madhya Pradesh",
+  maharashtra: "Maharashtra",
+  mh: "Maharashtra",
+  manipur: "Manipur",
+  mn: "Manipur",
+  meghalaya: "Meghalaya",
+  ml: "Meghalaya",
+  mizoram: "Mizoram",
+  mz: "Mizoram",
+  nagaland: "Nagaland",
+  nl: "Nagaland",
+  odisha: "Odisha",
+  orissa: "Odisha",
+  od: "Odisha",
+  or: "Odisha",
+  punjab: "Punjab",
+  pb: "Punjab",
+  rajasthan: "Rajasthan",
+  rj: "Rajasthan",
+  sikkim: "Sikkim",
+  sk: "Sikkim",
+  tamilnadu: "Tamil Nadu",
+  tn: "Tamil Nadu",
+  telangana: "Telangana",
+  ts: "Telangana",
+  tg: "Telangana",
+  tripura: "Tripura",
+  tr: "Tripura",
+  uttarpradesh: "Uttar Pradesh",
+  up: "Uttar Pradesh",
+  uttarakhand: "Uttarakhand",
+  uttaranchal: "Uttarakhand",
+  uk: "Uttarakhand",
+  ua: "Uttarakhand",
+  westbengal: "West Bengal",
+  bengal: "West Bengal",
+  wb: "West Bengal",
+  andamanandnicobarislands: "Andaman and Nicobar Islands",
+  andamannicobar: "Andaman and Nicobar Islands",
+  an: "Andaman and Nicobar Islands",
+  chandigarh: "Chandigarh",
+  ch: "Chandigarh",
+  dadraandnagarhavelianddamananddiu: "Dadra and Nagar Haveli and Daman and Diu",
+  dadranagarhavelidamandiu: "Dadra and Nagar Haveli and Daman and Diu",
+  damananddiu: "Dadra and Nagar Haveli and Daman and Diu",
+  dadraandnagarhaveli: "Dadra and Nagar Haveli and Daman and Diu",
+  dn: "Dadra and Nagar Haveli and Daman and Diu",
+  dd: "Dadra and Nagar Haveli and Daman and Diu",
+  delhi: "Delhi",
+  newdelhi: "Delhi",
+  nctofdelhi: "Delhi",
+  dl: "Delhi",
+  jammukashmir: "Jammu and Kashmir",
+  jammuandkashmir: "Jammu and Kashmir",
+  jk: "Jammu and Kashmir",
+  ladakh: "Ladakh",
+  la: "Ladakh",
+  lakshadweep: "Lakshadweep",
+  ld: "Lakshadweep",
+  puducherry: "Puducherry",
+  pondicherry: "Puducherry",
+  py: "Puducherry",
+};
+
+function toStateLookupKey(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/\b(state|ut|union territory)\b/gi, "")
+    .replace(/[^a-z0-9]/g, "")
+    .trim();
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function buildFlexiblePhrasePattern(phrase: string): string {
+  const parts = phrase
+    .trim()
+    .split(/[\s,/\-]+/)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map(escapeRegExp);
+  return parts.join("[\\s,/\\-]+");
+}
+
+function normalizeAddressSegment(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[\s]+/g, " ")
+    .replace(/[,.;\-]+$/g, "")
+    .trim();
+}
+
+/**
+ * Formats an Indian state name or abbreviation into canonical display casing
+ * (e.g. "maharashtra" / "MH" -> "Maharashtra", "westbengal" / "WB" -> "West Bengal").
+ * Unknown/international values are returned trimmed without alteration.
+ */
+export const formatIndianStateName = (raw?: string | null): string => {
+  const cleaned = String(raw || "").replace(/\s+/g, " ").trim();
+  if (!cleaned) return "";
+  const key = toStateLookupKey(cleaned);
+  return INDIAN_STATE_CANONICAL_MAP[key] || cleaned;
+};
+
+/**
+ * Strips a trailing `{city} {state} {pincode}` (and optional `India`) suffix
+ * appended by external portals such as Snapmint's CSV export when all parts match.
+ * Preserves the original address if stripping would leave fewer than 3 characters.
+ */
+export const stripTrailingLocationSuffix = (
+  rawAddress: string,
+  city?: string | null,
+  state?: string | null,
+  pincode?: string | null
+): string => {
+  const address = String(rawAddress || "").trim();
+  const cleanCity = String(city || "").trim();
+  const cleanState = String(state || "").trim();
+  const cleanPin = String(pincode || "").replace(/\D/g, "").slice(0, 6);
+
+  if (!address || !cleanCity || !cleanState || cleanPin.length !== 6) {
+    return address;
+  }
+
+  const canonicalState = formatIndianStateName(cleanState);
+  const stateKey = toStateLookupKey(cleanState);
+  const stateCandidates = new Set<string>([cleanState, canonicalState]);
+  if (stateKey) {
+    for (const [alias, canonical] of Object.entries(INDIAN_STATE_CANONICAL_MAP)) {
+      if (canonical === canonicalState) {
+        stateCandidates.add(alias);
+      }
+    }
+  }
+
+  const statePattern = Array.from(stateCandidates)
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length)
+    .map(buildFlexiblePhrasePattern)
+    .join("|");
+
+  const cityPattern = buildFlexiblePhrasePattern(cleanCity);
+  const pinPattern = escapeRegExp(cleanPin);
+  const sameCityAndState =
+    toStateLookupKey(cleanCity) !== "" && toStateLookupKey(cleanCity) === stateKey;
+
+  const locationCore = sameCityAndState
+    ? `(?:${cityPattern}[,\\s\\-]+)?(?:${statePattern})[,\\s\\-]+${pinPattern}`
+    : `${cityPattern}[,\\s\\-]+(?:${statePattern})[,\\s\\-]+${pinPattern}`;
+
+  const suffixRegex = new RegExp(
+    `[,\\s\\-]+${locationCore}(?:[,\\s\\-]+india)?[\\s,.\\-]*$`,
+    "i"
+  );
+
+  const stripped = address.replace(suffixRegex, "").replace(/[,\s\-]+$/g, "").trim();
+  return stripped.length >= 3 ? stripped : address;
+};
+
+/**
+ * Checks whether an address object has at least one non-empty address field.
+ */
+export const hasAddressContent = (addr?: IAddressLike | null): boolean => {
+  if (!addr || typeof addr !== "object") return false;
+  return Boolean(
+    String(addr.addressLine1 || "").trim() ||
+      String(addr.street || "").trim() ||
+      String(addr.addressLine2 || "").trim() ||
+      String(addr.city || "").trim() ||
+      String(addr.state || "").trim() ||
+      String(addr.pincode || "").trim()
+  );
+};
+
+/**
+ * Returns deduplicated street address lines (`[line1]` or `[line1, line2]`).
+ * Never uses `street` as a fallback for `addressLine2`, preventing doubled addresses
+ * when writers mirror `addressLine1` and `street`.
+ */
+export const getOrderStreetLines = (addr?: IAddressLike | null): string[] => {
+  if (!addr || typeof addr !== "object") return [];
+
+  const rawLine1 = String(addr.addressLine1 || "").trim() || String(addr.street || "").trim();
+  const rawLine2 = String(addr.addressLine2 || "").trim();
+
+  const line1 = stripTrailingLocationSuffix(rawLine1, addr.city, addr.state, addr.pincode);
+  const line2 = stripTrailingLocationSuffix(rawLine2, addr.city, addr.state, addr.pincode);
+
+  const lines: string[] = [];
+  if (line1) lines.push(line1);
+
+  if (line2) {
+    const norm1 = normalizeAddressSegment(line1);
+    const norm2 = normalizeAddressSegment(line2);
+    if (!norm1) {
+      lines.push(line2);
+    } else if (norm2 !== norm1) {
+      const line1Segments = new Set(
+        line1
+          .split(",")
+          .map(normalizeAddressSegment)
+          .filter(Boolean)
+      );
+      const line2Segments = line2
+        .split(",")
+        .map(normalizeAddressSegment)
+        .filter(Boolean);
+      const allLine2SegmentsPresent =
+        line2Segments.length > 0 && line2Segments.every((seg) => line1Segments.has(seg));
+      if (!allLine2SegmentsPresent) {
+        lines.push(line2);
+      }
+    }
+  }
+
+  return lines;
+};
+
+/**
+ * Formats deduplicated street lines of an address into a single comma-separated string.
+ */
+export const formatOrderStreetAddress = (addr?: IAddressLike | null): string => {
+  return getOrderStreetLines(addr).join(", ");
+};
+
+/**
+ * Formats a complete single-line shipping address with safe fallback and deduplication.
+ * Returns "" when neither primary nor fallback contains any address data (never returns lone "India").
+ */
+export const formatFullOrderAddress = (
+  primary?: IAddressLike | null,
+  fallback?: IAddressLike | null
+): string => {
+  const addr = hasAddressContent(primary)
+    ? primary!
+    : hasAddressContent(fallback)
+    ? fallback!
+    : null;
+  if (!addr) return "";
+
+  const streetLines = getOrderStreetLines(addr);
+  const city = String(addr.city || "").trim();
+  const state = formatIndianStateName(addr.state);
+  const pincode = String(addr.pincode || "").trim();
+  const country = String(addr.country || "India").trim() || "India";
+
+  return [...streetLines, city, state, pincode, country].filter(Boolean).join(", ");
+};

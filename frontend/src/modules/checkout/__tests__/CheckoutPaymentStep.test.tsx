@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { CheckoutPaymentStep } from "../components/CheckoutPaymentStep";
 import * as paymentSettingsHooks from "@/core/hooks/usePaymentSettings";
 import * as checkoutHooks from "@/core/hooks/useCheckout";
@@ -180,5 +180,103 @@ describe("CheckoutPaymentStep & gateway redirect state", () => {
 
     expect(checkoutHooks.syncOrderPaymentStatus).not.toHaveBeenCalled();
     expect(screen.getByText(/Insufficient funds/i)).toBeInTheDocument();
+  });
+
+  it("shows saved order total and Restore & Retry CTA (never ₹0.00 Place Order) when cart is empty with retry summary", () => {
+    const onRestore = vi.fn();
+    render(
+      <CheckoutPaymentStep
+        generatedOrderNumber="OD-S4R-2612100325"
+        orderReference="OD-S4R-2612100325"
+        paymentOption="payu"
+        setPaymentOption={vi.fn()}
+        setCurrentStep={vi.fn()}
+        handleAgreeToPay={vi.fn()}
+        isProcessing={false}
+        isFailedParam={true}
+        skipAutoVerify={true}
+        total={0}
+        isCartEmpty={true}
+        retryOrderState={{
+          loading: false,
+          unauthorized: false,
+          notFound: false,
+          hasSummary: true,
+          orderNumber: "OD-S4R-2612100325",
+          total: 10150,
+          itemCount: 1,
+          onRestoreAndRetry: onRestore,
+        }}
+      />
+    );
+
+    expect(screen.getByText(/Restore Items & Retry Payment/i)).toBeInTheDocument();
+    expect(screen.getByText(/10,150/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^PLACE ORDER$/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Restore Items & Retry Payment/i }));
+    expect(onRestore).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables Place Order and prompts Sign In when old unverified link is opened with empty cart", () => {
+    render(
+      <CheckoutPaymentStep
+        generatedOrderNumber="OD-S4R-2612100325"
+        orderReference="OD-S4R-2612100325"
+        paymentOption="payu"
+        setPaymentOption={vi.fn()}
+        setCurrentStep={vi.fn()}
+        handleAgreeToPay={vi.fn()}
+        isProcessing={false}
+        isFailedParam={true}
+        skipAutoVerify={true}
+        total={0}
+        isCartEmpty={true}
+        retryOrderState={{
+          loading: false,
+          unauthorized: true,
+          notFound: false,
+          hasSummary: false,
+          orderNumber: "OD-S4R-2612100325",
+          signInHref: "/login?redirect=%2Fcheckout",
+        }}
+      />
+    );
+
+    expect(screen.getByText(/Sign in or open from your original browser/i)).toBeInTheDocument();
+    const placeOrderButtons = screen.getAllByRole("button", { name: /PLACE ORDER/i });
+    placeOrderButtons.forEach((btn) => expect(btn).toBeDisabled());
+  });
+
+  it("skips sync-payment auto-check when viewing retryToken empty-cart preview, shows coupon note, and blocks restore when all items are OOS", () => {
+    render(
+      <CheckoutPaymentStep
+        generatedOrderNumber="OD-S4R-OOS"
+        orderReference="OD-S4R-OOS"
+        paymentOption="payu"
+        setPaymentOption={vi.fn()}
+        setCurrentStep={vi.fn()}
+        handleAgreeToPay={vi.fn()}
+        isProcessing={false}
+        isFailedParam={true}
+        isCartEmpty={true}
+        hasRetryToken={true}
+        total={0}
+        retryOrderState={{
+          loading: false,
+          unauthorized: false,
+          notFound: false,
+          hasSummary: true,
+          orderNumber: "OD-S4R-OOS",
+          total: 5000,
+          itemCount: 1,
+          allItemsOutOfStock: true,
+          onRestoreAndRetry: vi.fn(),
+        }}
+      />
+    );
+
+    expect(checkoutHooks.syncOrderPaymentStatus).not.toHaveBeenCalled();
+    expect(screen.getByText(/All items from this order are currently out of stock/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Restore Items & Retry Payment/i })).not.toBeInTheDocument();
   });
 });

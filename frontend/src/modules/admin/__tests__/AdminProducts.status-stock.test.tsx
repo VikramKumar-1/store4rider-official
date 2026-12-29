@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import React from "react";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, within, fireEvent, waitFor } from "@testing-library/react";
 
 const mockProducts = [
   {
@@ -89,17 +89,20 @@ vi.mock("@/core/hooks/useBrands", () => ({
 }));
 
 vi.mock("@/core/hooks/useProducts", () => ({
-  useAdminProducts: () => ({
-    data: {
-      items: mockProducts,
-      totalCount: mockProducts.length,
-      page: 1,
-      limit: 20,
-      totalPages: 1,
-    },
-    isLoading: false,
-    isFetching: false,
-  }),
+  useAdminProducts: (params: any) => {
+    lastAdminProductsParams = params;
+    return {
+      data: {
+        items: mockProducts,
+        totalCount: mockProducts.length,
+        page: params?.page || 1,
+        limit: params?.limit || 20,
+        totalPages: 1,
+      },
+      isLoading: false,
+      isFetching: false,
+    };
+  },
   useDeleteProduct: () => ({ mutate: vi.fn() }),
 }));
 
@@ -117,9 +120,13 @@ vi.mock("../components/AdminProductThumbnail", () => ({
 
 import { AdminProducts } from "../components/AdminProducts";
 
+let lastAdminProductsParams: any = null;
+
 describe("AdminProducts — Separate Status & Stock columns", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.sessionStorage.clear();
+    lastAdminProductsParams = null;
   });
 
   it("renders Status and Stock separately so OOS published products never show as Disabled", () => {
@@ -151,5 +158,41 @@ describe("AdminProducts — Separate Status & Stock columns", () => {
     expect(within(row4).getByText("In Stock")).toBeInTheDocument();
     expect(within(row4).getByText("3 qty (1/2 var.)")).toBeInTheDocument();
     expect(within(row4).getByText("Parent flag: OOS")).toBeInTheDocument();
+  });
+
+  it("persists applied filters across unmount/remount until manually reset", async () => {
+    const firstRender = render(<AdminProducts />);
+
+    // Open filter panel, set SKU filter, and apply
+    fireEvent.click(screen.getByRole("button", { name: /Filters/i }));
+    const skuInput = screen.getByPlaceholderText("e.g. MTSBSND");
+    fireEvent.change(skuInput, { target: { value: "HXRC-452NF" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply Filters" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Filters \(Active\)/i })).toBeInTheDocument();
+      expect(lastAdminProductsParams?.sku).toBe("HXRC-452NF");
+    });
+
+    // Simulate opening a product edit page and returning to /admin/products
+    firstRender.unmount();
+    lastAdminProductsParams = null;
+
+    render(<AdminProducts />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Filters \(Active\)/i })).toBeInTheDocument();
+      expect(screen.getByPlaceholderText("e.g. MTSBSND")).toHaveValue("HXRC-452NF");
+      expect(lastAdminProductsParams?.sku).toBe("HXRC-452NF");
+    });
+
+    // Manual Reset clears filters and keeps them cleared on next mount
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /Filters \(Active\)/i })).not.toBeInTheDocument();
+      expect(screen.getByPlaceholderText("e.g. MTSBSND")).toHaveValue("");
+      expect(lastAdminProductsParams?.sku).toBeUndefined();
+    });
   });
 });

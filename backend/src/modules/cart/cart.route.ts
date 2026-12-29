@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { CartController } from "./cart.controller";
+import { checkPaymentSyncRateLimit, resolveRateLimitKey } from "../../core/middlewares/rateLimiter";
+import { getClientIp } from "../../core/utils/clientIp";
 
 /**
  * @swagger
@@ -80,6 +82,25 @@ import { CartController } from "./cart.controller";
  *       200:
  *         description: Item removed successfully
  * 
+ * /api/v1/cart/recovery:
+ *   get:
+ *     summary: Fetch non-PII saved cart summary for abandoned-cart recovery links (WhatsApp/Email WebView) without requiring login
+ *     tags: [Cart]
+ *     parameters:
+ *       - in: query
+ *         name: cartId
+ *         required: true
+ *         schema: { type: string }
+ *       - in: query
+ *         name: cartToken
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: Recovery cart items with live stock and pricing
+ *       403:
+ *         description: Invalid or expired recovery token
+ *
  * /api/v1/cart/sync:
  *   post:
  *     summary: Synchronize local guest cart items into authenticated user's cloud cart
@@ -123,6 +144,11 @@ export async function cartRouter(req: NextRequest, routePath: string[]): Promise
 
   if (pathLen === 1 && routePath[0] === "items" && method === "DELETE") {
     return await CartController.removeItem(req);
+  }
+
+  if (pathLen === 1 && routePath[0] === "recovery" && method === "GET") {
+    await checkPaymentSyncRateLimit(resolveRateLimitKey(req, getClientIp(req)));
+    return await CartController.recoverySummary(req);
   }
 
   if (pathLen === 1 && routePath[0] === "sync" && method === "POST") {

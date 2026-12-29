@@ -65,7 +65,7 @@ export const CORE_PRODUCT_PARENTS: Record<string, { name: string; slug: string; 
   },
   spares: {
     name: "Spares & Parts",
-    slug: "spares",
+    slug: "bike-spares",
     linkUrl: "/bike-spares",
   },
   exhausts: {
@@ -646,8 +646,11 @@ export function getStoreNavbarCategoryTree(dbCategories: any[] = []): IStoreCate
     .forEach((nav) => {
       const config = CORE_PRODUCT_PARENTS[nav.id];
       const parentSlug = config.slug;
+      const parentLinkSlug =
+        config.linkUrl.replace(/^\//, "").split("?")[0].split("/").filter(Boolean).pop()?.toLowerCase() || "";
       seenSlugs.add(parentSlug);
       seenSlugs.add(nav.id);
+      if (parentLinkSlug) seenSlugs.add(parentLinkSlug);
 
       const parentDbDoc = resolveDbCategory(parentSlug, config.name);
 
@@ -658,7 +661,10 @@ export function getStoreNavbarCategoryTree(dbCategories: any[] = []): IStoreCate
           // If section has groupHref, it forms a clickable group category (e.g. Riding Gloves, Riding Jackets, etc.)
           if (section.groupHref) {
             const groupSlug = section.groupHref.replace(/^\//, "").split("?")[0].split("/").filter(Boolean).pop() || section.groupHref;
-            const groupDbDoc = resolveDbCategory(groupSlug, section.group);
+            const isSelfParentGroup =
+              groupSlug.toLowerCase() === parentSlug.toLowerCase() ||
+              (parentLinkSlug !== "" && groupSlug.toLowerCase() === parentLinkSlug);
+            const groupDbDoc = isSelfParentGroup ? null : resolveDbCategory(groupSlug, section.group);
 
             const groupChildNodes: IStoreCategoryNode[] = [];
 
@@ -679,7 +685,13 @@ export function getStoreNavbarCategoryTree(dbCategories: any[] = []): IStoreCate
                       name: item.label,
                       slug: leafSlug,
                       linkUrl: item.href,
-                      parentId: groupDbDoc?._id ? String(groupDbDoc._id) : groupSlug,
+                      parentId: isSelfParentGroup
+                        ? parentDbDoc?._id
+                          ? String(parentDbDoc._id)
+                          : parentSlug
+                        : groupDbDoc?._id
+                        ? String(groupDbDoc._id)
+                        : groupSlug,
                       image: item.logoUrl,
                       groupName: section.group || undefined,
                       children: [],
@@ -691,7 +703,11 @@ export function getStoreNavbarCategoryTree(dbCategories: any[] = []): IStoreCate
               }
             });
 
-            if (!seenSlugs.has(groupSlug)) {
+            if (isSelfParentGroup) {
+              // When a megaMenu groupHref points to the parent category itself (e.g. /bike-spares),
+              // attach its leaf subcategories directly under the parent instead of nesting a duplicate L1 node.
+              subcategoryNodes.push(...groupChildNodes);
+            } else if (!seenSlugs.has(groupSlug)) {
               seenSlugs.add(groupSlug);
               if (groupDbDoc?.isDeleted) {
                 subcategoryNodes.push(...groupChildNodes);

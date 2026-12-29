@@ -1,5 +1,6 @@
 import Papa from "papaparse";
 import ExcelJS from "exceljs";
+import { formatIndianStateName, stripTrailingLocationSuffix } from "@store4riders/shared-utils";
 import { ValidationError } from "../errors/AppError";
 
 export interface ParsedSnapmintOrderRow {
@@ -157,10 +158,12 @@ function mapRawRow(raw: Record<string, any>, rowIndex: number): ParsedSnapmintOr
   const customerName = (mapped.customerName || "").trim();
   const rawPhone = (mapped.phone || "").replace(/\D/g, "");
   const phone = rawPhone.slice(-10);
-  const address = (mapped.address || "").trim();
+  const rawAddress = (mapped.address || "").trim();
   const city = (mapped.city || "").trim();
   const pincode = (mapped.pincode || "").replace(/\D/g, "").slice(0, 6);
-  const state = (mapped.state || "").trim();
+  const rawState = (mapped.state || "").trim();
+  const state = formatIndianStateName(rawState);
+  const address = stripTrailingLocationSuffix(rawAddress, city, rawState, pincode);
   const email = (mapped.email || "").trim();
 
   if (!loanAppId) {

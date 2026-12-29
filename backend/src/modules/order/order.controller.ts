@@ -89,6 +89,18 @@ export class OrderController {
     return ApiResponse.success(orders, "Orders fetched successfully");
   }
 
+  static async retrySummary(req: NextRequest) {
+    const { userId, orderId, retryToken, guestToken } = await OrderValidator.validateRetrySummary(req);
+    const summary = await OrderService.getRetryOrderSummary(orderId, {
+      userId,
+      retryToken,
+      guestToken,
+    });
+    const res = ApiResponse.success(summary, "Retry order summary fetched");
+    res.headers.set("Cache-Control", "no-store");
+    return res;
+  }
+
   static async getById(req: NextRequest, id: string) {
     const userId = OrderValidator.extractUserId(req);
     const order = await OrderRepository.findById(id);

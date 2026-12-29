@@ -3,6 +3,7 @@
 import React, { useState, useId } from "react";
 import { X, Filter, ChevronLeft, ChevronRight, Box, Check, RefreshCw } from "lucide-react";
 import { useAdminProducts, IBackendProduct } from "@/core/hooks/useProducts";
+import { OrdersPaginationJump } from "@/modules/admin-orders/components/OrdersPaginationJump";
 import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import { AdminProductThumbnail } from "../../AdminProductThumbnail";
 
@@ -409,20 +410,12 @@ export function AddRelatedProductsModal({
               >
                 <ChevronLeft size={14} />
               </button>
-              <div className="flex items-center gap-1">
-                <input
-                  type="number"
-                  min={1}
-                  max={totalPages}
-                  value={page}
-                  onChange={(e) => {
-                    const val = Number(e.target.value);
-                    if (val >= 1 && val <= totalPages) setPage(val);
-                  }}
-                  className="w-10 px-1 py-0.5 text-center border border-slate-300 rounded text-xs font-semibold"
-                />
-                <span className="text-slate-400">of {totalPages}</span>
-              </div>
+              <OrdersPaginationJump
+                page={page}
+                totalPages={totalPages}
+                onPageChange={setPage}
+                tone="slate"
+              />
               <button
                 type="button"
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}

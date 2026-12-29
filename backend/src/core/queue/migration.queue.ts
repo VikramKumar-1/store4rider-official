@@ -7,6 +7,7 @@ export interface MigrationJobData {
   s3Key?: string;
   fileName?: string;
   adminId: string;
+  approvedCategorySlugs?: string[];
 }
 
 export interface ExportCsvJobData {

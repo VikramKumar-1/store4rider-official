@@ -373,7 +373,7 @@ export const ProductInfo: React.FC<ProductInfoProps> = ({
 
         {/* Short Description (Collapsible) */}
         {shortDescription && (
-          <div className="mt-1 relative">
+          <div className="mt-1 relative bg-white border border-neutral-200 rounded-xl px-3 py-2 shadow-xs">
             <div
               ref={descRef}
               onClick={(e) => handleRichTextClick(e, router)}

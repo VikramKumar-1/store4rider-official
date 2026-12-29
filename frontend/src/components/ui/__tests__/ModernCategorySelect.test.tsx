@@ -39,15 +39,15 @@ const SAMPLE_DB_CATEGORIES = [
   },
   {
     _id: "id-spares",
-    name: "Bike Spare Parts Online",
-    slug: "spares",
+    name: "Spares & Parts",
+    slug: "bike-spares",
     includeInMenu: true,
     children: [],
   },
   {
     _id: "id-spares-dup",
-    name: "Spares",
-    slug: "bike-spares",
+    name: "Bike Spare Parts Online",
+    slug: "spares",
     includeInMenu: true,
     children: [],
   },
@@ -106,15 +106,15 @@ describe("ModernCategorySelect and MultiCategorySelect", () => {
       />
     );
 
-    // Selected category resolved cleanly via database _id even though Spares is aliased to /bike-spares in nav
-    expect(screen.getByText("Bike Spare Parts Online")).toBeDefined();
+    // Selected category resolved cleanly via database _id for canonical /bike-spares
+    expect(screen.getByText("Spares & Parts")).toBeDefined();
 
     // Open dropdown
     fireEvent.click(screen.getByRole("button"));
 
-    // Spares, Exhausts, Helmet Accessories appear once each (not duplicated by bike-spares/bike-exhausts/helmet-visors)
-    expect(screen.queryAllByRole("button", { name: /^Bike Spare Parts Online$/i }).length).toBe(1);
-    expect(screen.queryAllByRole("button", { name: /^Spares$/i }).length).toBe(0);
+    // Spares, Exhausts, Helmet Accessories appear once each (not duplicated by spares/bike-exhausts/helmet-visors)
+    expect(screen.queryAllByRole("button", { name: /^Spares & Parts$/i }).length).toBe(1);
+    expect(screen.queryAllByRole("button", { name: /^Bike Spare Parts Online$/i }).length).toBe(0);
     expect(screen.queryAllByRole("button", { name: /Exhausts/i }).length).toBe(1);
     expect(screen.queryAllByRole("button", { name: /Helmet Accessories/i }).length).toBe(1);
 
@@ -139,8 +139,8 @@ describe("ModernCategorySelect and MultiCategorySelect", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Search and attach/i }));
 
-    // Clicking the canonical Spares option removes the equivalent bike-spares entry cleanly
-    fireEvent.click(screen.getByRole("button", { name: /^Bike Spare Parts Online$/i }));
+    // Clicking the canonical Spares & Parts option removes the equivalent bike-spares entry cleanly
+    fireEvent.click(screen.getByRole("button", { name: /^Spares & Parts$/i }));
     expect(onChange).toHaveBeenCalledWith([]);
   });
 

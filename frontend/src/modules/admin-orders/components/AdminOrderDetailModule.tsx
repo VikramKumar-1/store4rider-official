@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { CartItemImage } from "@/components/ui/CartItemImage";
 import { formatISTDateTime, formatISTShortDateTime } from "@/core/utils/istDate";
-import { formatPrice, getOrderExchangesList } from "@store4riders/shared-utils";
+import { formatPrice, getOrderExchangesList, getOrderStreetLines, formatIndianStateName } from "@store4riders/shared-utils";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAdminOrderById } from "@/core/hooks/useOrderById";
 import { syncOrderPaymentStatus } from "@/core/hooks/useCheckout";
@@ -2331,13 +2331,18 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                           </div>
                           <div className="flex justify-between">
                             <span className="text-neutral-500">
-                              {exState.feeAmount > 0
+                              {(exState.stage === "rejected" || exState.stage === "qc_failed") &&
+                              !["paid_online", "paid_manual"].includes(exState.feeStatus)
+                                ? "2-Way Shipping Fee:"
+                                : exState.feeAmount > 0
                                 ? `2-Way Shipping Fee (₹${exState.feeAmount}):`
                                 : "2-Way Shipping Fee:"}
                             </span>
                             <span className={`font-bold uppercase ${
                               exState.feeStatus === "paid_online" || exState.feeStatus === "paid_manual"
                                 ? "text-emerald-700"
+                                : exState.stage === "rejected" || exState.stage === "qc_failed"
+                                ? "text-neutral-400"
                                 : exState.feeStatus === "cod_on_replacement"
                                 ? "text-blue-700"
                                 : exState.feeStatus === "waived"
@@ -2346,7 +2351,10 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                                 ? "text-amber-800"
                                 : "text-neutral-500"
                             }`}>
-                              {exState.feeStatus === "paid_online"
+                              {(exState.stage === "rejected" || exState.stage === "qc_failed") &&
+                              !["paid_online", "paid_manual"].includes(exState.feeStatus)
+                                ? "NOT APPLICABLE"
+                                : exState.feeStatus === "paid_online"
                                 ? `PAID ONLINE (${(exState.feePaymentMethod || "GATEWAY").toUpperCase()})`
                                 : exState.feeStatus === "pending"
                                 ? exState.qcStatus === "passed" && exState.feeAmount > 0
@@ -2520,9 +2528,20 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
               )}
               <div>
                 <span className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block">Address</span>
-                <span className="text-neutral-800 block">{order.shippingAddress?.addressLine1}</span>
-                {order.shippingAddress?.addressLine2 && <span className="text-neutral-800 block">{order.shippingAddress?.addressLine2}</span>}
-                <span className="text-neutral-800 block">{order.shippingAddress?.city}, {order.shippingAddress?.state} - {order.shippingAddress?.pincode}</span>
+                {getOrderStreetLines(order.shippingAddress).map((line, idx) => (
+                  <span key={idx} className="text-neutral-800 block">{line}</span>
+                ))}
+                <span className="text-neutral-800 block">
+                  {[
+                    [order.shippingAddress?.city, formatIndianStateName(order.shippingAddress?.state)]
+                      .map((part) => String(part || "").trim())
+                      .filter(Boolean)
+                      .join(", "),
+                    order.shippingAddress?.pincode ? String(order.shippingAddress.pincode).trim() : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" - ")}
+                </span>
               </div>
               <div>
                 <span className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block">Payment Method</span>

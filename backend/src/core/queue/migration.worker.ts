@@ -217,6 +217,16 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
   const isTestSegment = (val: string) =>
     /^(?:test(?:[\s_-]|$)|root[\s_-]*test)|[\s_-]test(?:[\s_-]|$)/i.test(val.trim());
 
+  const approvedCategorySet = new Set<string>(
+    Array.isArray(job.data?.approvedCategorySlugs)
+      ? job.data.approvedCategorySlugs
+          .map((s: unknown) => slugify(String(s || "")))
+          .filter(Boolean)
+      : []
+  );
+  const createdCategorySlugsSet = new Set<string>();
+  const skippedCategorySlugsSet = new Set<string>();
+
   for (const catStr of categoriesToCreate) {
     if (!catStr) continue;
     const paths = catStr.split(",");
@@ -238,7 +248,17 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
           new Set([mappedSegmentSlug, ...buildSearchSlugs(leafSlug), currentSlug].filter(Boolean))
         );
 
-        const existingCat: any = await CategoryModel.findOne({ slug: { $in: lookupSlugs } }).lean();
+        let existingCat: any = null;
+        if (typeof CategoryModel.find === "function") {
+          const matches = (await CategoryModel.find({ slug: { $in: lookupSlugs } }).lean()) as any[];
+          // Prefer active category docs over deleted tombstones when aliases overlap (e.g. active bike-spares vs deleted spares)
+          existingCat =
+            matches.find((d) => d && d._id && !d.isDeleted) ||
+            matches.find((d) => d && d._id) ||
+            null;
+        } else {
+          existingCat = await CategoryModel.findOne({ slug: { $in: lookupSlugs } }).lean();
+        }
         if (existingCat && existingCat._id) {
           if (existingCat.isDeleted) break;
           parentId = existingCat._id.toString();
@@ -246,7 +266,17 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
           continue;
         }
 
-        const targetSlug = mappedSegmentSlug || leafSlug;
+        const targetSlug = slugify(mappedSegmentSlug || leafSlug);
+        if (!targetSlug) continue;
+
+        // Fail-safe: never auto-create unapproved categories from CSV uploads.
+        // Continue (do not break) so parentId remains at the nearest existing ancestor
+        // for any approved descendant and existing categories still link cleanly.
+        if (!approvedCategorySet.has(targetSlug)) {
+          skippedCategorySlugsSet.add(targetSlug);
+          continue;
+        }
+
         const cat: any = await CategoryModel.findOneAndUpdate(
           { slug: targetSlug },
           {
@@ -260,11 +290,20 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
           { upsert: true, new: true }
         );
         if (cat && cat._id) {
+          createdCategorySlugsSet.add(String(cat.slug || targetSlug));
           parentId = cat._id.toString();
           currentSlug = cat.slug;
         }
       }
     }
+  }
+
+  if (skippedCategorySlugsSet.size > 0) {
+    logger.info(
+      `[Job ${job.id}] Skipped ${skippedCategorySlugsSet.size} unapproved CSV category slug(s): ${Array.from(
+        skippedCategorySlugsSet
+      ).join(", ")}`
+    );
   }
 
   // Load active & deleted CategoryModel docs once so CSV resolution binds directly to MongoDB
@@ -362,6 +401,23 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
   // Helper to map a raw CSV row into standardized product attributes and presence metadata
   const mapRowToProduct = (row: any) => {
     const mapped = mapCsvRowToProductData(row, formatImageUrl, dbCategories);
+    if (skippedCategorySlugsSet.size > 0 && Array.isArray(mapped.categorySlugs)) {
+      const activeDbSlugsLower = new Set(
+        dbCategories
+          .filter((c) => !c.isDeleted && typeof c.slug === "string")
+          .map((c) => c.slug!.toLowerCase().trim())
+      );
+      mapped.categorySlugs = mapped.categorySlugs.filter((s: string) => {
+        const clean = slugify(String(s || ""));
+        return !clean || activeDbSlugsLower.has(clean) || !skippedCategorySlugsSet.has(clean);
+      });
+      if (mapped.categoryId) {
+        const cleanCatId = slugify(String(mapped.categoryId));
+        if (cleanCatId && !activeDbSlugsLower.has(cleanCatId) && skippedCategorySlugsSet.has(cleanCatId)) {
+          mapped.categoryId = mapped.categorySlugs[0] || undefined;
+        }
+      }
+    }
     if (mapped.brand) {
       const normalizedBrand = CSV_BRAND_ALIAS_MAP[mapped.brand.trim().toLowerCase()] || mapped.brand;
       const bSlug = slugify(normalizedBrand);
@@ -996,6 +1052,9 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
     updatedProductsCount,
     updatedVariantsCount,
     skippedGarbageCount,
+    createdCategoriesCount: createdCategorySlugsSet.size,
+    createdCategorySlugs: Array.from(createdCategorySlugsSet),
+    skippedCategorySlugs: Array.from(skippedCategorySlugsSet),
     failCount,
     revalidatedPaths: Array.from(revalidatedPathSet),
     errors

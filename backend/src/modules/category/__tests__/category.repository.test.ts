@@ -84,4 +84,53 @@ describe("CategoryRepository — Exact Slug & Alias Safety Regression Suite", ()
     expect(saveSpy).toHaveBeenCalledTimes(1);
     expect(result?.slug).toBe("sports-boots");
   });
+
+  it("returns null instead of auto-creating a ghost document when a 24-hex ObjectId does not exist", async () => {
+    const missingId = "507f1f77bcf86cd799439099";
+    const findByIdSpy = vi.spyOn(CategoryRepository, "findById").mockResolvedValueOnce(null);
+    const saveSpy = vi.spyOn(CategoryModel.prototype, "save");
+
+    const result = await CategoryRepository.update(missingId, {
+      name: "Deleted Category",
+      slug: "deleted-category",
+    });
+
+    expect(findByIdSpy).toHaveBeenCalledWith(missingId);
+    expect(saveSpy).not.toHaveBeenCalled();
+    expect(result).toBeNull();
+  });
+
+  it("does not treat 12-character slugs like 'riding-boots' as MongoDB ObjectIds", async () => {
+    const findByIdModelSpy = vi.spyOn(CategoryModel, "findById");
+    vi.spyOn(CategoryModel, "findOne").mockReturnValue({
+      lean: () => ({
+        exec: vi.fn().mockResolvedValue({ _id: "cat_boots", name: "Riding Boots", slug: "riding-boots" }),
+      }),
+    } as any);
+
+    const res = await CategoryRepository.findById("riding-boots");
+    expect(findByIdModelSpy).not.toHaveBeenCalled();
+    expect(res?.slug).toBe("riding-boots");
+  });
+
+  it("performs zero updateOne write mutations during findAll and findBySlug reads", async () => {
+    const updateOneSpy = vi.spyOn(CategoryModel, "updateOne");
+    vi.spyOn(CategoryModel, "find").mockReturnValue({
+      lean: () => ({
+        exec: vi.fn().mockResolvedValue([
+          { _id: "c1", slug: "motorcycle-riding-boots", name: "Riding Boots" },
+          { _id: "c2", slug: "motorcycle-bags-bike-luggage", name: "Luggage & Bags" },
+        ]),
+      }),
+    } as any);
+    vi.spyOn(CategoryModel, "findOne").mockReturnValue({
+      lean: () => ({
+        exec: vi.fn().mockResolvedValue({ _id: "c1", slug: "motorcycle-riding-boots", name: "Riding Boots" }),
+      }),
+    } as any);
+
+    await CategoryRepository.findAll();
+    await CategoryRepository.findBySlug("motorcycle-riding-boots");
+    expect(updateOneSpy).not.toHaveBeenCalled();
+  });
 });

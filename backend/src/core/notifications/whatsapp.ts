@@ -1,4 +1,5 @@
 import { logger } from "../utils/logger";
+import { signOrderRetryToken, signCartRecoveryToken } from "../utils/guestOrderToken";
 import {
   extractVariantColorFromAttributes,
   extractVariantSecondaryOption,
@@ -1662,6 +1663,42 @@ export async function sendExchangeUpdateWhatsApp(
 }
 
 /**
+ * Builds a normalized checkout retry URL for payment-failed WhatsApp/Email links.
+ * Includes a signed retryToken when signing secrets are available so both guest and
+ * logged-in customers can view their items & total in fresh WebViews without logging in.
+ */
+export function buildOrderRetryUrl(order: any, orderRefOverride?: string): string {
+  const frontendBase = (process.env.FRONTEND_URL || "https://store4riders.com")
+    .split(",")[0]
+    .trim()
+    .replace(/\/+$/, "");
+  const orderNumber = String(
+    orderRefOverride || order?.orderNumber || order?._id || order?.id || ""
+  ).trim();
+  if (!orderNumber) {
+    return `${frontendBase}/checkout`;
+  }
+  const params = new URLSearchParams({
+    failed: "true",
+    orderId: orderNumber,
+  });
+  try {
+    const email = String(
+      order?.guestEmail || order?.shippingAddress?.email || order?.customerEmail || ""
+    )
+      .trim()
+      .toLowerCase();
+    const retryToken = signOrderRetryToken(orderNumber, email);
+    if (retryToken) {
+      params.set("retryToken", retryToken);
+    }
+  } catch {
+    // Graceful fallback when JWT_ACCESS_SECRET is absent (e.g. minimal unit test environment)
+  }
+  return `${frontendBase}/checkout?${params.toString()}`;
+}
+
+/**
  * Dispatches the Payment Failed WhatsApp template (payment_failed) when configured in .env.
  * Template params order: [firstName, orderAmount, orderNumber, retryUrl]
  */
@@ -1677,8 +1714,7 @@ export async function sendPaymentFailedWhatsApp(
 
   const { customerName, firstName, phone, orderNumber } = resolveOrderWhatsAppContext(order, user);
   const totalAmount = formatInrAmount(order?.pricing?.total);
-  const frontendBase = (process.env.FRONTEND_URL || "https://store4riders.com").replace(/\/$/, "");
-  const retryUrl = `${frontendBase}/checkout${orderNumber ? `?failed=true&orderId=${encodeURIComponent(orderNumber)}` : ""}`;
+  const retryUrl = buildOrderRetryUrl(order, orderNumber);
 
   return sendWhatsAppTemplate({
     phone,
@@ -1691,6 +1727,32 @@ export async function sendPaymentFailedWhatsApp(
       retryUrl,
     ],
   });
+}
+
+/**
+ * Builds an abandoned cart recovery URL carrying a signed cartToken when available
+ * so WhatsApp/email WebViews immediately display saved cart items without forced login.
+ */
+export function buildCartRecoveryUrl(cart: any): string {
+  const frontendBase = (process.env.FRONTEND_URL || "https://store4riders.com")
+    .split(",")[0]
+    .trim()
+    .replace(/\/+$/, "");
+  const cartId = String(cart?._id || cart?.id || "").trim();
+  const userId = String(cart?.userId || "").trim();
+  if (!cartId || !userId) {
+    return `${frontendBase}/cart`;
+  }
+  const params = new URLSearchParams({ cartId });
+  try {
+    const cartToken = signCartRecoveryToken(cartId, userId);
+    if (cartToken) {
+      params.set("cartToken", cartToken);
+    }
+  } catch {
+    // Graceful fallback if JWT_ACCESS_SECRET is absent in minimal test environments
+  }
+  return `${frontendBase}/cart?${params.toString()}`;
 }
 
 /**
@@ -1719,8 +1781,7 @@ export async function sendAbandonedCartWhatsApp(cart: any, user?: any): Promise<
     return { sent: false, skipped: true, reason: "Recipient phone number is missing" };
   }
 
-  const frontendBase = (process.env.FRONTEND_URL || "https://store4riders.com").replace(/\/$/, "");
-  const cartUrl = `${frontendBase}/cart`;
+  const cartUrl = buildCartRecoveryUrl(cart);
   const itemsSummary = await buildOrderItemsSummary({ items });
 
   return sendWhatsAppTemplate({

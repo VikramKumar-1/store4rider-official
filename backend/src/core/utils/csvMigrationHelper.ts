@@ -1651,6 +1651,14 @@ export interface ICsvPreviewRowResult {
   reason?: string;
 }
 
+export interface ICsvNewCategoryCandidate {
+  slug: string;
+  name: string;
+  parentSlug?: string;
+  productCount: number;
+  path: string;
+}
+
 export interface ICsvMigrationPreviewReport {
   totalRows: number;
   headerAnalysis: {
@@ -1670,6 +1678,7 @@ export interface ICsvMigrationPreviewReport {
   truncatedNormalRows: number;
   newBrandsToCreate?: string[];
   newCategoriesToCreate?: string[];
+  newCategoryCandidates?: ICsvNewCategoryCandidate[];
 }
 
 const MAX_PREVIEW_NORMAL_ROWS = 150;
@@ -2032,24 +2041,37 @@ export function buildCsvMigrationPreview(params: {
   }
 
   let newCategoriesToCreate: string[] | undefined;
+  let newCategoryCandidates: ICsvNewCategoryCandidate[] | undefined;
   if (Array.isArray(existingCategories)) {
-    const existingCatSlugs = new Set(
-      existingCategories
-        .map((c) => String(c.slug || "").toLowerCase().trim())
-        .filter(Boolean)
-    );
-    const pendingCats = new Map<string, string>();
+    const activeCatSlugs = new Set<string>();
+    const deletedCatSlugs = new Set<string>();
+    for (const c of existingCategories) {
+      const slug = String(c?.slug || "").toLowerCase().trim();
+      if (!slug) continue;
+      if (c?.isDeleted) {
+        deletedCatSlugs.add(slug);
+      } else {
+        activeCatSlugs.add(slug);
+      }
+    }
+    const pendingCats = new Map<
+      string,
+      { slug: string; name: string; parentSlug?: string; skuSet: Set<string>; path: string }
+    >();
     const isTestSeg = (val: string) =>
       /^(?:test(?:[\s_-]|$)|root[\s_-]*test)|[\s_-]test(?:[\s_-]|$)/i.test(val.trim());
 
     for (const { row } of deduplicatedRows) {
       const sku = getCsvColumnValue(row, ["sku", "\ufeffsku"]);
       if (!sku || sku.toLowerCase() === "sku") continue;
+      const skuKey = sku.toLowerCase();
       const catStr = getCsvColumnValue(row, ["categories"]);
       if (!catStr) continue;
       for (const singlePath of catStr.split(",")) {
         const parts = singlePath.replace(/\\\//g, "/").split("/").map((pt) => pt.trim()).filter(Boolean);
         let currentSlug = "";
+        let lastResolvedSlug: string | undefined;
+        const pathLabels: string[] = [];
         for (const pt of parts) {
           if (isRootWrapperSegment(pt)) continue;
           if (isTestSeg(pt)) continue;
@@ -2061,15 +2083,55 @@ export function buildCsvMigrationPreview(params: {
           const lookupSlugs = Array.from(
             new Set([mappedSeg, ...buildSearchSlugs(leafSlug), currentSlug].filter(Boolean))
           );
-          if (lookupSlugs.some((s) => existingCatSlugs.has(s))) continue;
-          const targetSlug = mappedSeg || leafSlug;
-          if (!existingCatSlugs.has(targetSlug) && !pendingCats.has(targetSlug)) {
-            pendingCats.set(targetSlug, `${pt} (/${targetSlug})`);
+
+          const matchedActive = lookupSlugs.find((s) => activeCatSlugs.has(s));
+          if (matchedActive) {
+            currentSlug = matchedActive;
+            lastResolvedSlug = matchedActive;
+            pathLabels.push(pt);
+            continue;
           }
+          // Mirror worker guard: never propose creating categories underneath a deleted tombstone
+          const matchedDeleted = lookupSlugs.find((s) => deletedCatSlugs.has(s));
+          if (matchedDeleted) {
+            break;
+          }
+
+          const targetSlug = slugify(mappedSeg || leafSlug);
+          if (!targetSlug) continue;
+          pathLabels.push(pt);
+          const candidatePath = pathLabels.join(" > ");
+
+          const existingCandidate = pendingCats.get(targetSlug);
+          if (existingCandidate) {
+            existingCandidate.skuSet.add(skuKey);
+            if (!existingCandidate.parentSlug && lastResolvedSlug && lastResolvedSlug !== targetSlug) {
+              existingCandidate.parentSlug = lastResolvedSlug;
+            }
+          } else if (!activeCatSlugs.has(targetSlug) && !deletedCatSlugs.has(targetSlug)) {
+            pendingCats.set(targetSlug, {
+              slug: targetSlug,
+              name: pt,
+              parentSlug: lastResolvedSlug && lastResolvedSlug !== targetSlug ? lastResolvedSlug : undefined,
+              skuSet: new Set([skuKey]),
+              path: candidatePath,
+            });
+          }
+          lastResolvedSlug = targetSlug;
         }
       }
     }
-    newCategoriesToCreate = Array.from(pendingCats.values());
+    const candidatesList: ICsvNewCategoryCandidate[] = Array.from(pendingCats.values()).map(
+      ({ slug, name, parentSlug, skuSet, path }) => ({
+        slug,
+        name,
+        ...(parentSlug ? { parentSlug } : {}),
+        productCount: skuSet.size,
+        path,
+      })
+    );
+    newCategoryCandidates = candidatesList;
+    newCategoriesToCreate = candidatesList.map((c) => `${c.name} (/${c.slug})`);
   }
 
   return {
@@ -2080,5 +2142,6 @@ export function buildCsvMigrationPreview(params: {
     truncatedNormalRows,
     ...(newBrandsToCreate ? { newBrandsToCreate } : {}),
     ...(newCategoriesToCreate ? { newCategoriesToCreate } : {}),
+    ...(newCategoryCandidates ? { newCategoryCandidates } : {}),
   };
 }

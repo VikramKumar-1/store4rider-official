@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { CartItemImage } from "@/components/ui/CartItemImage";
 import { format } from "date-fns";
-import { formatPrice, getOrderExchangesList } from "@store4riders/shared-utils";
+import { formatPrice, getOrderExchangesList, formatFullOrderAddress } from "@store4riders/shared-utils";
 import { resolveOrderExchangeState } from "@/modules/admin-orders/components/ExchangeWorkflowModals";
 import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
 import { 
@@ -79,21 +79,7 @@ export const CustomerCareOrderModal: React.FC<CustomerCareOrderModalProps> = ({ 
   const cleanPhone = customerPhone.replace(/[^0-9]/g, "");
   const formattedPhone = cleanPhone.startsWith("91") ? cleanPhone : `91${cleanPhone}`;
 
-  const address = order.shippingAddress ? [
-    order.shippingAddress?.addressLine1,
-    order.shippingAddress?.addressLine2 || order.shippingAddress?.street,
-    order.shippingAddress?.city,
-    order.shippingAddress?.state,
-    order.shippingAddress?.pincode,
-    order.shippingAddress?.country || "India",
-  ].filter(Boolean).join(", ") : [
-    order.customer?.addressLine1,
-    order.customer?.addressLine2 || order.customer?.street,
-    order.customer?.city,
-    order.customer?.state,
-    order.customer?.pincode,
-    order.customer?.country || "India",
-  ].filter(Boolean).join(", ");
+  const address = formatFullOrderAddress(order.shippingAddress, order.customer);
 
   const isCod = String(order.paymentMethod || "").toLowerCase() === "cod";
   const rawTotal = order.pricing?.total ?? order.totalAmount ?? order.total ?? 0;

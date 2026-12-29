@@ -1730,9 +1730,11 @@ export function OrderDetails({ orderId }: { orderId: string }) {
                     >
                       {feeStatus === "paid_online" && `Paid Online (₹${feeAmount})`}
                       {feeStatus === "paid_manual" && `Paid via UPI/Bank (₹${feeAmount})`}
-                      {feeStatus === "cod_on_replacement" && `COD on Delivery (₹${feeAmount})`}
-                      {feeStatus === "waived" && "Waived (₹0)"}
-                      {feeStatus === "pending" &&
+                      {!["paid_online", "paid_manual"].includes(feeStatus) && isExRejOrFailed && "Not applicable"}
+                      {!isExRejOrFailed && feeStatus === "cod_on_replacement" && `COD on Delivery (₹${feeAmount})`}
+                      {!isExRejOrFailed && feeStatus === "waived" && "Waived (₹0)"}
+                      {!isExRejOrFailed &&
+                        feeStatus === "pending" &&
                         (qcPassed && feeAmount > 0
                           ? `Due: ₹${feeAmount}`
                           : feeAmount > 0

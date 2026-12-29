@@ -34,6 +34,7 @@ import {
   PaperAirplaneIcon,
 } from "@heroicons/react/24/outline";
 import { OrdersNavTabs } from "./OrdersNavTabs";
+import { OrdersPaginationJump } from "./OrdersPaginationJump";
 import {
   ExchangeWorkflowModals,
   resolveOrderExchangeState,
@@ -712,9 +713,12 @@ export const ExchangeRequestsModule = () => {
             >
               Previous
             </button>
-            <span className="text-neutral-700 font-bold px-2">
-              Page {page} of {totalPages}
-            </span>
+            <OrdersPaginationJump
+              page={page}
+              totalPages={totalPages}
+              disabled={isFetching}
+              onPageChange={setPage}
+            />
             <button
               type="button"
               disabled={page >= totalPages || isFetching}
@@ -790,10 +794,26 @@ export const ExchangeRequestsModule = () => {
 
                   <div>
                     <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block">
-                      {exState.feeAmount > 0 ? `Shipping Fee (₹${exState.feeAmount})` : "Shipping Fee"}
+                      {exState.stage === "rejected" || exState.stage === "qc_failed"
+                        ? ["paid_online", "paid_manual"].includes(exState.feeStatus)
+                          ? `Shipping Fee (₹${exState.feeAmount})`
+                          : "Shipping Fee"
+                        : exState.feeAmount > 0
+                        ? `Shipping Fee (₹${exState.feeAmount})`
+                        : "Shipping Fee"}
                     </span>
-                    <span className="mt-1 inline-block font-bold text-xs text-neutral-900 uppercase">
-                      {exState.feeStatus === "pending"
+                    <span
+                      className={`mt-1 inline-block font-bold text-xs uppercase ${
+                        (exState.stage === "rejected" || exState.stage === "qc_failed") &&
+                        !["paid_online", "paid_manual"].includes(exState.feeStatus)
+                          ? "text-neutral-400"
+                          : "text-neutral-900"
+                      }`}
+                    >
+                      {(exState.stage === "rejected" || exState.stage === "qc_failed") &&
+                      !["paid_online", "paid_manual"].includes(exState.feeStatus)
+                        ? "Not Applicable"
+                        : exState.feeStatus === "pending"
                         ? exState.qcStatus === "passed" && exState.feeAmount > 0
                           ? "Awaiting Online Pay"
                           : exState.feeAmount > 0

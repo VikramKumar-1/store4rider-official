@@ -568,6 +568,26 @@ import { extractAdminFromAuth } from "../../core/middlewares/auth";
  *       200:
  *         description: Server-Sent Events stream emitting order_update events
  *
+ * /api/v1/orders/retry-summary:
+ *   get:
+ *     summary: Fetch non-sensitive retry order summary (items, quantities, pricing, status) for failed/cancelled checkout links without requiring login
+ *     tags: [Orders]
+ *     parameters:
+ *       - in: query
+ *         name: orderId
+ *         required: true
+ *         schema: { type: string }
+ *       - in: query
+ *         name: retryToken
+ *         schema: { type: string }
+ *       - in: query
+ *         name: guestToken
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: Retry order summary (non-PII)
+ *       403:
+ *         description: Valid retry link or sign-in required
  * /api/v1/orders/client-error:
  *   post:
  *     summary: Record a sanitized customer-side checkout or payment redirect error for Admin diagnostics
@@ -607,6 +627,11 @@ export async function orderRouter(req: NextRequest, routePath: string[]): Promis
   if (method === "POST" && pathLen === 1 && (routePath[0] === "verify" || routePath[0] === "verify-payment")) {
     await checkPaymentSyncRateLimit(resolveRateLimitKey(req, ip));
     return await OrderController.verify(req);
+  }
+
+  if (method === "GET" && pathLen === 1 && routePath[0] === "retry-summary") {
+    await checkPaymentSyncRateLimit(resolveRateLimitKey(req, ip));
+    return await OrderController.retrySummary(req);
   }
 
   if (method === "POST" && pathLen === 1 && routePath[0] === "client-error") {

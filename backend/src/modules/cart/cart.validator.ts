@@ -81,4 +81,24 @@ export class CartValidator {
     const data = syncCartSchema.parse(body);
     return { userId, data };
   }
+
+  /**
+   * Validates query parameters for signed abandoned-cart recovery lookup.
+   * Allows fresh WhatsApp/email WebViews to display saved cart items without forced login.
+   */
+  static validateRecoverySummary(req: NextRequest) {
+    const { z } = require("zod");
+    const rawCartId = req.nextUrl?.searchParams?.get("cartId") || "";
+    const rawCartToken =
+      req.nextUrl?.searchParams?.get("cartToken") ||
+      req.headers.get("x-cart-recovery-token") ||
+      "";
+    const parsed = z
+      .object({
+        cartId: z.string().trim().min(1, "Cart ID is required").max(100),
+        cartToken: z.string().trim().min(1, "Cart recovery token is required").max(300),
+      })
+      .parse({ cartId: rawCartId, cartToken: rawCartToken });
+    return parsed;
+  }
 }

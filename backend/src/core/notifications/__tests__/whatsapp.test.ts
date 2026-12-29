@@ -335,12 +335,39 @@ describe("WhatsApp Template Notification Service", () => {
 
     expect(res).toEqual({ sent: true, provider: "aisensy" });
     const parsedBody = JSON.parse(fetchMock.mock.calls[0][1].body);
-    expect(parsedBody.templateParams).toEqual([
-      "Rohan",
-      "4999",
-      "OD-S4R-FAIL1",
-      "https://www.store4riders.com/checkout?failed=true&orderId=OD-S4R-FAIL1",
-    ]);
+    expect(parsedBody.templateParams[0]).toBe("Rohan");
+    expect(parsedBody.templateParams[1]).toBe("4999");
+    expect(parsedBody.templateParams[2]).toBe("OD-S4R-FAIL1");
+    const retryUrl = new URL(parsedBody.templateParams[3]);
+    expect(retryUrl.origin + retryUrl.pathname).toBe("https://www.store4riders.com/checkout");
+    expect(retryUrl.searchParams.get("failed")).toBe("true");
+    expect(retryUrl.searchParams.get("orderId")).toBe("OD-S4R-FAIL1");
+    expect(retryUrl.searchParams.get("retryToken")).toMatch(/^\d+\.[a-f0-9]{64}$/);
+  });
+
+  it("sends abandoned_cart_reminder with signed cart recovery URL when cart _id and userId exist", async () => {
+    process.env.WHATSAPP_PROVIDER = "aisensy";
+    process.env.WHATSAPP_AISENSY_API_KEY = "aisensy-live-key";
+    process.env.WHATSAPP_TEMPLATE_ABANDONED_CART = "abandoned_cart_reminder";
+    process.env.FRONTEND_URL = "https://www.store4riders.com/";
+
+    fetchMock.mockResolvedValue({ ok: true, status: 200 });
+
+    const res = await sendAbandonedCartWhatsApp(
+      {
+        _id: "cart_rec_123",
+        userId: "user_rec_456",
+        items: [{ productId: "p1", quantity: 1, product: { name: "Riding Gloves" } }],
+      },
+      { firstName: "Vikram", phone: "9876543210" }
+    );
+
+    expect(res).toEqual({ sent: true, provider: "aisensy" });
+    const parsedBody = JSON.parse(fetchMock.mock.calls[0][1].body);
+    const cartUrl = new URL(parsedBody.templateParams[2]);
+    expect(cartUrl.origin + cartUrl.pathname).toBe("https://www.store4riders.com/cart");
+    expect(cartUrl.searchParams.get("cartId")).toBe("cart_rec_123");
+    expect(cartUrl.searchParams.get("cartToken")).toMatch(/^\d+\.[a-f0-9]{64}$/);
   });
 
   it("sends abandoned_cart_reminder with customer first name, cart URL, and Color/Size/Qty from cart items", async () => {

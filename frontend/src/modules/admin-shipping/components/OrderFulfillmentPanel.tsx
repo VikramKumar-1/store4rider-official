@@ -24,6 +24,8 @@ import { formatISTDayMonthTime } from "@/core/utils/istDate";
 import { toast } from "sonner";
 import {
   formatPrice,
+  formatOrderStreetAddress,
+  formatIndianStateName,
   estimateOrderPackageDimensions,
   calculateVolumetricWeight,
   calculateChargeableWeight,
@@ -521,11 +523,19 @@ export const OrderFulfillmentPanel: React.FC<OrderFulfillmentPanelProps> = ({ or
                         <button
                           type="button"
                           onClick={() => {
+                            const streetLine = formatOrderStreetAddress(order.shippingAddress);
+                            const displayState = formatIndianStateName(order.shippingAddress?.state);
+                            const cityState = [order.shippingAddress?.city, displayState]
+                              .map((part) => String(part || "").trim())
+                              .filter(Boolean)
+                              .join(", ");
+                            const pin = String(order.shippingAddress?.pincode || "").trim();
+                            const cityStatePin = cityState && pin ? `${cityState} - ${pin}` : cityState || pin;
                             const fullAddr = [
                               order.shippingAddress?.fullName,
                               order.shippingAddress?.phone ? `Phone: ${order.shippingAddress.phone}` : null,
-                              [order.shippingAddress?.addressLine1, order.shippingAddress?.addressLine2 || order.shippingAddress?.street].filter(Boolean).join(", "),
-                              `${order.shippingAddress?.city}, ${order.shippingAddress?.state} - ${order.shippingAddress?.pincode}`,
+                              streetLine,
+                              cityStatePin,
                               order.shippingAddress?.country || "India"
                             ].filter(Boolean).join("\n");
                             navigator.clipboard.writeText(fullAddr);
@@ -542,14 +552,22 @@ export const OrderFulfillmentPanel: React.FC<OrderFulfillmentPanelProps> = ({ or
                     <span className="font-bold text-slate-900 block mt-0.5">
                       {order.shippingAddress?.fullName}
                     </span>
-                    {(order.shippingAddress?.addressLine1 || order.shippingAddress?.street) && (
+                    {formatOrderStreetAddress(order.shippingAddress) && (
                       <span className="text-slate-700 block mt-0.5 font-medium leading-relaxed">
-                        {[order.shippingAddress?.addressLine1, order.shippingAddress?.addressLine2 || order.shippingAddress?.street].filter(Boolean).join(", ")}
+                        {formatOrderStreetAddress(order.shippingAddress)}
                       </span>
                     )}
                     <span className="text-slate-500 flex items-center gap-1 mt-0.5 font-medium">
                       <MapPinIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      {order.shippingAddress?.city}, {order.shippingAddress?.state} ({order.shippingAddress?.pincode})
+                      {[
+                        [order.shippingAddress?.city, formatIndianStateName(order.shippingAddress?.state)]
+                          .map((part) => String(part || "").trim())
+                          .filter(Boolean)
+                          .join(", "),
+                        order.shippingAddress?.pincode ? `(${String(order.shippingAddress.pincode).trim()})` : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
                     </span>
 
                     {/* Recipient Phone with inline editor so test/dummy numbers can be fixed */}

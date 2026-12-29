@@ -39,6 +39,7 @@ import {
 import { toast } from "sonner";
 import Link from "next/link";
 import { AdminProductThumbnail } from "./AdminProductThumbnail";
+import { OrdersPaginationJump } from "@/modules/admin-orders/components/OrdersPaginationJump";
 
 const ATTRIBUTE_SETS = [
   "All Attribute Sets",
@@ -54,6 +55,58 @@ const ATTRIBUTE_SETS = [
   "Accessories",
   "Default",
 ];
+
+const ADMIN_PRODUCTS_FILTER_STORAGE_KEY = "admin_products_filters_v1";
+const ALLOWED_PAGE_LIMITS = new Set([10, 20, 50, 100]);
+
+interface AppliedAdminProductFilters {
+  category?: string;
+  sku?: string;
+  attributeSet?: string;
+  status?: string;
+  stock?: string;
+  productType?: string;
+  priceFrom?: number;
+  priceTo?: number;
+}
+
+interface PersistedAdminProductsFilters {
+  page: number;
+  limit: number;
+  search: string;
+  isFilterOpen: boolean;
+  filterCategory: string;
+  filterSku: string;
+  filterAttributeSet: string;
+  filterStatus: string;
+  filterStock: string;
+  filterType: string;
+  filterPriceFrom: string;
+  filterPriceTo: string;
+  appliedFilters: AppliedAdminProductFilters;
+}
+
+function readSavedAdminProductsFilters(): Partial<PersistedAdminProductsFilters> | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(ADMIN_PRODUCTS_FILTER_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    return parsed as Partial<PersistedAdminProductsFilters>;
+  } catch {
+    return null;
+  }
+}
+
+function writeSavedAdminProductsFilters(state: PersistedAdminProductsFilters): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(ADMIN_PRODUCTS_FILTER_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
 
 export function AdminProducts() {
   const searchParams = useSearchParams();
@@ -148,22 +201,93 @@ export function AdminProducts() {
   }, [categoryTree]);
 
   // Applied Filters
-  const [appliedFilters, setAppliedFilters] = useState<{
-    category?: string;
-    sku?: string;
-    attributeSet?: string;
-    status?: string;
-    stock?: string;
-    productType?: string;
-    priceFrom?: number;
-    priceTo?: number;
-  }>({
+  const [appliedFilters, setAppliedFilters] = useState<AppliedAdminProductFilters>({
     category: categoryParam || undefined,
     stock: stockParam && stockParam !== "all" ? stockParam : undefined,
   });
+  const [filtersHydrated, setFiltersHydrated] = useState(false);
 
-  // Sync category and stock params if URL changes
+  // Restore saved filters on mount (so opening/closing a product never resets active filters),
+  // while allowing explicit URL params (?category=... / ?stock=...) to override matching fields.
   useEffect(() => {
+    if (!filtersHydrated) {
+      const saved = readSavedAdminProductsFilters();
+      if (saved) {
+        const savedApplied =
+          saved.appliedFilters && typeof saved.appliedFilters === "object"
+            ? { ...saved.appliedFilters }
+            : {};
+
+        if (typeof saved.page === "number" && Number.isFinite(saved.page) && saved.page >= 1) {
+          setPage(Math.floor(saved.page));
+        }
+        if (typeof saved.limit === "number" && ALLOWED_PAGE_LIMITS.has(saved.limit)) {
+          setLimit(saved.limit);
+        }
+        if (typeof saved.search === "string") setSearch(saved.search);
+        if (typeof saved.isFilterOpen === "boolean") setIsFilterOpen(saved.isFilterOpen);
+        if (typeof saved.filterCategory === "string") setFilterCategory(saved.filterCategory);
+        if (typeof saved.filterSku === "string") setFilterSku(saved.filterSku);
+        if (typeof saved.filterAttributeSet === "string") {
+          setFilterAttributeSet(saved.filterAttributeSet);
+        }
+        if (typeof saved.filterStatus === "string") setFilterStatus(saved.filterStatus);
+        if (typeof saved.filterStock === "string") setFilterStock(saved.filterStock);
+        if (typeof saved.filterType === "string") setFilterType(saved.filterType);
+        if (typeof saved.filterPriceFrom === "string") setFilterPriceFrom(saved.filterPriceFrom);
+        if (typeof saved.filterPriceTo === "string") setFilterPriceTo(saved.filterPriceTo);
+
+        const nextApplied: AppliedAdminProductFilters = {
+          category: typeof savedApplied.category === "string" && savedApplied.category ? savedApplied.category : undefined,
+          sku: typeof savedApplied.sku === "string" && savedApplied.sku ? savedApplied.sku : undefined,
+          attributeSet:
+            typeof savedApplied.attributeSet === "string" && savedApplied.attributeSet
+              ? savedApplied.attributeSet
+              : undefined,
+          status: typeof savedApplied.status === "string" && savedApplied.status ? savedApplied.status : undefined,
+          stock: typeof savedApplied.stock === "string" && savedApplied.stock ? savedApplied.stock : undefined,
+          productType:
+            typeof savedApplied.productType === "string" && savedApplied.productType
+              ? savedApplied.productType
+              : undefined,
+          priceFrom:
+            typeof savedApplied.priceFrom === "number" && Number.isFinite(savedApplied.priceFrom)
+              ? savedApplied.priceFrom
+              : undefined,
+          priceTo:
+            typeof savedApplied.priceTo === "number" && Number.isFinite(savedApplied.priceTo)
+              ? savedApplied.priceTo
+              : undefined,
+        };
+
+        if (categoryParam || stockParam) {
+          if (categoryParam) {
+            setFilterCategory(categoryParam);
+            nextApplied.category = categoryParam;
+          }
+          if (stockParam) {
+            setFilterStock(stockParam);
+            if (stockParam !== "all") nextApplied.stock = stockParam;
+          }
+          setPage(1);
+        }
+
+        setAppliedFilters(nextApplied);
+      } else if (categoryParam || stockParam) {
+        if (categoryParam) setFilterCategory(categoryParam);
+        if (stockParam) setFilterStock(stockParam);
+        setAppliedFilters((prev) => ({
+          ...prev,
+          ...(categoryParam ? { category: categoryParam } : {}),
+          ...(stockParam && stockParam !== "all" ? { stock: stockParam } : {}),
+        }));
+        setPage(1);
+      }
+
+      setFiltersHydrated(true);
+      return;
+    }
+
     if (categoryParam || stockParam) {
       if (categoryParam) setFilterCategory(categoryParam);
       if (stockParam) setFilterStock(stockParam);
@@ -174,7 +298,42 @@ export function AdminProducts() {
       }));
       setPage(1);
     }
-  }, [categoryParam, stockParam]);
+  }, [categoryParam, stockParam, filtersHydrated]);
+
+  // Persist current filters in sessionStorage until manually reset
+  useEffect(() => {
+    if (!filtersHydrated) return;
+    writeSavedAdminProductsFilters({
+      page,
+      limit,
+      search,
+      isFilterOpen,
+      filterCategory,
+      filterSku,
+      filterAttributeSet,
+      filterStatus,
+      filterStock,
+      filterType,
+      filterPriceFrom,
+      filterPriceTo,
+      appliedFilters,
+    });
+  }, [
+    filtersHydrated,
+    page,
+    limit,
+    search,
+    isFilterOpen,
+    filterCategory,
+    filterSku,
+    filterAttributeSet,
+    filterStatus,
+    filterStock,
+    filterType,
+    filterPriceFrom,
+    filterPriceTo,
+    appliedFilters,
+  ]);
 
   const { data, isLoading, isFetching } = useAdminProducts({
     page,
@@ -761,20 +920,13 @@ export function AdminProducts() {
               >
                 Previous
               </Button>
-              <div className="flex items-center gap-1 font-medium">
-                <input
-                  type="number"
-                  min={1}
-                  max={data.totalPages ?? 1}
-                  value={page}
-                  onChange={(e) => {
-                    const val = Number(e.target.value);
-                    if (val >= 1 && val <= (data.totalPages ?? 1)) setPage(val);
-                  }}
-                  className="w-10 px-1 py-1 text-center border border-slate-300 rounded text-xs font-semibold"
-                />
-                <span className="text-slate-400">/ {data.totalPages}</span>
-              </div>
+              <OrdersPaginationJump
+                page={page}
+                totalPages={data.totalPages ?? 1}
+                disabled={isFetching}
+                onPageChange={setPage}
+                tone="slate"
+              />
               <Button
                 variant="outline"
                 disabled={page === data.totalPages}

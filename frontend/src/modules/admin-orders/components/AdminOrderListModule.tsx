@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { formatPrice } from "@store4riders/shared-utils";
+import { formatPrice, formatOrderStreetAddress, formatFullOrderAddress, formatIndianStateName } from "@store4riders/shared-utils";
 import { useAdminOrders, useAdminOrderCounts, exportAdminSalesCsv, useImportSnapmintOrders } from "@/core/hooks/useAdminOrders";
 import { format } from "date-fns";
 import { formatISTDate, formatISTTime } from "@/core/utils/istDate";
@@ -21,6 +21,7 @@ import {
 } from "@heroicons/react/24/outline";
 import { toast } from "sonner";
 import { OrdersNavTabs } from "./OrdersNavTabs";
+import { OrdersPaginationJump } from "./OrdersPaginationJump";
 import { OrderQuickViewModal } from "./OrderQuickViewModal";
 
 export const AdminOrderListModule = () => {
@@ -489,20 +490,37 @@ export const AdminOrderListModule = () => {
                       </td>
                       <td className="px-4 py-3.5 whitespace-nowrap">
                         <div className="font-bold text-neutral-900 truncate">{order.shippingAddress?.fullName}</div>
-                        {(order.shippingAddress?.addressLine1 || order.shippingAddress?.street) && (
-                          <div 
-                            className="text-xs text-neutral-700 truncate font-medium max-w-[200px]"
-                            title={[order.shippingAddress?.addressLine1 || order.shippingAddress?.street, order.shippingAddress?.addressLine2, order.shippingAddress?.city, order.shippingAddress?.state, order.shippingAddress?.pincode].filter(Boolean).join(", ")}
-                          >
-                            {[order.shippingAddress?.addressLine1 || order.shippingAddress?.street, order.shippingAddress?.addressLine2].filter(Boolean).join(", ")}
-                          </div>
-                        )}
-                        <div 
-                          className="text-xs text-neutral-500 truncate max-w-[200px]"
-                          title={[order.shippingAddress?.addressLine1 || order.shippingAddress?.street, order.shippingAddress?.addressLine2, order.shippingAddress?.city, order.shippingAddress?.state, order.shippingAddress?.pincode].filter(Boolean).join(", ")}
-                        >
-                          {order.shippingAddress?.city}, {order.shippingAddress?.state} {order.shippingAddress?.pincode ? `(${order.shippingAddress.pincode})` : ""}
-                        </div>
+                        {(() => {
+                          const streetLine = formatOrderStreetAddress(order.shippingAddress);
+                          const displayState = formatIndianStateName(order.shippingAddress?.state);
+                          const tooltipText = formatFullOrderAddress(order.shippingAddress);
+                          return (
+                            <>
+                              {streetLine && (
+                                <div 
+                                  className="text-xs text-neutral-700 truncate font-medium max-w-[200px]"
+                                  title={tooltipText}
+                                >
+                                  {streetLine}
+                                </div>
+                              )}
+                              <div 
+                                className="text-xs text-neutral-500 truncate max-w-[200px]"
+                                title={tooltipText}
+                              >
+                                {[
+                                  [order.shippingAddress?.city, displayState]
+                                    .map((part) => String(part || "").trim())
+                                    .filter(Boolean)
+                                    .join(", "),
+                                  order.shippingAddress?.pincode ? `(${String(order.shippingAddress.pincode).trim()})` : "",
+                                ]
+                                  .filter(Boolean)
+                                  .join(" ")}
+                              </div>
+                            </>
+                          );
+                        })()}
                         {customerPhone && (
                           <div className="flex items-center gap-2 mt-0.5">
                             <span className="text-[11px] text-neutral-500 font-mono">{customerPhone}</span>
@@ -657,9 +675,12 @@ export const AdminOrderListModule = () => {
             >
               Previous
             </button>
-            <span className="text-neutral-700 font-bold px-2">
-              Page {page} of {totalPages}
-            </span>
+            <OrdersPaginationJump
+              page={page}
+              totalPages={totalPages}
+              disabled={isFetching}
+              onPageChange={setPage}
+            />
             <button
               type="button"
               disabled={page >= totalPages || isFetching}

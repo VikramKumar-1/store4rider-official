@@ -47,6 +47,94 @@ export interface SyncPaymentStatusResponse {
   orderSummary?: SyncPaymentOrderSummary;
 }
 
+export interface RetryOrderSummary {
+  orderNumber: string;
+  status: string;
+  failureReason?: string;
+  paymentMethod?: string;
+  createdAt?: string;
+  items: Array<{
+    productId: string;
+    variantId?: string;
+    sku?: string;
+    name: string;
+    quantity: number;
+    unitPrice: number;
+    liveUnitPrice?: number;
+    priceChanged?: boolean;
+    inStock?: boolean;
+    availableStock?: number | null;
+    selectedColor?: string;
+    selectedSize?: string;
+    image?: string;
+    slug?: string;
+  }>;
+  pricing: {
+    subtotal: number;
+    discount: number;
+    couponCode?: string;
+    couponDiscount?: number;
+    tax: number;
+    taxRate: number;
+    shipping: number;
+    codHandlingFee?: number;
+    total: number;
+  };
+}
+
+export interface RecoveryCartSummary {
+  items: Array<{
+    productId: string;
+    variantId?: string;
+    sku?: string;
+    name: string;
+    quantity: number;
+    unitPrice: number;
+    originalPrice?: number;
+    image?: string;
+    slug?: string;
+    selectedColor?: string;
+    selectedSize?: string;
+    inStock: boolean;
+    availableStock: number | null;
+  }>;
+  subtotal: number;
+}
+
+/**
+ * Fetches a privacy-safe (non-PII) abandoned cart recovery summary so WhatsApp/email
+ * /cart links opened in fresh WebViews immediately show saved items & live pricing without forced login.
+ */
+export async function fetchRecoveryCartSummary(
+  cartId: string,
+  cartToken: string
+): Promise<RecoveryCartSummary | null> {
+  const res = await apiClient.get("/cart/recovery", {
+    params: { cartId, cartToken },
+    timeout: 12000,
+  });
+  return res.data?.data ?? null;
+}
+
+/**
+ * Fetches a privacy-safe (non-PII) retry order summary so failed/cancelled payment links
+ * opened in fresh browsers (e.g. WhatsApp/Email WebView) show real items & total without forcing login.
+ */
+export async function fetchRetryOrderSummary(
+  orderId: string,
+  retryToken?: string,
+  guestToken?: string
+): Promise<RetryOrderSummary | null> {
+  const params: Record<string, string> = { orderId };
+  if (retryToken) params.retryToken = retryToken;
+  if (guestToken) params.guestToken = guestToken;
+  const res = await apiClient.get("/orders/retry-summary", {
+    params,
+    timeout: 12000,
+  });
+  return res.data?.data ?? null;
+}
+
 /**
  * Reconciles live payment status with the backend/gateway using an order number, ID, or gateway txnid.
  */

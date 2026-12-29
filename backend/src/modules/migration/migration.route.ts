@@ -48,6 +48,11 @@ import { extractUserFromAuth } from "../../core/middlewares/auth";
  *                 type: string
  *               fileName:
  *                 type: string
+ *               approvedCategorySlugs:
+ *                 type: array
+ *                 items:
+ *                   type: string
+ *                 description: Optional list of new category slugs explicitly approved by the admin for creation
  *     responses:
  *       202:
  *         description: Migration job started in background
@@ -78,6 +83,11 @@ import { extractUserFromAuth } from "../../core/middlewares/auth";
  *                 type: string
  *               fileName:
  *                 type: string
+ *               approvedCategorySlugs:
+ *                 type: array
+ *                 items:
+ *                   type: string
+ *                 description: Optional list of new category slugs explicitly approved by the admin for creation
  *     responses:
  *       200:
  *         description: Dry-run CSV validation report and change preview generated successfully (multipart upload)
@@ -102,6 +112,9 @@ import { extractUserFromAuth } from "../../core/middlewares/auth";
  *               file:
  *                 type: string
  *                 format: binary
+ *               approvedCategorySlugs:
+ *                 type: string
+ *                 description: Optional JSON-encoded array of new category slugs explicitly approved by the admin
  *     responses:
  *       202:
  *         description: Migration started in background

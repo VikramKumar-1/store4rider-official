@@ -168,4 +168,43 @@ describe("MigrationService async CSV preview", () => {
       MigrationService.startCsvPreview({ s3Key: "migrations/1-bad.xlsx", fileName: "bad.xlsx" })
     ).rejects.toThrow("Only CSV files are allowed");
   });
+
+  it("builds structured newCategoryCandidates with parentSlug, unique SKU productCount, and deleted ancestor parity", async () => {
+    const { buildCsvMigrationPreview } = await import("../../../core/utils/csvMigrationHelper");
+    const report = buildCsvMigrationPreview({
+      allRows: [
+        { sku: "S1", name: "Item 1", price: "1000", categories: "Default Category/Motorcycle Helmets/New Sub/New Leaf" },
+        { sku: "S2", name: "Item 2", price: "1200", categories: "Default Category/Motorcycle Helmets/New Sub" },
+        { sku: "S3", name: "Item 3", price: "1500", categories: "Default Category/Deleted Parent/Should Not Show" },
+        { sku: "S4", name: "Item 4", price: "1800", categories: "Default Category/Bike Spares" },
+      ],
+      headers: ["sku", "name", "price", "categories"],
+      existingRoots: [],
+      existingVariantParents: [],
+      existingCategories: [
+        { slug: "motorcycle-helmets", name: "Motorcycle Helmets", isDeleted: false },
+        { slug: "bike-spares", name: "Spares & Parts", isDeleted: false },
+        { slug: "deleted-parent", name: "Deleted Parent", isDeleted: true },
+      ],
+      formatImageUrl: (u) => u,
+    });
+
+    expect(report.newCategoryCandidates).toEqual([
+      {
+        slug: "new-sub",
+        name: "New Sub",
+        parentSlug: "motorcycle-helmets",
+        productCount: 2,
+        path: "Motorcycle Helmets > New Sub",
+      },
+      {
+        slug: "new-leaf",
+        name: "New Leaf",
+        parentSlug: "new-sub",
+        productCount: 1,
+        path: "Motorcycle Helmets > New Sub > New Leaf",
+      },
+    ]);
+    expect(report.newCategoriesToCreate).toEqual(["New Sub (/new-sub)", "New Leaf (/new-leaf)"]);
+  });
 });
