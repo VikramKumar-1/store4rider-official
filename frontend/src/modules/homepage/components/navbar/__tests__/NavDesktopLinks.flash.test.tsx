@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 import { NavDesktopLinks } from "../NavDesktopLinks";
 import { DEFAULT_NAV_ITEMS } from "../nav.constants";
 import { resolveStorefrontNavItems } from "../navOverlay.utils";
@@ -66,7 +66,7 @@ describe("NavDesktopLinks — No 1-Second Hidden Item Flash During DB Sync", () 
     );
 
     expect(screen.queryAllByTestId("nav-submenu-skeleton")).toHaveLength(0);
-    expect(screen.getByText("Full Face Helmets")).toBeDefined();
+    expect(screen.getAllByText("Full Face Helmets").length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText("Helmet Cleaners")).toBeNull();
   });
 
@@ -230,5 +230,42 @@ describe("NavDesktopLinks — No 1-Second Hidden Item Flash During DB Sync", () 
     expect(firstLink?.className).not.toContain("transition-all");
     const megaCard = container.querySelector(".animate-mega-menu");
     expect(megaCard?.className).toContain("rounded-[20px]");
+  });
+
+  it("keeps nested Shop by Budget collapsed by default and opens compactly below Full Face Helmets on hover/click", () => {
+    const items = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, [], []);
+
+    render(
+      <NavDesktopLinks
+        items={items}
+        isLight={true}
+        hoveredNavId="helmets"
+        hoveredMenuId="helmets"
+        isCategoriesSyncing={false}
+        isBrandsSyncing={false}
+        onNavEnter={vi.fn()}
+        onNavLeave={vi.fn()}
+      />
+    );
+
+    // Closed by default when Helmets dropdown opens
+    expect(screen.queryByTestId("nav-nested-submenu-panel")).toBeNull();
+    expect(screen.queryByText("Shop by Budget")).toBeNull();
+
+    // Hovering Full Face Helmets expands Shop by Budget compactly underneath it
+    const fullFaceLink = screen.getByText("Full Face Helmets");
+    fireEvent.mouseEnter(fullFaceLink.closest("li")!);
+
+    const panel = screen.getByTestId("nav-nested-submenu-panel");
+    expect(panel).toBeDefined();
+    expect(screen.getByText("Shop by Budget")).toBeDefined();
+    expect(screen.getByText("Best helmets under Rs.5000")).toBeDefined();
+    expect(screen.getByText("Helmets Between Rs.5000-6000")).toBeDefined();
+    expect(screen.getByText("Helmets Between Rs.6000-10000")).toBeDefined();
+    expect(screen.getByText("Premium Full Face Helmets")).toBeDefined();
+
+    // Leaving Full Face Helmets closes it again
+    fireEvent.mouseLeave(fullFaceLink.closest("li")!);
+    expect(screen.queryByTestId("nav-nested-submenu-panel")).toBeNull();
   });
 });

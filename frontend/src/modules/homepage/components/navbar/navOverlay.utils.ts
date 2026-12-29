@@ -1,5 +1,5 @@
-import { IBrand, INavbarConfig, INavbarSlotConfig } from "@store4riders/shared-types";
-import { NavItem } from "../../types/homepage.types";
+import { IBrand, INavbarConfig, INavbarGroupConfig, INavbarNestedGroupConfig, INavbarSlotConfig } from "@store4riders/shared-types";
+import { NavItem, NavMenuGroup, NavMenuSubGroup } from "../../types/homepage.types";
 import {
   CORE_PRODUCT_PARENTS,
   areCategorySlugsEquivalent,
@@ -499,6 +499,107 @@ export function resolveStorefrontNavItems(
     return cleanTopBase ? `/${cleanTopBase}/${cleanCatSlug}` : `/${cleanCatSlug}`;
   };
 
+  const resolveConfiguredSubGroups = (
+    rawSubGroups?: INavbarNestedGroupConfig[]
+  ): NavMenuSubGroup[] | undefined => {
+    if (!Array.isArray(rawSubGroups) || rawSubGroups.length === 0) return undefined;
+    const resolved = rawSubGroups
+      .map((ng, ngIdx) => ({
+        ng,
+        ngIdx,
+        order: getFiniteSortOrder(ng?.sortOrder, ngIdx + 1),
+      }))
+      .filter(({ ng }) => ng && ng.isVisible !== false)
+      .sort((a, b) => a.order - b.order || a.ngIdx - b.ngIdx)
+      .map(({ ng }) => {
+        const cleanGroupHref =
+          ng.groupHref && isSafeInternalHref(ng.groupHref)
+            ? ng.groupHref.trim()
+            : undefined;
+        const itemsRaw = Array.isArray(ng.items) ? ng.items : [];
+        const visibleItems = itemsRaw
+          .map((sub, sIdx) => ({
+            sub,
+            sIdx,
+            order: getFiniteSortOrder(sub?.sortOrder, sIdx + 1),
+          }))
+          .filter(({ sub }) => {
+            if (!sub || sub.isVisible === false) return false;
+            const subLabel = String(sub.label || "").trim();
+            const subHref = String(sub.href || "").trim();
+            if (!subLabel || !isSafeInternalHref(subHref)) return false;
+            if (isCategorySoftDeleted(sub.categorySlug, undefined, subHref)) return false;
+            return true;
+          })
+          .sort((a, b) => a.order - b.order || a.sIdx - b.sIdx)
+          .map(({ sub }) => ({
+            label: String(sub.label).trim(),
+            href: String(sub.href).trim(),
+            badge: sub.badge?.trim() || undefined,
+            badgeColor: sub.badgeColor?.trim() || undefined,
+          }));
+
+        return {
+          group: String(ng.group || "").trim(),
+          groupHref: cleanGroupHref,
+          items: visibleItems,
+        };
+      })
+      .filter((ng) => ng.items.length > 0);
+
+    return resolved.length > 0 ? resolved : undefined;
+  };
+
+  const resolveConfiguredMegaMenuGroups = (
+    rawGroups?: INavbarGroupConfig[]
+  ): NavMenuGroup[] => {
+    const groupsRaw = Array.isArray(rawGroups) ? rawGroups : [];
+    return groupsRaw
+      .map((grp, gIdx) => ({
+        grp,
+        gIdx,
+        order: getFiniteSortOrder(grp?.sortOrder, gIdx + 1),
+      }))
+      .filter(({ grp }) => grp && grp.isVisible !== false)
+      .sort((a, b) => a.order - b.order || a.gIdx - b.gIdx)
+      .map(({ grp }) => {
+        const cleanGroupHref =
+          grp.groupHref && isSafeInternalHref(grp.groupHref)
+            ? grp.groupHref.trim()
+            : undefined;
+        const itemsRaw = Array.isArray(grp.items) ? grp.items : [];
+        const visibleSubItems = itemsRaw
+          .map((sub, sIdx) => ({
+            sub,
+            sIdx,
+            order: getFiniteSortOrder(sub?.sortOrder, sIdx + 1),
+          }))
+          .filter(({ sub }) => {
+            if (!sub || sub.isVisible === false) return false;
+            const subLabel = String(sub.label || "").trim();
+            const subHref = String(sub.href || "").trim();
+            if (!subLabel || !isSafeInternalHref(subHref)) return false;
+            if (isCategorySoftDeleted(sub.categorySlug, undefined, subHref)) return false;
+            return true;
+          })
+          .sort((a, b) => a.order - b.order || a.sIdx - b.sIdx)
+          .map(({ sub }) => ({
+            label: String(sub.label).trim(),
+            href: String(sub.href).trim(),
+            badge: sub.badge?.trim() || undefined,
+            badgeColor: sub.badgeColor?.trim() || undefined,
+            subGroups: resolveConfiguredSubGroups(sub.subGroups),
+          }));
+
+        return {
+          group: String(grp.group || "").trim(),
+          groupHref: cleanGroupHref,
+          items: visibleSubItems,
+        };
+      })
+      .filter((grp) => grp.items.length > 0);
+  };
+
   const resolvedBaseItems = baseItems
     .map((item, origIdx) => ({ item, origIdx }))
     .filter(({ item }) => {
@@ -513,12 +614,36 @@ export function resolveStorefrontNavItems(
       );
     })
     .map(({ item, origIdx }) => {
+      const slotCfg = slotConfigMap.get(item.id.toLowerCase());
+      if (
+        slotCfg &&
+        Array.isArray(slotCfg.megaMenuGroups) &&
+        slotCfg.megaMenuGroups.length > 0
+      ) {
+        const overriddenGroups = resolveConfiguredMegaMenuGroups(slotCfg.megaMenuGroups);
+        return {
+          item: {
+            ...item,
+            hasDropdown: overriddenGroups.length > 0 || Boolean(item.megaMenuFeatured),
+            hasCustomSubmenu: true,
+            megaMenuItems: overriddenGroups.length > 0 ? overriddenGroups : undefined,
+          },
+          origIdx,
+        };
+      }
+
       if (!item.megaMenuItems) return { item, origIdx };
 
       const isBrandNav = isBrandNavItem(item);
       const existingItemSlugsInMenu = item.megaMenuItems.flatMap((g) => [
         ...(g.groupHref ? [extractLeafSlug(g.groupHref)] : []),
-        ...g.items.map((sub) => extractLeafSlug(sub.href)),
+        ...g.items.flatMap((sub) => [
+          extractLeafSlug(sub.href),
+          ...(sub.subGroups || []).flatMap((ng) => [
+            ...(ng.groupHref ? [extractLeafSlug(ng.groupHref)] : []),
+            ...ng.items.map((leafItem) => extractLeafSlug(leafItem.href)),
+          ]),
+        ]),
       ]);
 
       const updatedMegaMenuItems = item.megaMenuItems
@@ -531,7 +656,8 @@ export function resolveStorefrontNavItems(
       const currentGroupLower = (group.group || "").toLowerCase().trim();
       const sectionCustomCategories = customBySection.get(groupKey) || [];
 
-      let visibleItems = group.items.filter((subItem) => {
+      let visibleItems = group.items
+        .filter((subItem) => {
         const leaf = extractLeafSlug(subItem.href);
         if (hiddenSlugs.has(leaf)) return false;
 
@@ -560,7 +686,49 @@ export function resolveStorefrontNavItems(
         }
 
         return true;
-      });
+      })
+        .map((subItem) => {
+          if (!subItem.subGroups?.length) return subItem;
+          const filteredSubGroups = subItem.subGroups
+            .filter((ng) => {
+              const ngLeaf = extractLeafSlug(ng.groupHref);
+              return !ngLeaf || !hiddenSlugs.has(ngLeaf);
+            })
+            .map((ng) => ({
+              ...ng,
+              items: ng.items
+                .filter((leafItem) => {
+                  const leafSlug = extractLeafSlug(leafItem.href);
+                  return !leafSlug || !hiddenSlugs.has(leafSlug);
+                })
+                .map((leafItem) => {
+                  if (flatDbCategories.length === 0) return leafItem;
+                  const leafSlug = extractLeafSlug(leafItem.href);
+                  const matchedCat = flatDbCategories.find((c) => {
+                    const cSlug = String(c?.slug || "").trim().toLowerCase();
+                    return cSlug && (cSlug === leafSlug || areCategorySlugsEquivalent(cSlug, leafSlug));
+                  });
+                  if (!matchedCat) return leafItem;
+                  const canonicalHref = getCanonicalHrefForMenuCategory(
+                    matchedCat,
+                    item.href,
+                    String(matchedCat.slug || leafSlug)
+                  );
+                  return {
+                    ...leafItem,
+                    href: canonicalHref || leafItem.href,
+                    label: matchedCat.menuLabel || leafItem.label,
+                    badge: matchedCat.badge || leafItem.badge,
+                    badgeColor: matchedCat.badgeColor || leafItem.badgeColor,
+                  };
+                }),
+            }))
+            .filter((ng) => ng.items.length > 0);
+          return {
+            ...subItem,
+            subGroups: filteredSubGroups.length > 0 ? filteredSubGroups : undefined,
+          };
+        });
 
       if (isBrandNav && Array.isArray(dbBrands)) {
         visibleItems = visibleItems.map((subItem) => {
@@ -756,50 +924,7 @@ export function resolveStorefrontNavItems(
 
     seenCustomIds.add(cleanId);
 
-    const groupsRaw = Array.isArray(slot.megaMenuGroups) ? slot.megaMenuGroups : [];
-    const megaMenuItems = groupsRaw
-      .map((grp, gIdx) => ({
-        grp,
-        gIdx,
-        order: getFiniteSortOrder(grp?.sortOrder, gIdx + 1),
-      }))
-      .filter(({ grp }) => grp && grp.isVisible !== false)
-      .sort((a, b) => a.order - b.order || a.gIdx - b.gIdx)
-      .map(({ grp }) => {
-        const cleanGroupHref =
-          grp.groupHref && isSafeInternalHref(grp.groupHref)
-            ? grp.groupHref.trim()
-            : undefined;
-        const itemsRaw = Array.isArray(grp.items) ? grp.items : [];
-        const visibleSubItems = itemsRaw
-          .map((sub, sIdx) => ({
-            sub,
-            sIdx,
-            order: getFiniteSortOrder(sub?.sortOrder, sIdx + 1),
-          }))
-          .filter(({ sub }) => {
-            if (!sub || sub.isVisible === false) return false;
-            const subLabel = String(sub.label || "").trim();
-            const subHref = String(sub.href || "").trim();
-            if (!subLabel || !isSafeInternalHref(subHref)) return false;
-            if (isCategorySoftDeleted(sub.categorySlug, undefined, subHref)) return false;
-            return true;
-          })
-          .sort((a, b) => a.order - b.order || a.sIdx - b.sIdx)
-          .map(({ sub }) => ({
-            label: String(sub.label).trim(),
-            href: String(sub.href).trim(),
-            badge: sub.badge?.trim() || undefined,
-            badgeColor: sub.badgeColor?.trim() || undefined,
-          }));
-
-        return {
-          group: String(grp.group || "").trim(),
-          groupHref: cleanGroupHref,
-          items: visibleSubItems,
-        };
-      })
-      .filter((grp) => grp.items.length > 0);
+    const megaMenuItems = resolveConfiguredMegaMenuGroups(slot.megaMenuGroups);
 
     combinedEntries.push({
       item: {

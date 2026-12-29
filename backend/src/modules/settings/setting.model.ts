@@ -167,6 +167,30 @@ const footerConfigMongooseSchema = new Schema(
   { _id: false }
 );
 
+const navbarNestedSubItemMongooseSchema = new Schema(
+  {
+    label: { type: String, required: true },
+    href: { type: String, required: true },
+    isVisible: { type: Boolean, default: true },
+    sortOrder: { type: Number },
+    badge: { type: String, default: "" },
+    badgeColor: { type: String, default: "" },
+    categorySlug: { type: String, default: "" },
+  },
+  { _id: false }
+);
+
+const navbarNestedGroupMongooseSchema = new Schema(
+  {
+    group: { type: String, default: "" },
+    groupHref: { type: String, default: "" },
+    isVisible: { type: Boolean, default: true },
+    sortOrder: { type: Number },
+    items: { type: [navbarNestedSubItemMongooseSchema], default: [] },
+  },
+  { _id: false }
+);
+
 const navbarSubItemMongooseSchema = new Schema(
   {
     label: { type: String, required: true },
@@ -176,6 +200,7 @@ const navbarSubItemMongooseSchema = new Schema(
     badge: { type: String, default: "" },
     badgeColor: { type: String, default: "" },
     categorySlug: { type: String, default: "" },
+    subGroups: { type: [navbarNestedGroupMongooseSchema], default: undefined },
   },
   { _id: false }
 );
@@ -324,7 +349,21 @@ if ((cachedSettingModel as any)?.schema && typeof (cachedSettingModel as any).sc
         default: undefined,
       },
     });
+  } else {
+    const hasSubGroups = Boolean(
+      (cachedSettingModel as any).schema
+        .path("navbarConfig")
+        ?.schema?.path("items")
+        ?.schema?.path("megaMenuGroups")
+        ?.schema?.path("items")
+        ?.schema?.path("subGroups")
+    );
+    if (!hasSubGroups) {
+      delete (mongoose.models as Record<string, any>).Setting;
+    }
   }
 }
 
-export const SettingModel = cachedSettingModel || mongoose.model<ISetting>("Setting", settingSchema);
+export const SettingModel =
+  (mongoose.models as Record<string, mongoose.Model<ISetting>> | undefined)?.Setting ||
+  mongoose.model<ISetting>("Setting", settingSchema);

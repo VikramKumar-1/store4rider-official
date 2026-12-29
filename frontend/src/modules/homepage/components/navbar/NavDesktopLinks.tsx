@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useEffect, useCallback } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import Link from "next/link";
 import CdnImage from "@/components/ui/CdnImage";
 import { useRouter } from "next/navigation";
@@ -39,6 +39,11 @@ export const NavDesktopLinks: React.FC<NavDesktopLinksProps> = React.memo(({
 }) => {
   const router = useRouter();
   const prefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [activeNestedLinkKey, setActiveNestedLinkKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    setActiveNestedLinkKey(null);
+  }, [hoveredMenuId]);
 
   const cancelPrefetch = useCallback(() => {
     if (prefetchTimerRef.current) {
@@ -140,6 +145,7 @@ export const NavDesktopLinks: React.FC<NavDesktopLinksProps> = React.memo(({
                 const isMenuSyncing =
                   item.id !== "guides" &&
                   !item.isCustom &&
+                  !item.hasCustomSubmenu &&
                   (item.id === "shop-by-brand"
                     ? (isBrandsSyncing ?? isNavSyncing)
                     : (isCategoriesSyncing ?? isNavSyncing));
@@ -260,54 +266,146 @@ export const NavDesktopLinks: React.FC<NavDesktopLinksProps> = React.memo(({
                                             <div className="h-4 w-4/5 rounded bg-neutral-100 animate-pulse" />
                                           </li>
                                         ))
-                                      : visibleItems.map((link, lIdx) => (
-                                      <li key={lIdx} className="w-full">
-                                        <Link
-                                          href={link.href}
-                                          onMouseEnter={() => schedulePrefetch(link.href)}
-                                          onMouseLeave={cancelPrefetch}
-                                          className={`cursor-pointer ${
-                                            !shouldShowHeader
-                                              ? "text-[13px] font-medium text-neutral-700 hover:text-brand hover:bg-neutral-100/80 rounded-xl px-3 py-2 transition-colors duration-150 ease-out flex items-start gap-2 group w-full"
-                                              : isDense
-                                              ? "text-[12px] xl:text-[12.5px] font-medium text-neutral-600 hover:text-neutral-950 hover:bg-neutral-100/80 rounded-lg px-2 py-1 transition-colors duration-150 ease-out flex items-start gap-2 group w-full"
-                                              : "text-[13px] font-medium text-neutral-600 hover:text-neutral-950 hover:bg-neutral-100/80 rounded-xl px-2 py-1.5 transition-colors duration-150 ease-out flex items-start gap-2.5 group w-full"
-                                          }`}
-                                        >
-                                          {link.logoUrl ? (
-                                            <div className="w-11 h-6 flex items-center justify-center shrink-0 mt-0.5">
-                                              <CdnImage 
-                                                src={link.logoUrl} 
-                                                alt={link.label} 
-                                                width={44} 
-                                                height={24} 
-                                                unoptimized
-                                                className="object-contain max-h-full max-w-full group-hover:scale-105 transition-transform duration-150"
+                                      : visibleItems.map((link, lIdx) => {
+                                        const nestedKey = `${item.id}-${idx}-${lIdx}`;
+                                        const hasSubGroups = Array.isArray(link.subGroups) && link.subGroups.length > 0;
+                                        const isNestedOpen = hasSubGroups && activeNestedLinkKey === nestedKey;
+                                        return (
+                                      <li
+                                        key={lIdx}
+                                        className="w-full"
+                                        onMouseEnter={() => {
+                                          if (hasSubGroups) setActiveNestedLinkKey(nestedKey);
+                                        }}
+                                        onMouseLeave={() => {
+                                          if (hasSubGroups) setActiveNestedLinkKey((curr) => (curr === nestedKey ? null : curr));
+                                        }}
+                                      >
+                                        <div className="flex items-center gap-0.5 w-full">
+                                          <Link
+                                            href={link.href}
+                                            onMouseEnter={() => schedulePrefetch(link.href)}
+                                            onFocus={() => {
+                                              if (hasSubGroups) setActiveNestedLinkKey(nestedKey);
+                                            }}
+                                            onMouseLeave={cancelPrefetch}
+                                            className={`cursor-pointer ${
+                                              !shouldShowHeader
+                                                ? "text-[13px] font-medium text-neutral-700 hover:text-brand hover:bg-neutral-100/80 rounded-xl px-3 py-2 transition-colors duration-150 ease-out flex items-start gap-2 group flex-1 min-w-0"
+                                                : isDense
+                                                ? "text-[12px] xl:text-[12.5px] font-medium text-neutral-600 hover:text-neutral-950 hover:bg-neutral-100/80 rounded-lg px-2 py-1 transition-colors duration-150 ease-out flex items-start gap-2 group flex-1 min-w-0"
+                                                : "text-[13px] font-medium text-neutral-600 hover:text-neutral-950 hover:bg-neutral-100/80 rounded-xl px-2 py-1.5 transition-colors duration-150 ease-out flex items-start gap-2.5 group flex-1 min-w-0"
+                                            } ${isNestedOpen ? "bg-neutral-100/80 text-neutral-950 font-semibold" : ""}`}
+                                          >
+                                            {link.logoUrl ? (
+                                              <div className="w-11 h-6 flex items-center justify-center shrink-0 mt-0.5">
+                                                <CdnImage 
+                                                  src={link.logoUrl} 
+                                                  alt={link.label} 
+                                                  width={44} 
+                                                  height={24} 
+                                                  unoptimized
+                                                  className="object-contain max-h-full max-w-full group-hover:scale-105 transition-transform duration-150"
+                                                />
+                                              </div>
+                                            ) : link.imageUrl ? (
+                                              <div className="relative w-6 h-6 rounded-md overflow-hidden shrink-0 mt-0.5 border border-neutral-200/80 bg-neutral-100">
+                                                <CdnImage 
+                                                  src={link.imageUrl} 
+                                                  alt={link.label} 
+                                                  fill 
+                                                  sizes="24px" 
+                                                  unoptimized
+                                                  className="object-cover group-hover:scale-105 transition-transform duration-150" 
+                                                />
+                                              </div>
+                                            ) : null}
+                                            <span className="group-hover:translate-x-0.5 transition-transform duration-150 ease-out flex-1 min-w-0 break-words whitespace-normal leading-snug flex items-center gap-1.5">
+                                              <span>{link.label}</span>
+                                              {link.badge && (
+                                                <span className={`inline-flex items-center text-[8.5px] font-medium px-1.5 py-0.5 rounded-full uppercase tracking-wide text-white shadow-2xs leading-none shrink-0 ${link.badgeColor || "bg-brand"}`}>
+                                                  {link.badge}
+                                                </span>
+                                              )}
+                                            </span>
+                                          </Link>
+                                          {hasSubGroups && (
+                                            <button
+                                              type="button"
+                                              aria-label={`Toggle ${link.label} submenu`}
+                                              aria-expanded={isNestedOpen}
+                                              onClick={(e) => {
+                                                e.preventDefault();
+                                                e.stopPropagation();
+                                                setActiveNestedLinkKey((curr) =>
+                                                  curr === nestedKey ? null : nestedKey
+                                                );
+                                              }}
+                                              className="p-1.5 rounded-lg text-neutral-400 hover:text-brand hover:bg-neutral-100 transition-colors shrink-0 cursor-pointer"
+                                            >
+                                              <ChevronDownIcon
+                                                className={`w-3.5 h-3.5 stroke-[2.25] transition-transform duration-200 ease-out ${
+                                                  isNestedOpen ? "rotate-180 text-brand" : ""
+                                                }`}
                                               />
-                                            </div>
-                                          ) : link.imageUrl ? (
-                                            <div className="relative w-6 h-6 rounded-md overflow-hidden shrink-0 mt-0.5 border border-neutral-200/80 bg-neutral-100">
-                                              <CdnImage 
-                                                src={link.imageUrl} 
-                                                alt={link.label} 
-                                                fill 
-                                                sizes="24px" 
-                                                unoptimized
-                                                className="object-cover group-hover:scale-105 transition-transform duration-150" 
-                                              />
-                                            </div>
-                                          ) : null}
-                                          <span className="group-hover:translate-x-0.5 transition-transform duration-150 ease-out flex-1 min-w-0 break-words whitespace-normal leading-snug flex items-center gap-1.5">
-                                            <span>{link.label}</span>
-                                            {link.badge && (
-                                              <span className={`inline-flex items-center text-[8.5px] font-medium px-1.5 py-0.5 rounded-full uppercase tracking-wide text-white shadow-2xs leading-none shrink-0 ${link.badgeColor || "bg-brand"}`}>
-                                                {link.badge}
-                                              </span>
-                                            )}
-                                          </span>
-                                        </Link>
+                                            </button>
+                                          )}
+                                        </div>
+
+                                        {/* Compact inline nested submenu — collapsed by default, opens directly below parent link */}
+                                        {hasSubGroups && isNestedOpen && (
+                                          <div
+                                            data-testid="nav-nested-submenu-panel"
+                                            className="ml-3 pl-2.5 mt-1 mb-1.5 border-l-2 border-neutral-200/90 space-y-1.5"
+                                          >
+                                            {(link.subGroups || []).map((subGroup, sgIdx) => (
+                                              <div key={sgIdx} className="min-w-0">
+                                                {subGroup.group ? (
+                                                  subGroup.groupHref ? (
+                                                    <Link
+                                                      href={subGroup.groupHref}
+                                                      onMouseEnter={() => schedulePrefetch(subGroup.groupHref)}
+                                                      onMouseLeave={cancelPrefetch}
+                                                      className="px-2 pt-1 pb-0.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-neutral-500 hover:text-brand transition-colors"
+                                                    >
+                                                      <span className="w-1 h-1 rounded-full bg-banner shrink-0" />
+                                                      <span>{subGroup.group}</span>
+                                                    </Link>
+                                                  ) : (
+                                                    <div className="px-2 pt-1 pb-0.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-neutral-500">
+                                                      <span className="w-1 h-1 rounded-full bg-banner shrink-0" />
+                                                      <span>{subGroup.group}</span>
+                                                    </div>
+                                                  )
+                                                ) : null}
+                                                <ul className="flex flex-col gap-0.5">
+                                                  {subGroup.items.map((nestedLink, nlIdx) => (
+                                                    <li key={nlIdx} className="w-full">
+                                                      <Link
+                                                        href={nestedLink.href}
+                                                        onMouseEnter={() => schedulePrefetch(nestedLink.href)}
+                                                        onMouseLeave={cancelPrefetch}
+                                                        className="text-[11.5px] font-medium text-neutral-600 hover:text-brand hover:bg-neutral-100/80 rounded-lg px-2 py-1 transition-colors duration-150 ease-out flex items-center gap-1.5 group/nested w-full"
+                                                      >
+                                                        <span className="group-hover/nested:translate-x-0.5 transition-transform duration-150 ease-out flex-1 min-w-0 break-words whitespace-normal leading-snug flex items-center gap-1.5">
+                                                          <span>{nestedLink.label}</span>
+                                                          {nestedLink.badge && (
+                                                            <span className={`inline-flex items-center text-[8px] font-medium px-1.5 py-0.5 rounded-full uppercase tracking-wide text-white leading-none shrink-0 ${nestedLink.badgeColor || "bg-brand"}`}>
+                                                              {nestedLink.badge}
+                                                            </span>
+                                                          )}
+                                                        </span>
+                                                      </Link>
+                                                    </li>
+                                                  ))}
+                                                </ul>
+                                              </div>
+                                            ))}
+                                          </div>
+                                        )}
                                       </li>
-                                    ))}
+                                        );
+                                      })}
                                   </ul>
                                 </div>
                               );

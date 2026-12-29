@@ -43,6 +43,15 @@ export interface INavbarSubItemConfig {
   badge?: string;
   badgeColor?: string;
   categorySlug?: string;
+  subGroups?: INavbarNestedGroupConfig[];
+}
+
+export interface INavbarNestedGroupConfig {
+  group: string;
+  groupHref?: string;
+  isVisible?: boolean;
+  sortOrder?: number;
+  items: INavbarSubItemConfig[];
 }
 
 export interface INavbarGroupConfig {

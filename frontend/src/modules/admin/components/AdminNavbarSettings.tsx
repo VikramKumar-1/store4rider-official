@@ -16,6 +16,7 @@ import { DEFAULT_NAV_ITEMS } from "@/modules/homepage/components/navbar/nav.cons
 import {
   INavbarConfig,
   INavbarGroupConfig,
+  INavbarNestedGroupConfig,
   INavbarSlotConfig,
   INavbarSubItemConfig,
 } from "@store4riders/shared-types";
@@ -41,6 +42,8 @@ import {
   FolderPlus,
   Layers,
   ExternalLink,
+  ChevronDown,
+  ChevronRight,
 } from "lucide-react";
 
 const BADGE_COLOR_OPTIONS: Option[] = [
@@ -70,7 +73,69 @@ interface EditableSlot extends INavbarSlotConfig {
   sortOrder: number;
   label: string;
   href: string;
+  hasCustomSubmenu?: boolean;
   megaMenuGroups: INavbarGroupConfig[];
+}
+
+function mapRawSubGroups(rawSubGroups: any): INavbarNestedGroupConfig[] {
+  if (!Array.isArray(rawSubGroups)) return [];
+  return rawSubGroups.map((ng: any, ngIdx: number) => ({
+    group: String(ng?.group || ""),
+    groupHref: ng?.groupHref || "",
+    isVisible: ng?.isVisible !== false,
+    sortOrder:
+      typeof ng?.sortOrder === "number" && Number.isFinite(ng.sortOrder)
+        ? ng.sortOrder
+        : ngIdx + 1,
+    items: Array.isArray(ng?.items)
+      ? ng.items.map((leaf: any, lIdx: number) => ({
+          label: String(leaf?.label || ""),
+          href: String(leaf?.href || ""),
+          isVisible: leaf?.isVisible !== false,
+          sortOrder:
+            typeof leaf?.sortOrder === "number" && Number.isFinite(leaf.sortOrder)
+              ? leaf.sortOrder
+              : lIdx + 1,
+          badge: leaf?.badge || "",
+          badgeColor: leaf?.badgeColor || "",
+          categorySlug: leaf?.categorySlug || "",
+        }))
+      : [],
+  }));
+}
+
+function mapRawGroups(rawGroups: any): INavbarGroupConfig[] {
+  if (!Array.isArray(rawGroups)) return [];
+  return rawGroups.map((g: any, gIdx: number) => ({
+    group: String(g?.group || ""),
+    groupHref: g?.groupHref || "",
+    isVisible: g?.isVisible !== false,
+    sortOrder:
+      typeof g?.sortOrder === "number" && Number.isFinite(g.sortOrder)
+        ? g.sortOrder
+        : gIdx + 1,
+    items: Array.isArray(g?.items)
+      ? g.items.map((sub: any, sIdx: number) => ({
+          label: String(sub?.label || ""),
+          href: String(sub?.href || ""),
+          isVisible: sub?.isVisible !== false,
+          sortOrder:
+            typeof sub?.sortOrder === "number" && Number.isFinite(sub.sortOrder)
+              ? sub.sortOrder
+              : sIdx + 1,
+          badge: sub?.badge || "",
+          badgeColor: sub?.badgeColor || "",
+          categorySlug: sub?.categorySlug || "",
+          subGroups: mapRawSubGroups(sub?.subGroups),
+        }))
+      : [],
+  }));
+}
+
+function buildGroupsFromDefaultNav(navId: string): INavbarGroupConfig[] {
+  const def = DEFAULT_NAV_ITEMS.find((d) => d.id.toLowerCase() === navId.toLowerCase());
+  if (!def || !Array.isArray(def.megaMenuItems)) return [];
+  return mapRawGroups(def.megaMenuItems);
 }
 
 function normalizeInternalPath(raw?: string): string {
@@ -146,6 +211,8 @@ function mergeSavedNavbarConfig(saved?: INavbarConfig): EditableSlot[] {
   const mergedDefaults: EditableSlot[] = defaults.map((def, idx) => {
     const savedSlot = savedMap.get(def.id.toLowerCase());
     if (!savedSlot) return def;
+    const savedGroups = mapRawGroups(savedSlot.megaMenuGroups);
+    const hasCustomSubmenu = savedGroups.length > 0;
     return {
       ...def,
       isVisible: savedSlot.isVisible !== false,
@@ -153,6 +220,9 @@ function mergeSavedNavbarConfig(saved?: INavbarConfig): EditableSlot[] {
         typeof savedSlot.sortOrder === "number" && Number.isFinite(savedSlot.sortOrder)
           ? savedSlot.sortOrder
           : idx + 1,
+      hasCustomSubmenu,
+      hasDropdown: hasCustomSubmenu ? savedGroups.some((g) => g.items.length > 0) : def.hasDropdown,
+      megaMenuGroups: savedGroups,
     };
   });
 
@@ -164,31 +234,7 @@ function mergeSavedNavbarConfig(saved?: INavbarConfig): EditableSlot[] {
     if (!cleanId || defaultIdSet.has(cleanId) || seenCustomIds.has(cleanId)) return;
     seenCustomIds.add(cleanId);
 
-    const groups: INavbarGroupConfig[] = Array.isArray(slot.megaMenuGroups)
-      ? slot.megaMenuGroups.map((g, gIdx) => ({
-          group: String(g?.group || ""),
-          groupHref: g?.groupHref || "",
-          isVisible: g?.isVisible !== false,
-          sortOrder:
-            typeof g?.sortOrder === "number" && Number.isFinite(g.sortOrder)
-              ? g.sortOrder
-              : gIdx + 1,
-          items: Array.isArray(g?.items)
-            ? g.items.map((sub, sIdx) => ({
-                label: String(sub?.label || ""),
-                href: String(sub?.href || ""),
-                isVisible: sub?.isVisible !== false,
-                sortOrder:
-                  typeof sub?.sortOrder === "number" && Number.isFinite(sub.sortOrder)
-                    ? sub.sortOrder
-                    : sIdx + 1,
-                badge: sub?.badge || "",
-                badgeColor: sub?.badgeColor || "",
-                categorySlug: sub?.categorySlug || "",
-              }))
-            : [],
-        }))
-      : [];
+    const groups = mapRawGroups(slot.megaMenuGroups);
 
     customSlots.push({
       id: cleanId,
@@ -243,11 +289,12 @@ export function AdminNavbarSettings() {
   const [togglingSlotId, setTogglingSlotId] = useState<string | null>(null);
   const [isDirty, setIsDirty] = useState(false);
 
-  // Modal state for adding / editing a custom slot
+  // Modal state for adding / editing a custom or default slot
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingSlotId, setEditingSlotId] = useState<string | null>(null);
   const [draftSlot, setDraftSlot] = useState<EditableSlot | null>(null);
   const [selectedCategoryKey, setSelectedCategoryKey] = useState<string>("");
+  const [expandedNestedKey, setExpandedNestedKey] = useState<string | null>(null);
 
   const {
     confirmState,
@@ -485,6 +532,7 @@ export function AdminNavbarSettings() {
     const newId = buildUniqueCustomSlotId(`slot-${slots.length + 1}`, existingIds);
     setEditingSlotId(null);
     setSelectedCategoryKey("");
+    setExpandedNestedKey(null);
     setDraftSlot({
       id: newId,
       isCustom: true,
@@ -500,15 +548,28 @@ export function AdminNavbarSettings() {
     setIsModalOpen(true);
   };
 
-  const openEditCustomModal = (slot: EditableSlot) => {
+  const openEditSlotModal = (slot: EditableSlot) => {
+    const initialGroups =
+      slot.isCustom || (slot.hasCustomSubmenu && slot.megaMenuGroups.length > 0)
+        ? mapRawGroups(slot.megaMenuGroups)
+        : buildGroupsFromDefaultNav(slot.id);
+
+    let firstNestedKey: string | null = null;
+    for (let gIdx = 0; gIdx < initialGroups.length && !firstNestedKey; gIdx += 1) {
+      for (let sIdx = 0; sIdx < initialGroups[gIdx].items.length; sIdx += 1) {
+        if ((initialGroups[gIdx].items[sIdx].subGroups || []).length > 0) {
+          firstNestedKey = `${gIdx}-${sIdx}`;
+          break;
+        }
+      }
+    }
+
     setEditingSlotId(slot.id);
     setSelectedCategoryKey(slot.categorySlug || "");
+    setExpandedNestedKey(firstNestedKey);
     setDraftSlot({
       ...slot,
-      megaMenuGroups: slot.megaMenuGroups.map((g) => ({
-        ...g,
-        items: g.items.map((sub) => ({ ...sub })),
-      })),
+      megaMenuGroups: initialGroups,
     });
     setIsModalOpen(true);
   };
@@ -789,6 +850,273 @@ export function AdminNavbarSettings() {
     });
   };
 
+  const handleAddNestedGroup = (gIdx: number, sIdx: number) => {
+    setExpandedNestedKey(`${gIdx}-${sIdx}`);
+    setDraftSlot((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        megaMenuGroups: prev.megaMenuGroups.map((g, gi) => {
+          if (gi !== gIdx) return g;
+          return {
+            ...g,
+            items: g.items.map((it, si) => {
+              if (si !== sIdx) return it;
+              const current = Array.isArray(it.subGroups) ? it.subGroups : [];
+              if (current.length >= 4) {
+                toast.error("Maximum 4 nested groups allowed per link.");
+                return it;
+              }
+              return {
+                ...it,
+                subGroups: [
+                  ...current,
+                  {
+                    group: "",
+                    groupHref: "",
+                    isVisible: true,
+                    sortOrder: current.length + 1,
+                    items: [],
+                  },
+                ],
+              };
+            }),
+          };
+        }),
+      };
+    });
+  };
+
+  const handleUpdateNestedGroup = (
+    gIdx: number,
+    sIdx: number,
+    ngIdx: number,
+    patch: Partial<INavbarNestedGroupConfig>
+  ) => {
+    setDraftSlot((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        megaMenuGroups: prev.megaMenuGroups.map((g, gi) => {
+          if (gi !== gIdx) return g;
+          return {
+            ...g,
+            items: g.items.map((it, si) => {
+              if (si !== sIdx) return it;
+              const current = Array.isArray(it.subGroups) ? it.subGroups : [];
+              return {
+                ...it,
+                subGroups: current.map((ng, ni) => (ni === ngIdx ? { ...ng, ...patch } : ng)),
+              };
+            }),
+          };
+        }),
+      };
+    });
+  };
+
+  const handleRemoveNestedGroup = (gIdx: number, sIdx: number, ngIdx: number) => {
+    setDraftSlot((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        megaMenuGroups: prev.megaMenuGroups.map((g, gi) => {
+          if (gi !== gIdx) return g;
+          return {
+            ...g,
+            items: g.items.map((it, si) => {
+              if (si !== sIdx) return it;
+              const next = (it.subGroups || [])
+                .filter((_, ni) => ni !== ngIdx)
+                .map((ng, ni) => ({ ...ng, sortOrder: ni + 1 }));
+              return { ...it, subGroups: next };
+            }),
+          };
+        }),
+      };
+    });
+  };
+
+  const handleAddNestedItem = (gIdx: number, sIdx: number, ngIdx: number) => {
+    setDraftSlot((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        megaMenuGroups: prev.megaMenuGroups.map((g, gi) => {
+          if (gi !== gIdx) return g;
+          return {
+            ...g,
+            items: g.items.map((it, si) => {
+              if (si !== sIdx) return it;
+              return {
+                ...it,
+                subGroups: (it.subGroups || []).map((ng, ni) => {
+                  if (ni !== ngIdx) return ng;
+                  if (ng.items.length >= 40) {
+                    toast.error("Maximum 40 links per nested group.");
+                    return ng;
+                  }
+                  return {
+                    ...ng,
+                    items: [
+                      ...ng.items,
+                      {
+                        label: "",
+                        href: "",
+                        isVisible: true,
+                        sortOrder: ng.items.length + 1,
+                        badge: "",
+                        badgeColor: "",
+                        categorySlug: "",
+                      },
+                    ],
+                  };
+                }),
+              };
+            }),
+          };
+        }),
+      };
+    });
+  };
+
+  const handleUpdateNestedItem = (
+    gIdx: number,
+    sIdx: number,
+    ngIdx: number,
+    lIdx: number,
+    patch: Partial<INavbarSubItemConfig>
+  ) => {
+    setDraftSlot((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        megaMenuGroups: prev.megaMenuGroups.map((g, gi) => {
+          if (gi !== gIdx) return g;
+          return {
+            ...g,
+            items: g.items.map((it, si) => {
+              if (si !== sIdx) return it;
+              return {
+                ...it,
+                subGroups: (it.subGroups || []).map((ng, ni) => {
+                  if (ni !== ngIdx) return ng;
+                  return {
+                    ...ng,
+                    items: ng.items.map((leaf, li) =>
+                      li === lIdx ? { ...leaf, ...patch } : leaf
+                    ),
+                  };
+                }),
+              };
+            }),
+          };
+        }),
+      };
+    });
+  };
+
+  const handleRemoveNestedItem = (
+    gIdx: number,
+    sIdx: number,
+    ngIdx: number,
+    lIdx: number
+  ) => {
+    setDraftSlot((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        megaMenuGroups: prev.megaMenuGroups.map((g, gi) => {
+          if (gi !== gIdx) return g;
+          return {
+            ...g,
+            items: g.items.map((it, si) => {
+              if (si !== sIdx) return it;
+              return {
+                ...it,
+                subGroups: (it.subGroups || []).map((ng, ni) => {
+                  if (ni !== ngIdx) return ng;
+                  return {
+                    ...ng,
+                    items: ng.items
+                      .filter((_, li) => li !== lIdx)
+                      .map((leaf, li) => ({ ...leaf, sortOrder: li + 1 })),
+                  };
+                }),
+              };
+            }),
+          };
+        }),
+      };
+    });
+  };
+
+  const handleMoveNestedItem = (
+    gIdx: number,
+    sIdx: number,
+    ngIdx: number,
+    lIdx: number,
+    direction: -1 | 1
+  ) => {
+    setDraftSlot((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        megaMenuGroups: prev.megaMenuGroups.map((g, gi) => {
+          if (gi !== gIdx) return g;
+          return {
+            ...g,
+            items: g.items.map((it, si) => {
+              if (si !== sIdx) return it;
+              return {
+                ...it,
+                subGroups: (it.subGroups || []).map((ng, ni) => {
+                  if (ni !== ngIdx) return ng;
+                  const target = lIdx + direction;
+                  if (target < 0 || target >= ng.items.length) return ng;
+                  const nextItems = [...ng.items];
+                  const temp = nextItems[lIdx];
+                  nextItems[lIdx] = nextItems[target];
+                  nextItems[target] = temp;
+                  return {
+                    ...ng,
+                    items: nextItems.map((leaf, li) => ({ ...leaf, sortOrder: li + 1 })),
+                  };
+                }),
+              };
+            }),
+          };
+        }),
+      };
+    });
+  };
+
+  const handleResetDefaultSubmenu = async (slot: EditableSlot) => {
+    const nextSlots = sortAndReindexSlots(
+      slots.map((s) =>
+        s.id === slot.id
+          ? {
+              ...s,
+              hasCustomSubmenu: false,
+              megaMenuGroups: [],
+              hasDropdown: Boolean(
+                DEFAULT_NAV_ITEMS.find((d) => d.id.toLowerCase() === s.id.toLowerCase())?.hasDropdown
+              ),
+            }
+          : s
+      )
+    );
+    const ok = await persistNavbarConfig(nextSlots, {
+      successMessage: `"${slot.label}" submenu reset to defaults and published!`,
+    });
+    if (ok) {
+      setIsModalOpen(false);
+      setDraftSlot(null);
+      setEditingSlotId(null);
+      setExpandedNestedKey(null);
+    }
+  };
+
   const handleCommitDraftSlot = async () => {
     if (!draftSlot) return;
 
@@ -825,6 +1153,48 @@ export function AdminNavbarSettings() {
           toast.error(`Group #${gIdx + 1}, Link #${sIdx + 1}: URL must start with /.`);
           return;
         }
+
+        const cleanedNestedGroups: INavbarNestedGroupConfig[] = [];
+        const rawSubGroups = Array.isArray(sub.subGroups) ? sub.subGroups : [];
+        for (let ngIdx = 0; ngIdx < rawSubGroups.length; ngIdx += 1) {
+          const ng = rawSubGroups[ngIdx];
+          const cleanNgHref = ng.groupHref ? normalizeInternalPath(ng.groupHref) : "";
+          if (cleanNgHref && !isValidInternalPath(cleanNgHref)) {
+            toast.error(`Group #${gIdx + 1}, Link #${sIdx + 1}, Nested #${ngIdx + 1}: Heading URL must start with /.`);
+            return;
+          }
+          const cleanedLeafItems: INavbarSubItemConfig[] = [];
+          for (let lIdx = 0; lIdx < ng.items.length; lIdx += 1) {
+            const leaf = ng.items[lIdx];
+            const lLabel = String(leaf.label || "").trim();
+            const lHref = normalizeInternalPath(leaf.href);
+            if (!lLabel) {
+              toast.error(`Group #${gIdx + 1}, "${sLabel}" Nested #${ngIdx + 1}, Link #${lIdx + 1}: label is required.`);
+              return;
+            }
+            if (!isValidInternalPath(lHref)) {
+              toast.error(`Group #${gIdx + 1}, "${sLabel}" Nested #${ngIdx + 1}, Link #${lIdx + 1}: URL must start with /.`);
+              return;
+            }
+            cleanedLeafItems.push({
+              label: lLabel,
+              href: lHref,
+              isVisible: leaf.isVisible !== false,
+              sortOrder: lIdx + 1,
+              badge: leaf.badge?.trim() || "",
+              badgeColor: leaf.badgeColor?.trim() || "",
+              categorySlug: leaf.categorySlug?.trim() || "",
+            });
+          }
+          cleanedNestedGroups.push({
+            group: String(ng.group || "").trim(),
+            groupHref: cleanNgHref,
+            isVisible: ng.isVisible !== false,
+            sortOrder: ngIdx + 1,
+            items: cleanedLeafItems,
+          });
+        }
+
         cleanedItems.push({
           label: sLabel,
           href: sHref,
@@ -833,6 +1203,7 @@ export function AdminNavbarSettings() {
           badge: sub.badge?.trim() || "",
           badgeColor: sub.badgeColor?.trim() || "",
           categorySlug: sub.categorySlug?.trim() || "",
+          subGroups: cleanedNestedGroups.length > 0 ? cleanedNestedGroups : undefined,
         });
       }
 
@@ -850,19 +1221,29 @@ export function AdminNavbarSettings() {
         .filter((s) => s.id !== editingSlotId)
         .map((s) => s.id.toLowerCase())
     );
+    const isEditingDefault = Boolean(editingSlotId && !draftSlot.isCustom);
     const finalId = editingSlotId
       ? editingSlotId
       : buildUniqueCustomSlotId(draftSlot.categorySlug || label, existingOtherIds);
 
-    const committed: EditableSlot = {
-      ...draftSlot,
-      id: finalId,
-      isCustom: true,
-      label,
-      href,
-      hasDropdown: cleanedGroups.some((g) => g.items.length > 0),
-      megaMenuGroups: cleanedGroups,
-    };
+    const committed: EditableSlot = isEditingDefault
+      ? {
+          ...draftSlot,
+          id: finalId,
+          isCustom: false,
+          hasCustomSubmenu: cleanedGroups.length > 0,
+          hasDropdown: cleanedGroups.some((g) => g.items.length > 0),
+          megaMenuGroups: cleanedGroups,
+        }
+      : {
+          ...draftSlot,
+          id: finalId,
+          isCustom: true,
+          label,
+          href,
+          hasDropdown: cleanedGroups.some((g) => g.items.length > 0),
+          megaMenuGroups: cleanedGroups,
+        };
 
     const nextSlots = sortAndReindexSlots(
       editingSlotId
@@ -880,6 +1261,7 @@ export function AdminNavbarSettings() {
       setIsModalOpen(false);
       setDraftSlot(null);
       setEditingSlotId(null);
+      setExpandedNestedKey(null);
     }
   };
 
@@ -917,8 +1299,54 @@ export function AdminNavbarSettings() {
   ): Promise<boolean> => {
     setSaving(true);
     try {
+      const serializeGroups = (groups: INavbarGroupConfig[]) =>
+        groups.map((g, gIdx) => ({
+          group: g.group.trim(),
+          groupHref: g.groupHref ? normalizeInternalPath(g.groupHref) : "",
+          isVisible: g.isVisible !== false,
+          sortOrder: gIdx + 1,
+          items: g.items.map((sub, sIdx) => ({
+            label: sub.label.trim(),
+            href: normalizeInternalPath(sub.href),
+            isVisible: sub.isVisible !== false,
+            sortOrder: sIdx + 1,
+            badge: sub.badge?.trim() || "",
+            badgeColor: sub.badgeColor?.trim() || "",
+            categorySlug: sub.categorySlug || "",
+            ...(Array.isArray(sub.subGroups) && sub.subGroups.length > 0
+              ? {
+                  subGroups: sub.subGroups.map((ng, ngIdx) => ({
+                    group: String(ng.group || "").trim(),
+                    groupHref: ng.groupHref ? normalizeInternalPath(ng.groupHref) : "",
+                    isVisible: ng.isVisible !== false,
+                    sortOrder: ngIdx + 1,
+                    items: ng.items.map((leaf, lIdx) => ({
+                      label: String(leaf.label || "").trim(),
+                      href: normalizeInternalPath(leaf.href),
+                      isVisible: leaf.isVisible !== false,
+                      sortOrder: lIdx + 1,
+                      badge: leaf.badge?.trim() || "",
+                      badgeColor: leaf.badgeColor?.trim() || "",
+                      categorySlug: leaf.categorySlug || "",
+                    })),
+                  })),
+                }
+              : {}),
+          })),
+        }));
+
       const payloadItems: INavbarSlotConfig[] = normalizedSlots.map((s, idx) => {
         if (!s.isCustom) {
+          if (s.hasCustomSubmenu && s.megaMenuGroups.length > 0) {
+            return {
+              id: s.id,
+              isVisible: s.isVisible,
+              sortOrder: idx + 1,
+              isCustom: false,
+              hasDropdown: s.megaMenuGroups.some((g) => g.items.length > 0),
+              megaMenuGroups: serializeGroups(s.megaMenuGroups),
+            };
+          }
           return {
             id: s.id,
             isVisible: s.isVisible,
@@ -936,21 +1364,7 @@ export function AdminNavbarSettings() {
           categorySlug: s.categorySlug || "",
           categoryId: s.categoryId || "",
           hasDropdown: s.megaMenuGroups.some((g) => g.items.length > 0),
-          megaMenuGroups: s.megaMenuGroups.map((g, gIdx) => ({
-            group: g.group.trim(),
-            groupHref: g.groupHref ? normalizeInternalPath(g.groupHref) : "",
-            isVisible: g.isVisible !== false,
-            sortOrder: gIdx + 1,
-            items: g.items.map((sub, sIdx) => ({
-              label: sub.label.trim(),
-              href: normalizeInternalPath(sub.href),
-              isVisible: sub.isVisible !== false,
-              sortOrder: sIdx + 1,
-              badge: sub.badge?.trim() || "",
-              badgeColor: sub.badgeColor?.trim() || "",
-              categorySlug: sub.categorySlug || "",
-            })),
-          })),
+          megaMenuGroups: serializeGroups(s.megaMenuGroups),
         };
       });
 
@@ -1060,7 +1474,7 @@ export function AdminNavbarSettings() {
         <div className="px-4 py-2.5 bg-amber-50 border border-amber-200 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
           <span className="inline-flex items-center gap-1.5 font-semibold">
             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-            You have unsaved order or custom slot changes. Click &ldquo;Save Navbar&rdquo; to publish them to the storefront.
+            You have unsaved slot order changes. Click &ldquo;Save Navbar&rdquo; to publish them to the storefront.
           </span>
           <Button
             type="button"
@@ -1191,6 +1605,11 @@ export function AdminNavbarSettings() {
                     >
                       {slot.isCustom ? "Custom" : "Default"}
                     </span>
+                    {!slot.isCustom && slot.hasCustomSubmenu && (
+                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        Custom menu · {totalSubLinks} links
+                      </span>
+                    )}
                     {slot.isCustom && (
                       <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
                         {totalSubLinks > 0
@@ -1250,7 +1669,7 @@ export function AdminNavbarSettings() {
                     <>
                       <button
                         type="button"
-                        onClick={() => openEditCustomModal(slot)}
+                        onClick={() => openEditSlotModal(slot)}
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 transition-colors cursor-pointer"
                         title="Edit slot and submenu"
                       >
@@ -1266,16 +1685,34 @@ export function AdminNavbarSettings() {
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </>
-                  ) : (
+                  ) : slot.id === "shop-by-brand" ? (
                     <Link
-                      href={slot.id === "shop-by-brand" ? "/admin/brands" : "/admin/categories"}
+                      href="/admin/brands"
                       className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-brand px-2 py-1 rounded hover:bg-slate-100 transition-colors"
                     >
-                      <span className="hidden sm:inline">
-                        {slot.id === "shop-by-brand" ? "Manage Brands" : "Manage Subitems"}
-                      </span>
+                      <span className="hidden sm:inline">Manage Brands</span>
                       <ExternalLink className="w-3 h-3" />
                     </Link>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openEditSlotModal(slot)}
+                        aria-label={`Edit ${slot.label} menu`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 transition-colors cursor-pointer"
+                        title={`Edit ${slot.label} submenu & nested menus`}
+                      >
+                        <Edit2 className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">Edit Menu</span>
+                      </button>
+                      <Link
+                        href="/admin/categories"
+                        className="p-1.5 text-slate-400 hover:text-brand rounded-lg hover:bg-slate-100 transition-colors"
+                        title="Open Categories Manager"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </Link>
+                    </>
                   )}
                 </div>
               </div>
@@ -1284,7 +1721,7 @@ export function AdminNavbarSettings() {
         </div>
       </div>
 
-      {/* Add / Edit Custom Slot Modal */}
+      {/* Add / Edit Custom or Default Slot Modal */}
       <Modal
         isOpen={isModalOpen}
         onClose={() => {
@@ -1292,7 +1729,7 @@ export function AdminNavbarSettings() {
           setDraftSlot(null);
           setEditingSlotId(null);
         }}
-        maxWidth="max-w-3xl"
+        maxWidth="max-w-5xl"
         title={
           editingSlotId
             ? `Edit Navbar Slot: ${draftSlot?.label || ""}`
@@ -1300,70 +1737,100 @@ export function AdminNavbarSettings() {
         }
       >
         {draftSlot && (
-          <div className="space-y-5 max-h-[75vh] overflow-y-auto pr-1">
-            {/* Existing DB Category Picker */}
-            <div className="p-3.5 bg-indigo-50/70 border border-indigo-200 rounded-xl space-y-2.5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="space-y-5">
+            {editingSlotId && !draftSlot.isCustom ? (
+              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <label className="text-xs font-bold text-indigo-950 flex items-center gap-1.5">
-                    <FolderPlus className="w-4 h-4 text-indigo-600" />
-                    Pick an Existing Category from Database (Optional)
-                  </label>
-                  <p className="text-[11px] text-indigo-800/80 mt-0.5">
-                    Shows all menu &amp; unmapped/legacy categories. Auto-fills name and URL without creating duplicates.
+                  <div className="text-xs font-bold text-slate-800 flex items-center gap-2">
+                    <span>Editing Default Menu: {draftSlot.label}</span>
+                    <span className="text-[10px] font-mono font-normal text-slate-500 bg-white border border-slate-200 px-1.5 py-0.5 rounded">
+                      {draftSlot.href}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Edit columns, links, or click &ldquo;Nested Menu&rdquo; on any link (e.g. Full Face Helmets) to manage sections like Shop by Budget.
                   </p>
                 </div>
-                {selectedChoice && selectedChoice.activeChildren.length > 0 && (
+                {draftSlot.hasCustomSubmenu && (
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={handleImportChildrenIntoDraft}
-                    className="text-[11px] py-1.5 px-2.5 bg-white border-indigo-300 text-indigo-700 hover:bg-indigo-100 shrink-0"
+                    disabled={saving}
+                    onClick={() => void handleResetDefaultSubmenu(draftSlot)}
+                    className="text-[11px] py-1.5 px-2.5 border-amber-300 text-amber-800 hover:bg-amber-50 shrink-0"
                   >
-                    + Import Subcategories ({selectedChoice.activeChildren.length})
+                    <RotateCcw className="w-3 h-3 mr-1 inline" />
+                    Reset Menu to Default
                   </Button>
                 )}
               </div>
-              <SearchableSelect
-                options={categorySelectOptions}
-                value={selectedCategoryKey}
-                onChange={handlePickCategoryForDraft}
-                placeholder="Search existing categories..."
-                className="w-full text-xs"
-              />
-            </div>
+            ) : (
+              <>
+                {/* Existing DB Category Picker */}
+                <div className="p-3.5 bg-indigo-50/70 border border-indigo-200 rounded-xl space-y-2.5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <label className="text-xs font-bold text-indigo-950 flex items-center gap-1.5">
+                        <FolderPlus className="w-4 h-4 text-indigo-600" />
+                        Pick an Existing Category from Database (Optional)
+                      </label>
+                      <p className="text-[11px] text-indigo-800/80 mt-0.5">
+                        Shows all menu &amp; unmapped/legacy categories. Auto-fills name and URL without creating duplicates.
+                      </p>
+                    </div>
+                    {selectedChoice && selectedChoice.activeChildren.length > 0 && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={handleImportChildrenIntoDraft}
+                        className="text-[11px] py-1.5 px-2.5 bg-white border-indigo-300 text-indigo-700 hover:bg-indigo-100 shrink-0"
+                      >
+                        + Import Subcategories ({selectedChoice.activeChildren.length})
+                      </Button>
+                    )}
+                  </div>
+                  <SearchableSelect
+                    options={categorySelectOptions}
+                    value={selectedCategoryKey}
+                    onChange={handlePickCategoryForDraft}
+                    placeholder="Search existing categories..."
+                    className="w-full text-xs"
+                  />
+                </div>
 
-            {/* Label & URL */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700">
-                  Menu Label *
-                </label>
-                <Input
-                  value={draftSlot.label}
-                  onChange={(e) =>
-                    setDraftSlot((prev) =>
-                      prev ? { ...prev, label: e.target.value } : prev
-                    )
-                  }
-                  placeholder="e.g. Women Gear"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700">
-                  Internal URL Path *
-                </label>
-                <Input
-                  value={draftSlot.href}
-                  onChange={(e) =>
-                    setDraftSlot((prev) =>
-                      prev ? { ...prev, href: e.target.value } : prev
-                    )
-                  }
-                  placeholder="e.g. /riding-gear-for-women"
-                />
-              </div>
-            </div>
+                {/* Label & URL */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">
+                      Menu Label *
+                    </label>
+                    <Input
+                      value={draftSlot.label}
+                      onChange={(e) =>
+                        setDraftSlot((prev) =>
+                          prev ? { ...prev, label: e.target.value } : prev
+                        )
+                      }
+                      placeholder="e.g. Women Gear"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">
+                      Internal URL Path *
+                    </label>
+                    <Input
+                      value={draftSlot.href}
+                      onChange={(e) =>
+                        setDraftSlot((prev) =>
+                          prev ? { ...prev, href: e.target.value } : prev
+                        )
+                      }
+                      placeholder="e.g. /riding-gear-for-women"
+                    />
+                  </div>
+                </div>
+              </>
+            )}
 
             {/* Submenu Groups Builder */}
             <div className="space-y-3 pt-2 border-t border-slate-200">
@@ -1603,6 +2070,263 @@ export function AdminNavbarSettings() {
                                 className="text-xs"
                               />
                             </div>
+
+                            {/* Nested 3rd-level Submenu Editor (e.g. Full Face Helmets -> Shop by Budget) */}
+                            {(() => {
+                              const nestedKey = `${gIdx}-${sIdx}`;
+                              const nestedGroups = Array.isArray(sub.subGroups) ? sub.subGroups : [];
+                              const nestedLinkCount = nestedGroups.reduce((sum, ng) => sum + ng.items.length, 0);
+                              const isExpanded = expandedNestedKey === nestedKey;
+
+                              return (
+                                <div className="pt-2 border-t border-slate-100">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setExpandedNestedKey(isExpanded ? null : nestedKey)
+                                      }
+                                      className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 py-1 rounded-md border transition-colors cursor-pointer ${
+                                        nestedGroups.length > 0
+                                          ? "bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100"
+                                          : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                                      }`}
+                                    >
+                                      {isExpanded ? (
+                                        <ChevronDown className="w-3 h-3" />
+                                      ) : (
+                                        <ChevronRight className="w-3 h-3" />
+                                      )}
+                                      <span>
+                                        {nestedGroups.length > 0
+                                          ? `Nested Menu (${nestedGroups.length} section${nestedGroups.length > 1 ? "s" : ""} · ${nestedLinkCount} links)`
+                                          : "Nested Menu (e.g. Shop by Budget)"}
+                                      </span>
+                                    </button>
+                                    {isExpanded && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleAddNestedGroup(gIdx, sIdx)}
+                                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-700 hover:text-indigo-900 cursor-pointer"
+                                      >
+                                        <Plus className="w-3 h-3" />
+                                        Add Nested Section
+                                      </button>
+                                    )}
+                                  </div>
+
+                                  {isExpanded && (
+                                    <div className="mt-2.5 ml-2 pl-3 border-l-2 border-indigo-200 space-y-2.5">
+                                      {nestedGroups.length === 0 ? (
+                                        <div className="text-[11px] text-slate-400 py-1">
+                                          No nested section yet. Click &ldquo;Add Nested Section&rdquo; to show sub-options inside &ldquo;{sub.label || "this item"}&rdquo;.
+                                        </div>
+                                      ) : (
+                                        nestedGroups.map((ng, ngIdx) => (
+                                          <div
+                                            key={`ng-${gIdx}-${sIdx}-${ngIdx}`}
+                                            className="p-2.5 bg-indigo-50/40 border border-indigo-100 rounded-lg space-y-2"
+                                          >
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                              <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700">
+                                                Nested Section #{ngIdx + 1}
+                                              </span>
+                                              <div className="flex items-center gap-1.5">
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    handleUpdateNestedGroup(gIdx, sIdx, ngIdx, {
+                                                      isVisible: ng.isVisible === false,
+                                                    })
+                                                  }
+                                                  className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border cursor-pointer ${
+                                                    ng.isVisible !== false
+                                                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                                      : "bg-slate-100 text-slate-500 border-slate-200"
+                                                  }`}
+                                                >
+                                                  {ng.isVisible !== false ? "Show" : "Hide"}
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleRemoveNestedGroup(gIdx, sIdx, ngIdx)}
+                                                  className="p-0.5 text-slate-400 hover:text-red-600 cursor-pointer"
+                                                  title="Delete nested section"
+                                                >
+                                                  <Trash2 className="w-3.5 h-3.5" />
+                                                </button>
+                                              </div>
+                                            </div>
+
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                              <div className="space-y-1">
+                                                <label className="text-[11px] font-semibold text-slate-600">
+                                                  Section Heading
+                                                </label>
+                                                <Input
+                                                  value={ng.group}
+                                                  onChange={(e) =>
+                                                    handleUpdateNestedGroup(gIdx, sIdx, ngIdx, {
+                                                      group: e.target.value,
+                                                    })
+                                                  }
+                                                  placeholder="e.g. Shop by Budget"
+                                                  className="text-xs bg-white"
+                                                />
+                                              </div>
+                                              <div className="space-y-1">
+                                                <label className="text-[11px] font-semibold text-slate-600">
+                                                  Heading URL (Optional)
+                                                </label>
+                                                <Input
+                                                  value={ng.groupHref || ""}
+                                                  onChange={(e) =>
+                                                    handleUpdateNestedGroup(gIdx, sIdx, ngIdx, {
+                                                      groupHref: e.target.value,
+                                                    })
+                                                  }
+                                                  placeholder="e.g. /motorcycle-helmets/full-face-helmets"
+                                                  className="text-xs bg-white font-mono"
+                                                />
+                                              </div>
+                                            </div>
+
+                                            <div className="space-y-2.5">
+                                              {ng.items.map((leaf, lIdx) => (
+                                                <div
+                                                  key={`leaf-${gIdx}-${sIdx}-${ngIdx}-${lIdx}`}
+                                                  className="p-3 bg-white border border-slate-200 rounded-lg space-y-2.5"
+                                                >
+                                                  <div className="flex items-center justify-between gap-2">
+                                                    <span className="text-[11px] font-bold text-slate-500">
+                                                      Sub-link #{lIdx + 1}
+                                                    </span>
+                                                    <div className="flex items-center gap-1.5">
+                                                      <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                          handleMoveNestedItem(gIdx, sIdx, ngIdx, lIdx, -1)
+                                                        }
+                                                        disabled={lIdx === 0}
+                                                        className="p-1 text-slate-400 hover:text-slate-800 disabled:opacity-25 cursor-pointer"
+                                                        title="Move up"
+                                                      >
+                                                        <ArrowUp className="w-3.5 h-3.5" />
+                                                      </button>
+                                                      <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                          handleMoveNestedItem(gIdx, sIdx, ngIdx, lIdx, 1)
+                                                        }
+                                                        disabled={lIdx === ng.items.length - 1}
+                                                        className="p-1 text-slate-400 hover:text-slate-800 disabled:opacity-25 cursor-pointer"
+                                                        title="Move down"
+                                                      >
+                                                        <ArrowDown className="w-3.5 h-3.5" />
+                                                      </button>
+                                                      <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                          handleUpdateNestedItem(gIdx, sIdx, ngIdx, lIdx, {
+                                                            isVisible: leaf.isVisible === false,
+                                                          })
+                                                        }
+                                                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border cursor-pointer ${
+                                                          leaf.isVisible !== false
+                                                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                                            : "bg-slate-100 text-slate-500 border-slate-200"
+                                                        }`}
+                                                      >
+                                                        {leaf.isVisible !== false ? "Show" : "Hide"}
+                                                      </button>
+                                                      <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                          handleRemoveNestedItem(gIdx, sIdx, ngIdx, lIdx)
+                                                        }
+                                                        className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                                                        title="Delete sub-link"
+                                                      >
+                                                        <Trash2 className="w-3.5 h-3.5" />
+                                                      </button>
+                                                    </div>
+                                                  </div>
+                                                  <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+                                                    <div className="md:col-span-5 space-y-1">
+                                                      <label className="text-[11px] font-medium text-slate-500">
+                                                        Display Label *
+                                                      </label>
+                                                      <Input
+                                                        value={leaf.label}
+                                                        onChange={(e) =>
+                                                          handleUpdateNestedItem(gIdx, sIdx, ngIdx, lIdx, {
+                                                            label: e.target.value,
+                                                          })
+                                                        }
+                                                        placeholder="e.g. Best helmets under Rs.5000"
+                                                        className="text-xs"
+                                                      />
+                                                    </div>
+                                                    <div className="md:col-span-7 space-y-1">
+                                                      <label className="text-[11px] font-medium text-slate-500">
+                                                        URL Path *
+                                                      </label>
+                                                      <Input
+                                                        value={leaf.href}
+                                                        onChange={(e) =>
+                                                          handleUpdateNestedItem(gIdx, sIdx, ngIdx, lIdx, {
+                                                            href: e.target.value,
+                                                          })
+                                                        }
+                                                        placeholder="/motorcycle-helmets/full-face-helmets/..."
+                                                        className="text-xs font-mono"
+                                                      />
+                                                    </div>
+                                                  </div>
+                                                  <div className="space-y-1">
+                                                    <label className="text-[11px] font-medium text-slate-500">
+                                                      Quick-Pick Category from Database (Auto-fills Label &amp; URL)
+                                                    </label>
+                                                    <SearchableSelect
+                                                      options={categorySelectOptions}
+                                                      value={leaf.categorySlug || ""}
+                                                      onChange={(val) => {
+                                                        const choice = categoryChoiceMap.get(val);
+                                                        if (choice) {
+                                                          handleUpdateNestedItem(gIdx, sIdx, ngIdx, lIdx, {
+                                                            label: choice.name,
+                                                            href: choice.href,
+                                                            categorySlug: choice.slug,
+                                                          });
+                                                        } else {
+                                                          handleUpdateNestedItem(gIdx, sIdx, ngIdx, lIdx, {
+                                                            categorySlug: "",
+                                                          });
+                                                        }
+                                                      }}
+                                                      placeholder="Pick category from database..."
+                                                      className="w-full text-xs"
+                                                    />
+                                                  </div>
+                                                </div>
+                                              ))}
+                                              <button
+                                                type="button"
+                                                onClick={() => handleAddNestedItem(gIdx, sIdx, ngIdx)}
+                                                className="w-full py-1 border border-dashed border-indigo-300 rounded-md text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50 flex items-center justify-center gap-1 cursor-pointer"
+                                              >
+                                                <Plus className="w-3 h-3" />
+                                                Add Nested Link
+                                              </button>
+                                            </div>
+                                          </div>
+                                        ))
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </div>
                         ))}
 

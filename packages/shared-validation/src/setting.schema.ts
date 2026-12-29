@@ -63,7 +63,7 @@ const safeBadgeColorSchema = z
   )
   .optional();
 
-export const navbarSubItemConfigSchema = z.object({
+const navbarSubItemBaseSchema = z.object({
   label: z.string().trim().min(1, "Submenu label is required").max(100, "Label is too long"),
   href: safeInternalNavPathSchema,
   isVisible: z.boolean().optional(),
@@ -71,6 +71,18 @@ export const navbarSubItemConfigSchema = z.object({
   badge: z.string().trim().max(30, "Badge text is too long").optional().or(z.literal("")),
   badgeColor: safeBadgeColorSchema,
   categorySlug: z.string().trim().max(150).optional().or(z.literal("")),
+});
+
+export const navbarNestedGroupConfigSchema = z.object({
+  group: z.string().trim().max(100, "Nested group title is too long"),
+  groupHref: optionalSafeInternalNavPathSchema,
+  isVisible: z.boolean().optional(),
+  sortOrder: z.number().finite().min(-1000).max(10000).optional(),
+  items: z.array(navbarSubItemBaseSchema).max(40, "Maximum 40 links per nested group"),
+});
+
+export const navbarSubItemConfigSchema = navbarSubItemBaseSchema.extend({
+  subGroups: z.array(navbarNestedGroupConfigSchema).max(4, "Maximum 4 nested groups per link").optional(),
 });
 
 export const navbarGroupConfigSchema = z.object({

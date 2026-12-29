@@ -51,6 +51,7 @@ export const NavMobileDrawer: React.FC<NavMobileDrawerProps> = ({
 }) => {
   const router = useRouter();
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [expandedNestedKey, setExpandedNestedKey] = useState<string | null>(null);
   const [logoError, setLogoError] = useState(false);
 
   const handleSearchSubmit = (e: React.FormEvent<HTMLFormElement>) => {
@@ -226,6 +227,7 @@ export const NavMobileDrawer: React.FC<NavMobileDrawerProps> = ({
                                     <ul className="flex flex-col gap-0.5 w-full">
                                       {(item.id !== "guides" &&
                                         !item.isCustom &&
+                                        !item.hasCustomSubmenu &&
                                         (item.id === "shop-by-brand"
                                           ? (isBrandsSyncing ?? isNavSyncing)
                                           : (isCategoriesSyncing ?? isNavSyncing)))
@@ -234,58 +236,108 @@ export const NavMobileDrawer: React.FC<NavMobileDrawerProps> = ({
                                               <div className="h-3.5 w-3/4 rounded bg-neutral-100 animate-pulse" />
                                             </li>
                                           ))
-                                        : visibleItems.map((link, lIdx) => (
+                                        : visibleItems.map((link, lIdx) => {
+                                          const hasSubGroups = Array.isArray(link.subGroups) && link.subGroups.length > 0;
+                                          const nestedKey = `${item.id}-${gIdx}-${lIdx}`;
+                                          const isNestedOpen = expandedNestedKey === nestedKey;
+                                          return (
                                         <li key={lIdx} className="w-full">
-                                          <Link
-                                            href={link.href}
-                                            onClick={onClose}
-                                            onMouseEnter={() => {
-                                              if (link.href && link.href !== "#") router.prefetch(link.href);
-                                            }}
-                                            className={`cursor-pointer transition-colors duration-150 flex items-center gap-2.5 group/item w-full ${
-                                              !shouldShowHeader
-                                                ? "text-[13px] font-medium text-neutral-700 hover:text-brand hover:bg-neutral-50 rounded-xl px-3 py-2"
-                                                : "text-[13px] font-medium text-neutral-600 hover:text-neutral-950 hover:bg-neutral-50 rounded-lg px-2.5 py-1.5"
-                                            }`}
-                                          >
-                                            {link.logoUrl ? (
-                                              <div className="w-10 h-5 flex items-center justify-center shrink-0">
-                                                <CdnImage
-                                                  src={link.logoUrl}
-                                                  alt={link.label}
-                                                  width={40}
-                                                  height={20}
-                                                  unoptimized
-                                                  className="object-contain max-h-full max-w-full group-hover/item:scale-105 transition-transform duration-150"
-                                                />
-                                              </div>
-                                            ) : link.imageUrl ? (
-                                              <div className="relative w-5 h-5 rounded overflow-hidden shrink-0 border border-neutral-200/80 bg-neutral-100">
-                                                <CdnImage
-                                                  src={link.imageUrl}
-                                                  alt={link.label}
-                                                  fill
-                                                  sizes="20px"
-                                                  unoptimized
-                                                  className="object-cover group-hover/item:scale-105 transition-transform duration-150"
-                                                />
-                                              </div>
-                                            ) : null}
-                                            <span className="group-hover/item:translate-x-0.5 transition-transform duration-150 flex-1 min-w-0 break-words whitespace-normal leading-snug flex items-center gap-1.5">
-                                              <span>{link.label}</span>
-                                              {link.badge && (
-                                                <span
-                                                  className={`inline-flex items-center text-[8.5px] font-medium px-1.5 py-0.5 rounded-full uppercase tracking-wide text-white shadow-2xs leading-none shrink-0 ${
-                                                    link.badgeColor || "bg-brand"
+                                          <div className="flex items-center gap-1 w-full">
+                                            <Link
+                                              href={link.href}
+                                              onClick={onClose}
+                                              onMouseEnter={() => {
+                                                if (link.href && link.href !== "#") router.prefetch(link.href);
+                                              }}
+                                              className={`cursor-pointer transition-colors duration-150 flex items-center gap-2.5 group/item flex-1 min-w-0 ${
+                                                !shouldShowHeader
+                                                  ? "text-[13px] font-medium text-neutral-700 hover:text-brand hover:bg-neutral-50 rounded-xl px-3 py-2"
+                                                  : "text-[13px] font-medium text-neutral-600 hover:text-neutral-950 hover:bg-neutral-50 rounded-lg px-2.5 py-1.5"
+                                              }`}
+                                            >
+                                              {link.logoUrl ? (
+                                                <div className="w-10 h-5 flex items-center justify-center shrink-0">
+                                                  <CdnImage
+                                                    src={link.logoUrl}
+                                                    alt={link.label}
+                                                    width={40}
+                                                    height={20}
+                                                    unoptimized
+                                                    className="object-contain max-h-full max-w-full group-hover/item:scale-105 transition-transform duration-150"
+                                                  />
+                                                </div>
+                                              ) : link.imageUrl ? (
+                                                <div className="relative w-5 h-5 rounded overflow-hidden shrink-0 border border-neutral-200/80 bg-neutral-100">
+                                                  <CdnImage
+                                                    src={link.imageUrl}
+                                                    alt={link.label}
+                                                    fill
+                                                    sizes="20px"
+                                                    unoptimized
+                                                    className="object-cover group-hover/item:scale-105 transition-transform duration-150"
+                                                  />
+                                                </div>
+                                              ) : null}
+                                              <span className="group-hover/item:translate-x-0.5 transition-transform duration-150 flex-1 min-w-0 break-words whitespace-normal leading-snug flex items-center gap-1.5">
+                                                <span>{link.label}</span>
+                                                {link.badge && (
+                                                  <span
+                                                    className={`inline-flex items-center text-[8.5px] font-medium px-1.5 py-0.5 rounded-full uppercase tracking-wide text-white shadow-2xs leading-none shrink-0 ${
+                                                      link.badgeColor || "bg-brand"
+                                                    }`}
+                                                  >
+                                                    {link.badge}
+                                                  </span>
+                                                )}
+                                              </span>
+                                            </Link>
+                                            {hasSubGroups && (
+                                              <button
+                                                type="button"
+                                                aria-label={`Toggle ${link.label} submenu`}
+                                                onClick={() =>
+                                                  setExpandedNestedKey(isNestedOpen ? null : nestedKey)
+                                                }
+                                                className="p-2 rounded-lg text-neutral-500 hover:bg-neutral-100 shrink-0 cursor-pointer"
+                                              >
+                                                <ChevronDownIcon
+                                                  className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                                                    isNestedOpen ? "rotate-180 text-brand" : ""
                                                   }`}
-                                                >
-                                                  {link.badge}
-                                                </span>
-                                              )}
-                                            </span>
-                                          </Link>
+                                                />
+                                              </button>
+                                            )}
+                                          </div>
+                                          {hasSubGroups && isNestedOpen && (
+                                            <div className="ml-3 pl-3 my-1 border-l-2 border-neutral-200/80 space-y-2">
+                                              {(link.subGroups || []).map((sg, sgIdx) => (
+                                                <div key={sgIdx}>
+                                                  {sg.group && (
+                                                    <div className="text-[10.5px] font-bold uppercase tracking-wider text-neutral-500 px-2 py-1 flex items-center gap-1.5">
+                                                      <span className="w-1 h-1 rounded-full bg-banner shrink-0" />
+                                                      <span>{sg.group}</span>
+                                                    </div>
+                                                  )}
+                                                  <ul className="space-y-0.5">
+                                                    {sg.items.map((nestedLink, nlIdx) => (
+                                                      <li key={nlIdx}>
+                                                        <Link
+                                                          href={nestedLink.href}
+                                                          onClick={onClose}
+                                                          className="block text-[12.5px] text-neutral-600 hover:text-brand hover:bg-neutral-50 rounded-lg px-2 py-1.5 transition-colors"
+                                                        >
+                                                          {nestedLink.label}
+                                                        </Link>
+                                                      </li>
+                                                    ))}
+                                                  </ul>
+                                                </div>
+                                              ))}
+                                            </div>
+                                          )}
                                         </li>
-                                      ))}
+                                          );
+                                        })}
                                     </ul>
                                   </div>
                                 );

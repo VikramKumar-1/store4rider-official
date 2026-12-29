@@ -996,8 +996,16 @@ describe("Navbar & Submenu Navigation Integrity Suite", () => {
           .find((i) => i.id === "helmets")
           ?.megaMenuItems?.find((g) => g.group === "Types")?.items || [];
 
-      const between5k6k = typesItems.find((x) => x.label === "Helmets Between Rs.5000-6000");
-      const under5k = typesItems.find((x) => x.label === "Best helmets under Rs.5000");
+      const fullFaceItem = typesItems.find((x) => x.label === "Full Face Helmets");
+      const shopByBudgetItems =
+        fullFaceItem?.subGroups?.find((sg) => sg.group === "Shop by Budget")?.items || [];
+
+      // Budget subcategories MUST live under Full Face Helmets -> Shop by Budget (never duplicated flat in Types)
+      expect(typesItems.find((x) => x.label === "Helmets Between Rs.5000-6000")).toBeUndefined();
+      expect(typesItems.find((x) => x.label === "Best helmets under Rs.5000")).toBeUndefined();
+
+      const between5k6k = shopByBudgetItems.find((x) => x.label === "Helmets Between Rs.5000-6000");
+      const under5k = shopByBudgetItems.find((x) => x.label === "Best helmets under Rs.5000");
       const deepL3 = typesItems.find((x) => x.label === "Carbon Under 6000");
       const childOfDeleted = typesItems.find((x) => x.label === "Child Of Deleted");
 
@@ -1046,9 +1054,91 @@ describe("Navbar & Submenu Navigation Integrity Suite", () => {
         resolvedNested
           .find((i) => i.id === "helmets")
           ?.megaMenuItems?.find((g) => g.group === "Types")?.items || [];
+      const nestedBudgetItems =
+        nestedTypes
+          .find((x) => x.label === "Full Face Helmets")
+          ?.subGroups?.find((sg) => sg.group === "Shop by Budget")?.items || [];
       expect(
-        nestedTypes.find((x) => x.label === "Helmets Between Rs.5000-6000")?.href
+        nestedBudgetItems.find((x) => x.label === "Helmets Between Rs.5000-6000")?.href
       ).toBe("/motorcycle-helmets/full-face-helmets/helmets-between-rs-5000-6000");
+    });
+
+    it("includes 4 budget subcategories under Full Face Helmets -> Shop by Budget and supports default-slot overrides", () => {
+      const resolvedDefault = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, [], []);
+      const helmets = resolvedDefault.find((i) => i.id === "helmets");
+      const fullFace = helmets?.megaMenuItems
+        ?.find((g) => g.group === "Types")
+        ?.items.find((x) => x.label === "Full Face Helmets");
+      const budgetGroup = fullFace?.subGroups?.find((sg) => sg.group === "Shop by Budget");
+      expect(budgetGroup?.items.map((x) => x.label)).toEqual([
+        "Best helmets under Rs.5000",
+        "Helmets Between Rs.5000-6000",
+        "Helmets Between Rs.6000-10000",
+        "Premium Full Face Helmets",
+      ]);
+
+      // Hiding one budget category in Admin -> Categories removes it cleanly from Shop by Budget
+      const resolvedWithHidden = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, [], [
+        {
+          _id: "c-hidden-budget",
+          name: "Premium Full Face Helmets",
+          slug: "premium-full-face-helmets",
+          includeInMenu: false,
+        },
+      ]);
+      const budgetAfterHide = resolvedWithHidden
+        .find((i) => i.id === "helmets")
+        ?.megaMenuItems?.find((g) => g.group === "Types")
+        ?.items.find((x) => x.label === "Full Face Helmets")
+        ?.subGroups?.find((sg) => sg.group === "Shop by Budget");
+      expect(budgetAfterHide?.items).toHaveLength(3);
+
+      // Saved megaMenuGroups override on a default slot (helmets) replaces its menu cleanly
+      const resolvedOverride = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, [], [], {
+        items: [
+          {
+            id: "helmets",
+            isCustom: false,
+            isVisible: true,
+            sortOrder: 1,
+            megaMenuGroups: [
+              {
+                group: "Types",
+                isVisible: true,
+                sortOrder: 1,
+                items: [
+                  {
+                    label: "Full Face Helmets",
+                    href: "/motorcycle-helmets/full-face-helmets",
+                    isVisible: true,
+                    sortOrder: 1,
+                    subGroups: [
+                      {
+                        group: "Shop by Budget",
+                        isVisible: true,
+                        sortOrder: 1,
+                        items: [
+                          {
+                            label: "Under 5K",
+                            href: "/motorcycle-helmets/full-face-helmets/best-helmets-under-rs-5000",
+                            isVisible: true,
+                            sortOrder: 1,
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+      const overriddenHelmets = resolvedOverride.find((i) => i.id === "helmets");
+      expect(overriddenHelmets?.hasCustomSubmenu).toBe(true);
+      expect(
+        overriddenHelmets?.megaMenuItems?.[0].items[0].subGroups?.[0].items.map((x) => x.label)
+      ).toEqual(["Under 5K"]);
     });
   });
 });

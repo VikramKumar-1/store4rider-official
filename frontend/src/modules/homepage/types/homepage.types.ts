@@ -4,6 +4,35 @@
  * Strictly presentational data structures with zero business/domain logic.
  */
 
+export interface NavMenuSubGroup {
+  group: string;
+  groupHref?: string;
+  items: {
+    label: string;
+    href: string;
+    logoUrl?: string;
+    imageUrl?: string;
+    badge?: string;
+    badgeColor?: string;
+  }[];
+}
+
+export interface NavMenuLinkItem {
+  label: string;
+  href: string;
+  logoUrl?: string;
+  imageUrl?: string;
+  badge?: string;
+  badgeColor?: string;
+  subGroups?: NavMenuSubGroup[];
+}
+
+export interface NavMenuGroup {
+  group: string;
+  groupHref?: string;
+  items: NavMenuLinkItem[];
+}
+
 /**
  * Interface representing a item link in the header navigation bar.
  */
@@ -13,7 +42,8 @@ export interface NavLinkItem {
   href: string;
   hasDropdown?: boolean;
   isCustom?: boolean;
-  megaMenuItems?: { group: string; groupHref?: string; items: { label: string; href: string; logoUrl?: string; imageUrl?: string; badge?: string; badgeColor?: string }[] }[];
+  hasCustomSubmenu?: boolean;
+  megaMenuItems?: NavMenuGroup[];
   megaMenuFeatured?: {
     title?: string;
     items?: {

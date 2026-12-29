@@ -10,7 +10,33 @@ export const DEFAULT_NAV_ITEMS: NavItem[] = [
       {
         group: "Types",
         items: [
-          { label: "Full Face Helmets", href: "/motorcycle-helmets/full-face-helmets" },
+          {
+            label: "Full Face Helmets",
+            href: "/motorcycle-helmets/full-face-helmets",
+            subGroups: [
+              {
+                group: "Shop by Budget",
+                items: [
+                  {
+                    label: "Best helmets under Rs.5000",
+                    href: "/motorcycle-helmets/full-face-helmets/best-helmets-under-rs-5000",
+                  },
+                  {
+                    label: "Helmets Between Rs.5000-6000",
+                    href: "/motorcycle-helmets/full-face-helmets/helmets-between-rs-5000-6000",
+                  },
+                  {
+                    label: "Helmets Between Rs.6000-10000",
+                    href: "/motorcycle-helmets/full-face-helmets/helmets-between-rs-6000-10000",
+                  },
+                  {
+                    label: "Premium Full Face Helmets",
+                    href: "/motorcycle-helmets/full-face-helmets/premium-full-face-helmets",
+                  },
+                ],
+              },
+            ],
+          },
           { label: "Modular / Flip Up Helmets", href: "/motorcycle-helmets/modular-helmets" },
           { label: "Off Road Helmets", href: "/motorcycle-helmets/off-road-helmets" },
           { label: "Open Face Helmets", href: "/motorcycle-helmets/open-face-helmets" },

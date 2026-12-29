@@ -226,4 +226,37 @@ describe("AdminNavbarSettings", () => {
     });
     expect(screen.getByLabelText("Show Exhausts")).toBeDefined();
   });
+
+  it("allows editing the default Helmets menu including Full Face Helmets -> Shop by Budget nested links", async () => {
+    renderWithQueryClient(<AdminNavbarSettings />);
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Edit Helmets menu")).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByLabelText("Edit Helmets menu"));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Editing Default Menu: Helmets/i)).toBeDefined();
+    });
+
+    // Nested section for Full Face Helmets -> Shop by Budget is auto-expanded & pre-populated
+    expect(screen.getByDisplayValue("Shop by Budget")).toBeDefined();
+    expect(screen.getByDisplayValue("Best helmets under Rs.5000")).toBeDefined();
+    expect(screen.getByDisplayValue("Helmets Between Rs.5000-6000")).toBeDefined();
+    expect(screen.getByDisplayValue("Helmets Between Rs.6000-10000")).toBeDefined();
+    expect(screen.getByDisplayValue("Premium Full Face Helmets")).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", { name: /save & publish/i }));
+
+    await waitFor(() => {
+      expect(apiPutMock).toHaveBeenCalledTimes(1);
+    });
+
+    const items = apiPutMock.mock.calls[0][1].navbarConfig.items;
+    const helmets = items.find((i: any) => i.id === "helmets");
+    expect(helmets.isCustom).toBe(false);
+    expect(helmets.megaMenuGroups[0].items[0].subGroups[0].group).toBe("Shop by Budget");
+    expect(helmets.megaMenuGroups[0].items[0].subGroups[0].items).toHaveLength(4);
+  });
 });
