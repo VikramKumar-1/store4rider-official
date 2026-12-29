@@ -277,4 +277,68 @@ describe("Storefront Category Visibility Preview & Instant Hide Override", () =>
     expect(screen.getByText(/Helmets Between Rs\.5000-6000/i)).toBeDefined();
     expect(screen.getByText(/Included dynamically via price range rule/i)).toBeDefined();
   });
+
+  it("shows Axor X-Cross Off Road & Motocross Helmets as visible while keeping Off-Road / Motocross Gear auto-blocked", () => {
+    const xCrossTree = [
+      {
+        _id: "id-helmets",
+        name: "Motorcycle Helmets",
+        slug: "motorcycle-helmets",
+        includeInMenu: true,
+        children: [
+          {
+            _id: "id-off-road-helmets",
+            name: "Off Road Helmets",
+            slug: "off-road-helmets",
+            includeInMenu: true,
+            children: [
+              {
+                _id: "id-x-cross",
+                name: "Axor X-Cross Off Road & Motocross Helmets",
+                slug: "axor-x-cross-off-road-motocross-helmets",
+                includeInMenu: false,
+                children: [],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        _id: "id-rg",
+        name: "Riding Gear",
+        slug: "riding-gear",
+        includeInMenu: true,
+        children: [
+          {
+            _id: "id-mx-gear",
+            name: "Off-Road / Motocross Gear",
+            slug: "off-road-motocross-riding-gear",
+            includeInMenu: true,
+            children: [],
+          },
+        ],
+      },
+    ];
+
+    const entries = computeStorefrontCategoryVisibility({
+      productName: "Axor X-Cross Dual Visor SC Dual Sport Matt Helmet",
+      categoryId: "motorcycle-helmets",
+      categorySlugs: [
+        "motorcycle-helmets",
+        "off-road-helmets",
+        "axor-x-cross-off-road-motocross-helmets",
+        "off-road-motocross-riding-gear",
+      ],
+      hiddenCategorySlugs: [],
+      dbCategories: xCrossTree,
+    });
+
+    const bySlug = new Map(entries.map((e) => [e.slug, e]));
+    expect(bySlug.get("motorcycle-helmets")?.status).toBe("visible");
+    expect(bySlug.get("off-road-helmets")?.status).toBe("visible");
+    expect(bySlug.get("axor-x-cross-off-road-motocross-helmets")?.status).toBe("visible");
+    expect(bySlug.get("axor-x-cross-off-road-motocross-helmets")?.source).toBe("additional");
+    expect(bySlug.get("off-road-motocross-riding-gear")?.status).toBe("auto_blocked");
+    expect(bySlug.get("riding-gear")?.status).toBe("auto_blocked");
+  });
 });

@@ -268,7 +268,7 @@ export function getCategoryRegexRule(categorySlug: string): any {
         { name: { $not: /\b(hip|elbow|shoulder|back|chest|tailbone)\b/i } }
       ]
     };
-  } else if (cleanSlug.includes("off-road-motocross") || (cleanSlug.includes("off-road") && !cleanSlug.includes("helmet") && !cleanSlug.includes("boot"))) {
+  } else if ((cleanSlug.includes("off-road-motocross") || cleanSlug.includes("off-road")) && !cleanSlug.includes("helmet") && !cleanSlug.includes("boot")) {
     // Discipline page: requires product to be actual gear, not just tagged 'off-road'
     regexRule = {
       $and: [

@@ -504,6 +504,116 @@ describe("ProductValidator Category Query Isolation & Rally Tower Alias", () => 
     expect(matchesFilterDoc(mxAnd, blockedProducts[0])).toBe(false); // Cramster Colt Lite Saddlebags 54L
   });
 
+  it("does not apply riding-gear exclusions to helmet subcategories containing off-road-motocross (e.g. Axor X-Cross)", async () => {
+    const {
+      buildCategoryExclusionConditions,
+      doesProductMatchCategoryFacet,
+    } = await import("../product.category-constants");
+    const { getCategoryRegexRule } = await import("../product.utils");
+
+    const matchesClause = (clause: any, doc: Record<string, any>): boolean => {
+      if (!clause || typeof clause !== "object") return true;
+      if (Array.isArray(clause.$and)) {
+        return clause.$and.every((sub: any) => matchesClause(sub, doc));
+      }
+      if (Array.isArray(clause.$or)) {
+        return clause.$or.some((sub: any) => matchesClause(sub, doc));
+      }
+      for (const [key, cond] of Object.entries(clause)) {
+        if (key === "$and" || key === "$or") continue;
+        const val = doc[key];
+        if (cond && typeof cond === "object" && !(cond instanceof RegExp)) {
+          const op = cond as Record<string, any>;
+          if (op.$not instanceof RegExp) {
+            if (typeof val === "string" && op.$not.test(val)) return false;
+          }
+          if (Array.isArray(op.$in)) {
+            const matched = Array.isArray(val)
+              ? val.some((v) => op.$in.includes(v))
+              : op.$in.includes(val);
+            if (!matched) return false;
+          }
+          if (Array.isArray(op.$nin)) {
+            const blocked = Array.isArray(val)
+              ? val.some((v) => op.$nin.includes(v))
+              : op.$nin.includes(val);
+            if (blocked) return false;
+          }
+        } else if (cond instanceof RegExp) {
+          if (typeof val !== "string" || !cond.test(val)) return false;
+        }
+      }
+      return true;
+    };
+
+    const xCrossSlug = "axor-x-cross-off-road-motocross-helmets";
+    const xCrossHelmet = {
+      _id: "6cc000000000000000000001",
+      name: "Axor X-Cross Dual Visor SC Dual Sport Matt Helmet",
+      sku: "AXCDVSCORMH",
+      categoryId: "motorcycle-helmets",
+      categorySlugs: [
+        "motorcycle-helmets",
+        "off-road-helmets",
+        xCrossSlug,
+        "off-road-motocross-riding-gear",
+      ],
+      hiddenCategorySlugs: [],
+    };
+    const xCrossVisor = {
+      _id: "6cc000000000000000000002",
+      name: "Axor X-Cross Replacement Visor Clear",
+      sku: "AXCXVISORCLR",
+      categoryId: "helmet-accessories",
+      categorySlugs: ["helmet-accessories", xCrossSlug],
+      hiddenCategorySlugs: [],
+    };
+
+    // Query for nested URL path resolves to xCrossSlug and returns genuine X-Cross helmets
+    const req = createMockReq(
+      `http://localhost/api/products?category=motorcycle-helmets/off-road-helmets/${xCrossSlug}`
+    );
+    const andConditions = (
+      ProductValidator.validateListQuery(req, undefined, { [xCrossSlug]: "off-road-helmets" })
+        .filters as any
+    ).$and;
+    // Filter to category/name/slug/hidden clauses (skip stock/price/status clauses not populated on fixture)
+    const catClauses = andConditions.filter(
+      (c: any) =>
+        !(
+          c.slug?.$not ||
+          c.$or?.some((s: any) => s.basePrice || s.allowBackorders)
+        )
+    );
+    expect(matchesClause({ $and: catClauses }, xCrossHelmet)).toBe(true);
+    expect(matchesClause({ $and: catClauses }, xCrossVisor)).toBe(false);
+
+    // Facet matching stays in parity with listing query
+    expect(doesProductMatchCategoryFacet(xCrossHelmet, xCrossSlug)).toBe(true);
+    expect(doesProductMatchCategoryFacet(xCrossVisor, xCrossSlug)).toBe(false);
+
+    // X-Cross helmet stays blocked on the Off-Road / Motocross Gear discipline page
+    const mxGearReq = createMockReq(
+      "http://localhost/api/products?category=off-road-motocross-riding-gear"
+    );
+    const mxGearCatClauses = (ProductValidator.validateListQuery(mxGearReq).filters as any).$and.filter(
+      (c: any) =>
+        !(
+          c.slug?.$not ||
+          c.$or?.some((s: any) => s.basePrice || s.allowBackorders)
+        )
+    );
+    expect(matchesClause({ $and: mxGearCatClauses }, xCrossHelmet)).toBe(false);
+    expect(doesProductMatchCategoryFacet(xCrossHelmet, "off-road-motocross-riding-gear")).toBe(
+      false
+    );
+
+    // Helmet guardrail still applies to X-Cross (excludes standalone visors, pads, etc.)
+    const xCrossExcludes = buildCategoryExclusionConditions(xCrossSlug);
+    expect(xCrossExcludes.some((c: any) => c.categorySlugs?.$nin)).toBe(false);
+    expect(getCategoryRegexRule(xCrossSlug).$or[0].$and).toBeUndefined();
+  });
+
   it("honors per-product hiddenCategorySlugs on storefront queries without leaking into sibling categories or hiding from admin", async () => {
     const touringReq = createMockReq("http://localhost/api/products?category=touring-gear");
     const touringAnd = (ProductValidator.validateListQuery(touringReq).filters as any).$and;

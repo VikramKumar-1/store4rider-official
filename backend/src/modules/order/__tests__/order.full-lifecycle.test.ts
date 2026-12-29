@@ -513,7 +513,7 @@ describe("Order Full Lifecycle (Isolated Synthetic Products — Tax, Promo, DB T
     await OrderService.handleWebhook("{}", {}, "payu");
     expect(productsDb.get(TEST_HELMET_ID).variants[0].stock).toBe(4);
 
-    // Step F: Stock exhaustion during late payment capture -> NEVER auto-refunds; queues manual refund review
+    // Step F: Stock exhaustion during late payment capture (race condition) -> triggers automatic refund
     gatewayMock.createOrder.mockResolvedValueOnce({ gatewayOrderId: "TXN_OOS_2", gatewayResponse: {} });
     const oosOrder = await OrderService.createOrder("test_user_1", {
       items: [{ productId: TEST_GLOVE_ID, quantity: 1 }],
@@ -534,10 +534,22 @@ describe("Order Full Lifecycle (Isolated Synthetic Products — Tax, Promo, DB T
       },
     });
     await OrderService.handleWebhook("{}", {}, "payu");
-    expect(gatewayMock.initiateRefund).not.toHaveBeenCalled();
+    expect(gatewayMock.initiateRefund).toHaveBeenCalledTimes(1);
+    expect(gatewayMock.initiateRefund).toHaveBeenCalledWith(
+      expect.objectContaining({
+        gatewayOrderId: "TXN_OOS_2",
+        gatewayPaymentId: "MIH_OOS_2",
+        amount: oosOrder.amount,
+      })
+    );
     expect(ordersDb.get(oosOrder.orderId).status).toBe("failed");
     const oosPay = Array.from(paymentsDb.values()).find((p) => p.orderId === oosOrder.orderId);
-    expect(oosPay.status).toBe("captured");
+    expect(oosPay.status).toBe("refunded");
+    expect(oosPay.refunds).toHaveLength(1);
+    expect(oosPay.refunds[0]).toMatchObject({
+      refundId: "REF_AUTO_1",
+      amount: oosOrder.amount,
+    });
   });
 
   it("4. Full Fulfillment Chain: Order Placed -> Confirmed -> Packed -> Shipped (In Transit) -> Delivered -> Cancel Blocked", async () => {

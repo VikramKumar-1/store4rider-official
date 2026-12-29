@@ -1749,8 +1749,14 @@ export function buildCategoryExclusionConditions(cleanSlug: string): Record<stri
   const exhaustNamePattern = /\b(exhausts?|silencers?|mufflers?|db\s*killers?|slip[-_\s]?on)\b(?!\s*(?:guard|protector|slider|shield|heat\s*shield))/i;
   const casualApparelPattern = /\b(t[-_\s]?shirts?|tees?|hoodies?|sweatshirts?)\b/i;
 
-  if (cleanSlug === "riding-gear" || cleanSlug.includes("off-road-motocross") || cleanSlug.includes("monsoon-gear")) {
-    const isOffRoadMotocross = cleanSlug.includes("off-road-motocross");
+  const isOffRoadMotocrossGear =
+    cleanSlug.includes("off-road-motocross") &&
+    !cleanSlug.includes("helmet") &&
+    !cleanSlug.includes("bag") &&
+    !cleanSlug.includes("luggage");
+
+  if (cleanSlug === "riding-gear" || isOffRoadMotocrossGear || cleanSlug.includes("monsoon-gear")) {
+    const isOffRoadMotocross = isOffRoadMotocrossGear;
     const excludedCategorySlugs = isOffRoadMotocross
       ? NON_RIDING_GEAR_BASE_SLUGS
       : NON_RIDING_GEAR_WITH_HELMET_ACC_SLUGS;

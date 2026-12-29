@@ -276,13 +276,18 @@ function isAutoBlockedOnCategory(
   assignedSlugs: Set<string>
 ): boolean {
   const clean = targetSlug.toLowerCase().trim();
+  const isOffRoadMotocrossGear =
+    clean.includes("off-road-motocross") &&
+    !clean.includes("helmet") &&
+    !clean.includes("bag") &&
+    !clean.includes("luggage");
   if (
     clean === "riding-gear" ||
-    clean.includes("off-road-motocross") ||
+    isOffRoadMotocrossGear ||
     clean.includes("monsoon-gear")
   ) {
     if (RIDING_GEAR_GUARD_NAME_RE.test(productName)) return true;
-    const isMx = clean.includes("off-road-motocross");
+    const isMx = isOffRoadMotocrossGear;
     if (!isMx && /\bgoggles?\b/i.test(productName)) return true;
     for (const s of assignedSlugs) {
       if (NON_RIDING_GEAR_SLUG_SET.has(s)) return true;
