@@ -76,6 +76,14 @@ const nextConfig = {
         destination: '/motorcycle-helmets/ls2-ff800-storm-ii-helmets-touring-range',
         permanent: true,
       },
+      // Redirect legacy /products/:slug URLs at the HTTP layer (before loading.tsx streaming)
+      // so crawlers receive a clean permanent redirect instead of HTML without canonical metadata.
+      // Must stay strictly after the specific /products/ls2-... overrides above.
+      {
+        source: '/products/:slug',
+        destination: '/:slug',
+        permanent: true,
+      },
       {
         source: '/pub/media/:path*',
         destination: '/motorcycle-accessories-online',

@@ -1,11 +1,11 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { notFound, useRouter } from "next/navigation";
 import { IBlogPost, IGuidePost } from "@store4riders/shared-types";
-import { slugify, resolveActiveSpecialPrice } from "@store4riders/shared-utils";
+import { decodeHtmlEntities, slugify, resolveActiveSpecialPrice } from "@store4riders/shared-utils";
 import { cleanRichContent, handleRichTextClick } from "@/core/utils/cleanRichContent";
 import { apiClient } from "@/core/api/client";
 import { toast } from "sonner";
@@ -104,6 +104,10 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
   const { data: relatedPosts = [] } = useRelatedBlogPosts(post?.slug || slug, 3, {
     initialData: initialRelatedPosts,
   });
+  const subscribeEmailId = useId();
+  const commentAuthorId = useId();
+  const commentEmailId = useId();
+  const commentTextId = useId();
   const { data: relatedProducts = [] } = useRelatedBlogProducts(post?.slug || slug);
   const { data: comments = [] } = useBlogComments(post?.slug || slug);
   const submitCommentMutation = useSubmitBlogComment(post?.slug || slug);
@@ -179,8 +183,11 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
 
   const videoEmbed = getVideoEmbedInfo((post as IBlogPost)?.videoUrl);
   const heroImage = normalizeExternalImageUrl(post.featuredImage);
-  const summaryText =
-    (post as IBlogPost).excerpt || (post as IGuidePost).description || "";
+  const displayTitle = decodeHtmlEntities(post.title);
+  const displayCategoryName = decodeHtmlEntities(post.categoryName);
+  const summaryText = decodeHtmlEntities(
+    (post as IBlogPost).excerpt || (post as IGuidePost).description || ""
+  );
 
   const rawPublishedDate =
     (post as IBlogPost).publishedAt || (post as IGuidePost).publishedDate;
@@ -263,14 +270,14 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
                 href={`/guides/category/${post.categorySlug}`}
                 className="inline-block bg-brand/10 text-brand text-[11px] font-bold uppercase tracking-wider px-3 py-1 rounded-full hover:bg-brand hover:text-white transition-colors"
               >
-                {post.categoryName}
+                {displayCategoryName}
               </Link>
             )}
           </div>
 
           {/* Headline - CSS Selector matched in speakable spec */}
           <h1 className="guide-headline text-xl sm:text-2xl lg:text-[28px] font-sans font-bold text-neutral-900 tracking-tight leading-snug mb-2.5 break-words">
-            {post.title}
+            {displayTitle}
           </h1>
 
           {/* Excerpt / Summary */}
@@ -512,7 +519,11 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
               ) : (
                 <form onSubmit={handleGuideSubscribe} noValidate className="space-y-1.5">
                   <div className="flex flex-col sm:flex-row gap-2.5">
+                    <label htmlFor={subscribeEmailId} className="sr-only">
+                      Email address for guide updates
+                    </label>
                     <input
+                      id={subscribeEmailId}
                       type="email"
                       required
                       value={guideEmail}
@@ -676,7 +687,11 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
               aria-hidden="true"
             />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label htmlFor={commentAuthorId} className="sr-only">
+                Your name
+              </label>
               <input
+                id={commentAuthorId}
                 type="text"
                 required
                 minLength={2}
@@ -686,7 +701,11 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
                 placeholder="Your Name *"
                 className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-brand"
               />
+              <label htmlFor={commentEmailId} className="sr-only">
+                Your email address
+              </label>
               <input
+                id={commentEmailId}
                 type="email"
                 required
                 maxLength={120}
@@ -696,7 +715,11 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
                 className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-brand"
               />
             </div>
+            <label htmlFor={commentTextId} className="sr-only">
+              Your comment
+            </label>
             <textarea
+              id={commentTextId}
               rows={3}
               required
               minLength={5}

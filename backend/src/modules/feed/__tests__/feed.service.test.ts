@@ -373,6 +373,72 @@ describe("Google Merchant Feed & Product Taxonomy", () => {
       expect(lines[2]).toContain("BXRJ-M-Black/Orange,BXRJ,");
       expect(lines[2]).toContain(",out of stock,");
     });
+
+    it("prefers JPG/PNG over WebP in facebook.csv image_link and falls back to WebP only when no JPG/PNG exists", async () => {
+      vi.spyOn(CategoryModel, "find").mockReturnValue({
+        select: () => ({
+          lean: () => ({
+            exec: vi.fn().mockResolvedValue([]),
+          }),
+        }),
+      } as any);
+
+      vi.spyOn(ProductModel, "find").mockReturnValue({
+        select: () => ({
+          lean: () => ({
+            exec: vi.fn().mockResolvedValue([
+              {
+                _id: "p_stagh",
+                name: "SMK Typhoon Azonix",
+                slug: "smk-typhoon-azonix-gloss-helmet",
+                sku: "STAGH",
+                brand: "SMK",
+                basePrice: 5500,
+                stockStatus: 1,
+                qty: 5,
+                images: [
+                  { url: "https://d2zuvpvc0pfkya.cloudfront.net/catalog/product/s/m/smk_r5.webp?v=2" },
+                  { url: "https://store4riders.s3.ap-south-2.amazonaws.com/catalog/product/s/m/smk_r5.jpg" },
+                ],
+                variants: [
+                  {
+                    sku: "STAGH-L",
+                    price: 5500,
+                    stock: 5,
+                    status: "enabled",
+                    imageUrl: "https://d2zuvpvc0pfkya.cloudfront.net/catalog/product/s/m/smk_r5.webp?v=2",
+                    attributes: { color: "Black", size: "L" },
+                  },
+                ],
+              },
+              {
+                _id: "p_webp_only",
+                name: "Solace WebP Only Jacket",
+                slug: "solace-webp-only",
+                sku: "SOL-W",
+                brand: "Solace",
+                basePrice: 14000,
+                stockStatus: 1,
+                qty: 2,
+                images: [
+                  { url: "https://d2zuvpvc0pfkya.cloudfront.net/uploads/only.webp?v=2" },
+                ],
+                variants: [],
+              },
+            ]),
+          }),
+        }),
+      } as any);
+
+      const csv = await FeedService.generateFacebookCatalogCsv("https://www.store4riders.com");
+      const lines = csv.split("\n");
+      expect(lines[1]).toContain(
+        "https://store4riders.s3.ap-south-2.amazonaws.com/catalog/product/s/m/smk_r5.jpg"
+      );
+      expect(lines[2]).toContain(
+        "https://d2zuvpvc0pfkya.cloudfront.net/uploads/only.webp?v=2"
+      );
+    });
   });
 
   describe("XML sanitization", () => {

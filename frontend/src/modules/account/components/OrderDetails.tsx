@@ -15,6 +15,7 @@ import {
   findExchangeForOrderItem,
   getOrderItemExchangeEligibility,
   isOrderItemExchangeEligible,
+  resolveOrderItemVariantDisplay,
 } from "@store4riders/shared-utils";
 import Link from "next/link";
 import CdnImage from "@/components/ui/CdnImage";
@@ -1245,7 +1246,10 @@ export function OrderDetails({ orderId }: { orderId: string }) {
           const exchangeItemsLabel =
             Array.isArray(activeEx?.items) && activeEx.items.length > 0
               ? activeEx.items
-                  .map((i: any) => `${i.name}${i.variantId ? ` [${i.variantId}]` : ""} x${i.quantity || 1}`)
+                  .map((i: any) => {
+                    const variantDisplay = resolveOrderItemVariantDisplay(i);
+                    return `${i.name}${variantDisplay ? ` [${variantDisplay}]` : ""} x${i.quantity || 1}`;
+                  })
                   .join(", ")
               : activeEx?.requestedItemNames || parsedNote.itemsList;
 
@@ -1875,11 +1879,14 @@ export function OrderDetails({ orderId }: { orderId: string }) {
                         )}
 
                         <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                          {item.variantId && (
-                            <span className="text-[11px] font-semibold text-slate-700 bg-slate-100 border border-slate-200/80 px-2 py-0.5 rounded">
-                              {item.variantId}
-                            </span>
-                          )}
+                          {(() => {
+                            const variantDisplay = resolveOrderItemVariantDisplay(item);
+                            return variantDisplay ? (
+                              <span className="text-[11px] font-semibold text-slate-700 bg-slate-100 border border-slate-200/80 px-2 py-0.5 rounded">
+                                {variantDisplay}
+                              </span>
+                            ) : null;
+                          })()}
                           <span className="text-[11px] text-slate-600 font-medium">
                             Qty: <strong className="text-slate-900">{item.quantity}</strong>
                           </span>

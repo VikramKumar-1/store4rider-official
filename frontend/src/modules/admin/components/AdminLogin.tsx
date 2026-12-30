@@ -4,7 +4,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useLogin } from "@/core/hooks/useAuth";
-import { getAdminLoginPath } from "@/core/api/client";
+import { getAdminForgotPasswordPath } from "@/core/api/client";
 import { useRetryCountdown } from "@/core/hooks/useRetryCountdown";
 import { extractApiErrorInfo } from "@/core/utils/apiError";
 import { RateLimitNotice } from "@/components/ui/RateLimitNotice";
@@ -21,14 +21,25 @@ const adminLoginSchema = z.object({
 
 type AdminLoginInputs = z.infer<typeof adminLoginSchema>;
 
-export function AdminLogin() {
+interface AdminLoginProps {
+  forgotPasswordHref?: string;
+}
+
+export function AdminLogin({ forgotPasswordHref }: AdminLoginProps = {}) {
   const router = useRouter();
   const { isAuthenticated, user } = useAuthStore();
   const loginMutation = useLogin({ disableRedirect: true, scope: "admin" });
   const [showPassword, setShowPassword] = React.useState(false);
   const [isRedirecting, setIsRedirecting] = React.useState(false);
   const [rateLimitMessage, setRateLimitMessage] = React.useState<string | null>(null);
+  const [resolvedForgotHref, setResolvedForgotHref] = React.useState<string>(
+    () => forgotPasswordHref || getAdminForgotPasswordPath(false)
+  );
   const { retryAfterSeconds, formattedWait, isCoolingDown, startCountdown } = useRetryCountdown(0);
+
+  React.useEffect(() => {
+    setResolvedForgotHref(forgotPasswordHref || getAdminForgotPasswordPath());
+  }, [forgotPasswordHref]);
 
   const isSubmitting = loginMutation.isPending || isRedirecting;
 
@@ -108,7 +119,7 @@ export function AdminLogin() {
               Password
             </label>
             <Link
-              href={`${getAdminLoginPath()}/forgot-password`}
+              href={resolvedForgotHref}
               className="text-xs font-semibold text-brand hover:underline"
             >
               Forgot Password?

@@ -1,5 +1,6 @@
 import React, { Suspense } from "react";
 import { notFound } from "next/navigation";
+import { headers } from "next/headers";
 import { Metadata } from "next";
 import ForgotPasswordForm from "@/modules/auth/components/ForgotPasswordForm";
 import { AdminPortalShell } from "@/modules/admin/components/AdminPortalShell";
@@ -31,13 +32,20 @@ export default async function SecretAdminForgotPasswordPage({
     notFound();
   }
 
+  const requestHeaders = await headers();
+  const host = (requestHeaders.get("x-forwarded-host") || requestHeaders.get("host") || "")
+    .split(",")[0]
+    .trim()
+    .toLowerCase();
+  const loginHref = host.startsWith("admin.") ? `/${secretPath}` : `/admin/${secretPath}`;
+
   return (
     <AdminPortalShell
       title="Admin Password Reset"
       subtitle="Enter your staff email to receive a 6-digit verification OTP."
     >
       <Suspense fallback={null}>
-        <ForgotPasswordForm scope="admin" loginHref={`/admin/${secretPath}`} />
+        <ForgotPasswordForm scope="admin" loginHref={loginHref} />
       </Suspense>
     </AdminPortalShell>
   );

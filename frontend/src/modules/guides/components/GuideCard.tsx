@@ -4,6 +4,7 @@ import React from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { IBlogPost, IGuidePost } from "@store4riders/shared-types";
+import { decodeHtmlEntities } from "@store4riders/shared-utils";
 import { normalizeExternalImageUrl } from "@/core/utils/mediaUrlHelper";
 import { Clock, Calendar, ArrowRight, BookOpen } from "lucide-react";
 
@@ -33,7 +34,9 @@ export const GuideCard: React.FC<GuideCardProps> = ({ post, priority = false }) 
       .join("") || "SR";
 
   const imageUrl = normalizeExternalImageUrl(post.featuredImage);
-  const excerpt = (post as IBlogPost).excerpt || (post as IGuidePost).description || "";
+  const displayTitle = decodeHtmlEntities(post.title);
+  const displayCategoryName = decodeHtmlEntities(post.categoryName);
+  const excerpt = decodeHtmlEntities((post as IBlogPost).excerpt || (post as IGuidePost).description || "");
 
   return (
     <article className="group bg-white rounded-2xl border border-neutral-200/90 shadow-sm hover:shadow-xl transition-all duration-300 overflow-hidden flex flex-col h-full min-w-0 hover:-translate-y-1">
@@ -45,7 +48,7 @@ export const GuideCard: React.FC<GuideCardProps> = ({ post, priority = false }) 
         {imageUrl ? (
           <Image
             src={imageUrl}
-            alt={post.title}
+            alt={displayTitle}
             fill
             priority={priority}
             sizes="(max-width: 640px) 100vw, (max-width: 1280px) 50vw, 33vw"
@@ -59,10 +62,10 @@ export const GuideCard: React.FC<GuideCardProps> = ({ post, priority = false }) 
         <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
 
         {/* Category Pill Over Image */}
-        {post.categoryName && (
+        {displayCategoryName && (
           <div className="absolute top-3 left-3 z-10">
             <span className="bg-white/95 backdrop-blur-md text-neutral-900 text-[11px] font-bold uppercase tracking-wider px-3 py-1 rounded-full shadow-sm border border-neutral-100">
-              {post.categoryName}
+              {displayCategoryName}
             </span>
           </div>
         )}
@@ -89,7 +92,7 @@ export const GuideCard: React.FC<GuideCardProps> = ({ post, priority = false }) 
         {/* Title */}
         <h3 className="text-base sm:text-lg font-bold text-neutral-900 group-hover:text-brand transition-colors duration-200 line-clamp-2 leading-snug mb-2.5">
           <Link href={`/guides/post/${post.slug}`}>
-            {post.title}
+            {displayTitle}
           </Link>
         </h3>
 

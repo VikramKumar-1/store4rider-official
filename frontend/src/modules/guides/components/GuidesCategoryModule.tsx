@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { IBlogCategory, IBlogPost } from "@store4riders/shared-types";
+import { decodeHtmlEntities } from "@store4riders/shared-utils";
 import { Breadcrumb } from "@/components/ui/Breadcrumb";
 import { Pagination } from "@/components/ui/Pagination";
 import {
@@ -124,12 +125,12 @@ export const GuidesCategoryModule: React.FC<GuidesCategoryModuleProps> = ({
             </div>
 
             <h1 className="text-2xl sm:text-3xl lg:text-4xl font-sans font-bold tracking-tight text-neutral-900 mb-2.5">
-              {category.name}
+              {decodeHtmlEntities(category.name)}
             </h1>
 
             {category.description && (
               <p className="text-sm sm:text-[15px] text-neutral-600 leading-relaxed mb-5">
-                {category.description}
+                {decodeHtmlEntities(category.description)}
               </p>
             )}
 

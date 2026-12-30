@@ -55,6 +55,8 @@ export interface IProduct {
   metaKeywords?: string | null;
   metaDescription?: string | null;
   googleProductCategory?: string | null;
+  metaOgScrapedAt?: Date | string | null;
+  metaOgScrapeFailedAt?: Date | string | null;
   relatedSkus?: string[];
   upsellSkus?: string[];
   crosssellSkus?: string[];

@@ -30,6 +30,7 @@ const cancellationRequestSchema = new Schema<ICancellationRequest>(
 const orderItemSchema = new Schema<IOrderItem>({
   productId: { type: String, required: true },
   variantId: { type: String },
+  variantLabel: { type: String },
   name: { type: String, required: true },
   sku: { type: String, required: true },
   quantity: { type: Number, required: true },
@@ -82,6 +83,7 @@ const exchangeItemSchema = new Schema<IExchangeItem>(
     orderItemId: { type: String },
     productId: { type: String, required: true },
     variantId: { type: String },
+    variantLabel: { type: String },
     sku: { type: String, required: true },
     name: { type: String, required: true },
     quantity: { type: Number, required: true, default: 1 },

@@ -9,12 +9,21 @@ export const isAdminPortalContext = (): boolean => {
   return pathname.startsWith("/admin") || hostname.startsWith("admin.");
 };
 
-export const getAdminLoginPath = (): string => {
+export const getAdminBasePath = (isAdminSubdomain?: boolean): string => {
   const secretPath = process.env.NEXT_PUBLIC_ADMIN_SECRET_PATH || "rider-staff-gate";
-  if (typeof window !== "undefined" && window.location.hostname.startsWith("admin.")) {
-    return `/${secretPath}?expired=true`;
-  }
-  return `/admin/${secretPath}?expired=true`;
+  const useSubdomain =
+    typeof isAdminSubdomain === "boolean"
+      ? isAdminSubdomain
+      : typeof window !== "undefined" && window.location.hostname.startsWith("admin.");
+  return useSubdomain ? `/${secretPath}` : `/admin/${secretPath}`;
+};
+
+export const getAdminForgotPasswordPath = (isAdminSubdomain?: boolean): string => {
+  return `${getAdminBasePath(isAdminSubdomain)}/forgot-password`;
+};
+
+export const getAdminLoginPath = (): string => {
+  return `${getAdminBasePath()}?expired=true`;
 };
 
 export const apiClient = axios.create({

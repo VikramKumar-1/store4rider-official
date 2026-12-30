@@ -1,5 +1,6 @@
 import { getRobotsMetadata, getSiteUrl } from "@/core/utils/seo-schema";
 import { normalizeExternalImageUrl } from "@/core/utils/mediaUrlHelper";
+import { decodeHtmlEntities } from "@store4riders/shared-utils";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { redirectIfMatchedOrNotFound } from "@/core/utils/urlRedirects";
@@ -38,10 +39,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     };
   }
 
-  const title = post.metaTitle?.trim() || `${post.title} | Store4Riders Guides`;
+  const decodedTitle = decodeHtmlEntities(post.title);
+  const decodedCategoryName = decodeHtmlEntities(post.categoryName);
+  const title = decodeHtmlEntities(post.metaTitle?.trim()) || `${decodedTitle} | Store4Riders Guides`;
   const description =
-    post.metaDescription?.trim() ||
-    post.excerpt?.trim() ||
+    decodeHtmlEntities(post.metaDescription?.trim()) ||
+    decodeHtmlEntities(post.excerpt?.trim()) ||
     "Expert motorcycle riding guides, gear care advice, and maintenance tips by Store4Riders.";
   const canonical = `${getSiteUrl()}/guides/post/${post.slug}`;
   const rawPublished = post.publishedAt || new Date().toISOString();
@@ -65,14 +68,14 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       publishedTime: typeof rawPublished === "string" ? rawPublished : rawPublished.toISOString?.() || undefined,
       modifiedTime: typeof rawModified === "string" ? rawModified : rawModified.toISOString?.() || undefined,
       authors: [post.author?.name || "Store4Riders Team"],
-      section: post.categoryName || "Motorcycle Guides",
+      section: decodedCategoryName || "Motorcycle Guides",
       images: ogImage
         ? [
             {
               url: ogImage,
               width: 1200,
               height: 630,
-              alt: post.title,
+              alt: decodedTitle,
             },
           ]
         : [],
@@ -104,9 +107,9 @@ export default async function GuidePostPage({ params }: Props) {
     { name: "Home", url: "/" },
     { name: "Guides", url: "/guides" },
     ...(post.categorySlug && post.categoryName
-      ? [{ name: post.categoryName, url: `/guides/category/${post.categorySlug}` }]
+      ? [{ name: decodeHtmlEntities(post.categoryName), url: `/guides/category/${post.categorySlug}` }]
       : []),
-    { name: post.title, url: `/guides/post/${post.slug}` },
+    { name: decodeHtmlEntities(post.title), url: `/guides/post/${post.slug}` },
   ];
   const breadcrumbSchema = buildBreadcrumbSchema(breadcrumbItems, siteUrl);
 

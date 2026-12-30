@@ -15,10 +15,12 @@
  * Keeps Mongoose specifics completely hidden from the Service layer.
  */
 import { ProductModel } from "./product.model";
+import mongoose from "mongoose";
 import { IProduct, IProductVariant } from "@store4riders/shared-types";
 import {
   extractChildSkusFromConfigurableVariations,
   findMatchingEmbeddedVariant,
+  getIstTodayUtcMidnight,
 } from "@store4riders/shared-utils";
 import { deleteCache } from "../../core/cache/redis";
 
@@ -26,6 +28,257 @@ const escapeRegex = (str: string) => (str || "").replace(/[-\/\\^$*+?.()|[\]{}]/
 
 const PRODUCT_LIST_PROJECTION =
   "-description -configurableVariations -shortDescription -metaDescription -metaKeywords -faqs -relatedSkus -upsellSkus -crosssellSkus -documents -sizeChart -size_chart";
+
+const HEX_OBJECT_ID_RE = /^[0-9a-fA-F]{24}$/;
+
+/**
+ * Casts 24-char hex `_id` strings (and `$in`/`$nin`/`$eq`/`$ne` values) into
+ * `mongoose.Types.ObjectId` because Mongoose does not auto-cast inside `aggregate($match)`.
+ */
+function castObjectIdValue(val: unknown): unknown {
+  if (typeof val === "string" && HEX_OBJECT_ID_RE.test(val)) {
+    return new mongoose.Types.ObjectId(val);
+  }
+  if (Array.isArray(val)) {
+    return val.map(castObjectIdValue);
+  }
+  if (val && typeof val === "object" && !(val instanceof Date) && !(val instanceof RegExp) && !(val instanceof mongoose.Types.ObjectId)) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (k === "$in" || k === "$nin" || k === "$eq" || k === "$ne") {
+        out[k] = castObjectIdValue(v);
+      } else {
+        out[k] = v;
+      }
+    }
+    return out;
+  }
+  return val;
+}
+
+function castFiltersForAggregate(node: unknown): Record<string, unknown> {
+  if (!node || typeof node !== "object" || Array.isArray(node)) {
+    return (node as Record<string, unknown>) || {};
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+    if (k === "_id") {
+      out[k] = castObjectIdValue(v);
+    } else if (k === "$and" || k === "$or" || k === "$nor") {
+      out[k] = Array.isArray(v) ? v.map((child) => castFiltersForAggregate(child)) : v;
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function toSafeDoubleExpr(input: unknown): Record<string, unknown> {
+  return {
+    $convert: {
+      input,
+      to: "double",
+      onError: 0,
+      onNull: 0,
+    },
+  };
+}
+
+function buildActiveDateWindowExpr(
+  fromExpr: unknown,
+  toExpr: unknown,
+  todayUtcMidnight: Date
+): Record<string, unknown> {
+  return {
+    $and: [
+      { $or: [{ $eq: [fromExpr, null] }, { $lte: [fromExpr, todayUtcMidnight] }] },
+      { $or: [{ $eq: [toExpr, null] }, { $gte: [toExpr, todayUtcMidnight] }] },
+      {
+        $or: [
+          { $eq: [fromExpr, null] },
+          { $eq: [toExpr, null] },
+          { $lte: [fromExpr, toExpr] },
+        ],
+      },
+    ],
+  };
+}
+
+/**
+ * Builds MongoDB aggregation stages computing each product's effective payable price
+ * with parity to `resolveProductPricingSummary()` (IST date windows, root vs in-stock
+ * variant fallback, ignoring expired/invalid special prices >= basePrice).
+ */
+export function buildEffectivePriceSortStages(
+  todayUtcMidnight: Date = getIstTodayUtcMidnight()
+): mongoose.PipelineStage[] {
+  const rootBase = toSafeDoubleExpr("$basePrice");
+  const rootSp = toSafeDoubleExpr("$specialPrice");
+  const rootFrom = { $ifNull: ["$specialPriceFromDate", null] };
+  const rootTo = { $ifNull: ["$specialPriceToDate", null] };
+
+  const allVariants = { $ifNull: ["$variants", []] };
+  const inStockVariants = {
+    $filter: {
+      input: allVariants,
+      as: "v",
+      cond: {
+        $or: [
+          { $eq: [{ $ifNull: ["$allowBackorders", false] }, true] },
+          { $gt: [toSafeDoubleExpr("$$v.stock"), 0] },
+        ],
+      },
+    },
+  };
+
+  const positiveVariantPrices = {
+    $filter: {
+      input: {
+        $map: {
+          input: "$__priceSrcVariants",
+          as: "v",
+          in: toSafeDoubleExpr("$$v.price"),
+        },
+      },
+      as: "pr",
+      cond: { $gt: ["$$pr", 0] },
+    },
+  };
+
+  const activeVariantSpecials = {
+    $filter: {
+      input: {
+        $map: {
+          input: "$__priceSrcVariants",
+          as: "v",
+          in: {
+            $let: {
+              vars: {
+                vPrice: toSafeDoubleExpr("$$v.price"),
+                vSp: toSafeDoubleExpr("$$v.specialPrice"),
+                vFrom: { $ifNull: ["$$v.specialPriceFromDate", rootFrom] },
+                vTo: { $ifNull: ["$$v.specialPriceToDate", rootTo] },
+              },
+              in: {
+                $cond: [
+                  {
+                    $and: [
+                      { $gt: ["$$vSp", 0] },
+                      {
+                        $or: [
+                          {
+                            $lte: [
+                              { $cond: [{ $gt: ["$$vPrice", 0] }, "$$vPrice", "$__effBase"] },
+                              0,
+                            ],
+                          },
+                          {
+                            $lt: [
+                              "$$vSp",
+                              { $cond: [{ $gt: ["$$vPrice", 0] }, "$$vPrice", "$__effBase"] },
+                            ],
+                          },
+                        ],
+                      },
+                      buildActiveDateWindowExpr("$$vFrom", "$$vTo", todayUtcMidnight),
+                    ],
+                  },
+                  "$$vSp",
+                  0,
+                ],
+              },
+            },
+          },
+        },
+      },
+      as: "sp",
+      cond: { $gt: ["$$sp", 0] },
+    },
+  };
+
+  return [
+    {
+      $addFields: {
+        __priceSrcVariants: {
+          $let: {
+            vars: { ins: inStockVariants },
+            in: { $cond: [{ $gt: [{ $size: "$$ins" }, 0] }, "$$ins", allVariants] },
+          },
+        },
+      },
+    },
+    {
+      $addFields: {
+        __effBase: {
+          $let: {
+            vars: { rb: rootBase, vp: positiveVariantPrices },
+            in: {
+              $cond: [
+                { $gt: ["$$rb", 0] },
+                "$$rb",
+                { $cond: [{ $gt: [{ $size: "$$vp" }, 0] }, { $min: "$$vp" }, 0] },
+              ],
+            },
+          },
+        },
+      },
+    },
+    {
+      $addFields: {
+        __rawSpecial: {
+          $let: {
+            vars: {
+              rs: rootSp,
+              rootValid: buildActiveDateWindowExpr(rootFrom, rootTo, todayUtcMidnight),
+              vsp: activeVariantSpecials,
+            },
+            in: {
+              $cond: [
+                {
+                  $and: [
+                    { $gt: ["$$rs", 0] },
+                    "$$rootValid",
+                    { $or: [{ $lte: ["$__effBase", 0] }, { $lt: ["$$rs", "$__effBase"] }] },
+                  ],
+                },
+                "$$rs",
+                { $cond: [{ $gt: [{ $size: "$$vsp" }, 0] }, { $min: "$$vsp" }, 0] },
+              ],
+            },
+          },
+        },
+      },
+    },
+    {
+      $addFields: {
+        __effectiveSortPrice: {
+          $cond: [
+            {
+              $and: [
+                { $gt: ["$__rawSpecial", 0] },
+                {
+                  $or: [
+                    { $lte: ["$__effBase", 0] },
+                    { $lt: ["$__rawSpecial", "$__effBase"] },
+                  ],
+                },
+              ],
+            },
+            "$__rawSpecial",
+            "$__effBase",
+          ],
+        },
+      },
+    },
+    {
+      $addFields: {
+        __isZeroPrice: {
+          $cond: [{ $gt: ["$__effectiveSortPrice", 0] }, 0, 1],
+        },
+      },
+    },
+  ];
+}
 
 export class ProductRepository {
   /**
@@ -46,6 +299,38 @@ export class ProductRepository {
     sort: Record<string, 1 | -1> = { createdAt: -1, _id: -1 }
   ): Promise<IProduct[]> {
     const safeSkip = Math.max(0, skip);
+    const hasPriceSort = sort && (sort.basePrice === 1 || sort.basePrice === -1);
+
+    if (hasPriceSort) {
+      const priceDir: 1 | -1 = sort.basePrice;
+      const castFilters = castFiltersForAggregate(filters);
+      const idDocs = await ProductModel.aggregate([
+        { $match: castFilters },
+        ...buildEffectivePriceSortStages(getIstTodayUtcMidnight()),
+        {
+          $sort:
+            priceDir === 1
+              ? { __isZeroPrice: 1 as const, __effectiveSortPrice: 1 as const, _id: -1 as const }
+              : { __effectiveSortPrice: -1 as const, _id: -1 as const },
+        },
+        { $skip: safeSkip },
+        { $limit: limit },
+        { $project: { _id: 1 } },
+      ] as mongoose.PipelineStage[]).exec();
+
+      if (!idDocs || idDocs.length === 0) return [];
+
+      const ids = idDocs.map((doc: any) => doc._id);
+      const docs = (await ProductModel.find({ _id: { $in: ids } })
+        .select(PRODUCT_LIST_PROJECTION)
+        .lean()
+        .exec()) as unknown as IProduct[];
+
+      const docById = new Map(docs.map((doc: any) => [String(doc._id), doc]));
+      return ids
+        .map((id: any) => docById.get(String(id)))
+        .filter((doc): doc is IProduct => Boolean(doc));
+    }
 
     if (safeSkip > 0) {
       const idDocs = await ProductModel.find(filters)
@@ -887,6 +1172,73 @@ export class ProductRepository {
       .sort({ updatedAt: -1, _id: -1 })
       .lean()
       .exec() as unknown as Array<{ slug: string; updatedAt?: Date }>;
+  }
+
+  /**
+   * Finds published, visible products that have never been scraped by Meta's Open Graph
+   * crawler or whose last scrape is older than `staleBefore`, skipping products that
+   * failed per-URL scraping more recently than `retryFailedBefore` so broken URLs never
+   * starve healthy products.
+   */
+  static async findProductsPendingMetaScrape(
+    limit: number,
+    staleBefore: Date,
+    retryFailedBefore: Date
+  ): Promise<Array<{ _id: string; slug: string }>> {
+    const safeLimit = Math.max(1, Math.min(50, Math.floor(Number(limit) || 25)));
+    return ProductModel.find({
+      status: { $nin: ["draft", "archived"] },
+      visibility: { $nin: ["1", "Not Visible Individually"] },
+      $and: [
+        { slug: { $exists: true, $ne: "" } },
+        { slug: { $not: /^(?:test(?:[-_]|$)|root[-_]test)/i } },
+        {
+          $or: [
+            { metaOgScrapedAt: { $exists: false } },
+            { metaOgScrapedAt: null },
+            { metaOgScrapedAt: { $lt: staleBefore } },
+          ],
+        },
+        {
+          $or: [
+            { metaOgScrapeFailedAt: { $exists: false } },
+            { metaOgScrapeFailedAt: null },
+            { metaOgScrapeFailedAt: { $lt: retryFailedBefore } },
+          ],
+        },
+      ],
+    })
+      .select("_id slug")
+      .sort({ metaOgScrapedAt: 1, stockStatus: -1, updatedAt: -1, _id: 1 })
+      .limit(safeLimit)
+      .lean()
+      .exec() as unknown as Array<{ _id: string; slug: string }>;
+  }
+
+  /**
+   * Records when a product URL was successfully pre-scraped in Meta's Open Graph cache
+   * without bumping `updatedAt` (so sitemap lastmod and catalog ordering remain unchanged).
+   */
+  static async markMetaOgScrapedAt(productId: string, scrapedAt: Date): Promise<void> {
+    if (!productId) return;
+    await ProductModel.updateOne(
+      { _id: productId },
+      { $set: { metaOgScrapedAt: scrapedAt, metaOgScrapeFailedAt: null } },
+      { timestamps: false }
+    ).exec();
+  }
+
+  /**
+   * Records a per-URL scrape failure timestamp (24h retry backoff) without bumping `updatedAt`
+   * so repeatedly failing URLs do not starve healthy products in the backfill queue.
+   */
+  static async markMetaOgScrapeFailedAt(productId: string, failedAt: Date): Promise<void> {
+    if (!productId) return;
+    await ProductModel.updateOne(
+      { _id: productId },
+      { $set: { metaOgScrapeFailedAt: failedAt } },
+      { timestamps: false }
+    ).exec();
   }
 
   /**

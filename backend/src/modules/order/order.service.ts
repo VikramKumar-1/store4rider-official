@@ -46,7 +46,7 @@ import {
 } from "../../core/notifications/whatsapp";
 import { logger } from "../../core/utils/logger";
 import { ENV } from "../../core/config/env";
-import { calculateTax, calculateInclusiveTax, getTaxRateFromClass, parseExchangeNote, findExchangeRequestNote, inferExchangeProgressFromNotes, getExchangeWindowStatus, getOrderItemExchangeEligibility, resolveOrderQuantityBounds, findMatchingEmbeddedVariant, resolveActiveSpecialPrice, formatIndianStateName } from "@store4riders/shared-utils";
+import { calculateTax, calculateInclusiveTax, getTaxRateFromClass, parseExchangeNote, findExchangeRequestNote, inferExchangeProgressFromNotes, getExchangeWindowStatus, getOrderItemExchangeEligibility, resolveOrderQuantityBounds, findMatchingEmbeddedVariant, formatVariantDisplayLabel, resolveOrderItemVariantDisplay, resolveActiveSpecialPrice, formatIndianStateName } from "@store4riders/shared-utils";
 import { normalizeIndianState } from "../../core/utils/invoiceGenerator";
 import { getCache, setCache, setCacheIfAbsent, deleteCache } from "../../core/cache/redis";
 import { withTransactionSafe } from "../../core/database/transaction";
@@ -1486,9 +1486,15 @@ export class OrderService {
             ? undefined
             : rawVariantId || undefined;
 
+      const variantLabel = formatVariantDisplayLabel(
+        (matchedVariant || linkedChild)?.attributes as Record<string, unknown> | undefined,
+        (product as any).configurableVariationLabels || (product as any).variationLabels
+      );
+
       orderItems.push({
         productId: String(product._id),
         variantId: canonicalVariantId,
+        ...(variantLabel ? { variantLabel } : {}),
         name: product.name,
         sku: matchedVariant?.sku
           ? String(matchedVariant.sku).trim()
@@ -3848,6 +3854,118 @@ export class OrderService {
     return order;
   }
 
+  /**
+   * Batch-enriches order & exchange items with customer-facing `variantLabel`
+   * for historical orders that only stored a variant ObjectId or SKU.
+   * Never mutates `variantId` (required for stock restoration and edits).
+   */
+  static async enrichOrderVariantLabels<T = any>(ordersInput: T[]): Promise<T[]> {
+    if (!Array.isArray(ordersInput) || ordersInput.length === 0) {
+      return ordersInput;
+    }
+
+    const collectTargetItems = (order: any): any[] => {
+      if (!order || typeof order !== "object") return [];
+      const list: any[] = [];
+      if (Array.isArray(order.items)) list.push(...order.items);
+      if (Array.isArray(order.exchangeDetails?.items)) list.push(...order.exchangeDetails.items);
+      if (Array.isArray(order.exchanges)) {
+        for (const ex of order.exchanges) {
+          if (Array.isArray(ex?.items)) list.push(...ex.items);
+        }
+      }
+      return list;
+    };
+
+    const productIdsToFetch = new Set<string>();
+    const rawHexRe = /^[0-9a-fA-F]{24}$/;
+
+    for (const order of ordersInput) {
+      for (const item of collectTargetItems(order)) {
+        if (!item || (typeof item.variantLabel === "string" && item.variantLabel.trim())) {
+          continue;
+        }
+        const lookupKey = String(item.variantId || item.sku || "").trim();
+        const pid = String(item.productId || "").trim();
+        if (lookupKey && pid && rawHexRe.test(pid)) {
+          productIdsToFetch.add(pid);
+        }
+      }
+    }
+
+    if (productIdsToFetch.size === 0) {
+      return ordersInput;
+    }
+
+    const productMap = new Map<string, any>();
+    try {
+      const { ProductModel } = await import("../product/product.model");
+      const products = await ProductModel.find({
+        _id: { $in: Array.from(productIdsToFetch) },
+      })
+        .select("variants attributes configurableVariationLabels variationLabels")
+        .lean()
+        .exec();
+
+      for (const prod of products || []) {
+        productMap.set(String((prod as any)._id), prod);
+      }
+    } catch {
+      // Non-fatal: keep existing snapshots if product lookup fails or DB is unavailable
+      return ordersInput;
+    }
+
+    if (productMap.size === 0) {
+      return ordersInput;
+    }
+
+    const enrichItem = (item: any) => {
+      if (!item || (typeof item.variantLabel === "string" && item.variantLabel.trim())) {
+        return item;
+      }
+      const prod = productMap.get(String(item.productId || "").trim());
+      if (!prod) return item;
+
+      const embeddedMatch = Array.isArray(prod.variants) && prod.variants.length > 0
+        ? findMatchingEmbeddedVariant<IProductVariant>(prod.variants, item.variantId) ||
+          findMatchingEmbeddedVariant<IProductVariant>(prod.variants, item.sku)
+        : undefined;
+
+      const label = formatVariantDisplayLabel(
+        (embeddedMatch?.variant?.attributes || (!Array.isArray(prod.variants) || prod.variants.length === 0 ? prod.attributes : undefined)) as
+          | Record<string, unknown>
+          | undefined,
+        prod.configurableVariationLabels || prod.variationLabels
+      );
+
+      if (!label) return item;
+      return {
+        ...item,
+        variantLabel: label,
+      };
+    };
+
+    return ordersInput.map((order: any) => {
+      if (!order || typeof order !== "object") return order;
+      const next: any = { ...order };
+      if (Array.isArray(order.items)) {
+        next.items = order.items.map(enrichItem);
+      }
+      if (order.exchangeDetails && Array.isArray(order.exchangeDetails.items)) {
+        next.exchangeDetails = {
+          ...order.exchangeDetails,
+          items: order.exchangeDetails.items.map(enrichItem),
+        };
+      }
+      if (Array.isArray(order.exchanges)) {
+        next.exchanges = order.exchanges.map((ex: any) =>
+          ex && Array.isArray(ex.items) ? { ...ex, items: ex.items.map(enrichItem) } : ex
+        );
+      }
+      return next;
+    });
+  }
+
   private static async restoreInventoryAndCoupon(order: any, session?: any) {
     if (order?.items && order.items.length > 0) {
       for (const itm of order.items) {
@@ -5112,6 +5230,7 @@ export class OrderService {
           orderItemId: String((matchedOrderItem as any)._id || matchedOrderItem.id || "") || undefined,
           productId: String(matchedOrderItem.productId),
           ...(matchedOrderItem.variantId ? { variantId: matchedOrderItem.variantId } : {}),
+          ...(matchedOrderItem.variantLabel ? { variantLabel: matchedOrderItem.variantLabel } : {}),
           sku: matchedOrderItem.sku || reqItem.sku || "EXCHANGE",
           name: matchedOrderItem.name,
           quantity: Math.min(matchedOrderItem.quantity || 1, reqItem.quantity || matchedOrderItem.quantity || 1),
@@ -5144,7 +5263,12 @@ export class OrderService {
     const exchangeId = `ex_${crypto.randomUUID().slice(0, 8)}`;
 
     const computedItemNames = resolvedExchangeItems?.length
-      ? resolvedExchangeItems.map((i) => `${i.name}${i.variantId ? ` [${i.variantId}]` : ""}`).join(", ")
+      ? resolvedExchangeItems
+          .map((i) => {
+            const variantDisplay = resolveOrderItemVariantDisplay(i);
+            return `${i.name}${variantDisplay ? ` [${variantDisplay}]` : ""}`;
+          })
+          .join(", ")
       : parsed.itemsList || order.items?.map((i: any) => i.name).join(", ");
 
     // Do NOT auto-charge or pre-assign any re-shipping fee when the customer raises a request.

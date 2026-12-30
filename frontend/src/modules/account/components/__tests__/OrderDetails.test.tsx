@@ -423,4 +423,50 @@ describe("OrderDetails — Clean Flipkart-Style Order Detail UI", () => {
     expect(screen.getByText("Exchange Shipping Fee Payment Failed / Cancelled")).toBeInTheDocument();
     unmount();
   });
+
+  it("displays readable variantLabel instead of raw 24-char hex variantId and hides unresolved hex IDs (AUTH-007 / BUG-008)", () => {
+    mockOrderState = {
+      ...baseShippedOrder,
+      items: [
+        {
+          _id: "item-hex-labeled",
+          productId: "prod-1",
+          name: "Test Riding Helmet",
+          slug: "test-riding-helmet",
+          variantId: "674000000000000000000222",
+          variantLabel: "Matte Black / L",
+          quantity: 1,
+          unitPrice: 4999,
+          image: "/helmet.jpg",
+        },
+        {
+          _id: "item-hex-unlabeled",
+          productId: "prod-2",
+          name: "Legacy Helmet",
+          slug: "legacy-helmet",
+          variantId: "674000000000000000000999",
+          quantity: 1,
+          unitPrice: 2999,
+          image: "/helmet.jpg",
+        },
+        {
+          _id: "item-legacy-readable",
+          productId: "prod-3",
+          name: "Classic Gloves",
+          slug: "classic-gloves",
+          variantId: "Size: XL",
+          quantity: 1,
+          unitPrice: 1299,
+          image: "/helmet.jpg",
+        },
+      ],
+    };
+
+    render(<OrderDetails orderId="674000000000000000a58b62" />);
+
+    expect(screen.getByText("Matte Black / L")).toBeInTheDocument();
+    expect(screen.queryByText("674000000000000000000222")).not.toBeInTheDocument();
+    expect(screen.queryByText("674000000000000000000999")).not.toBeInTheDocument();
+    expect(screen.getByText("Size: XL")).toBeInTheDocument();
+  });
 });

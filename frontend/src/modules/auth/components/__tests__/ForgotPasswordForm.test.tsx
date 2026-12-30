@@ -65,6 +65,8 @@ describe("ForgotPasswordForm — Cooldown & Spam Protection", () => {
     // Confirmation screen rendered
     expect(await screen.findByText(/Check your email for OTP/i)).toBeInTheDocument();
     expect(screen.getByText("rider@example.com")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Use a different email/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Change email address/i })).not.toBeInTheDocument();
 
     // Resend button is initially disabled with countdown
     const resendBtn = screen.getByRole("button", { name: /Resend in 1 minute/i });

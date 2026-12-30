@@ -8,7 +8,7 @@ import {
   IBlogAuthorProfile,
 } from "@store4riders/shared-types";
 import { NotFoundError, ConflictError, ValidationError } from "../../core/errors/AppError";
-import { slugify, sanitizeAuthorBioHtml } from "@store4riders/shared-utils";
+import { decodeHtmlEntities, slugify, sanitizeAuthorBioHtml } from "@store4riders/shared-utils";
 import { FilterQuery } from "mongoose";
 import { getCache, setCache, clearBlogCaches } from "../../core/cache/redis";
 import {
@@ -279,8 +279,13 @@ export class BlogService {
 
     const postData: Partial<IBlogPost> = {
       ...data,
+      title: data.title !== undefined ? decodeHtmlEntities(data.title) : data.title,
+      excerpt: data.excerpt !== undefined ? decodeHtmlEntities(data.excerpt) : data.excerpt,
+      metaTitle: data.metaTitle !== undefined ? decodeHtmlEntities(data.metaTitle) : data.metaTitle,
+      metaDescription:
+        data.metaDescription !== undefined ? decodeHtmlEntities(data.metaDescription) : data.metaDescription,
       slug,
-      categoryName,
+      categoryName: decodeHtmlEntities(categoryName),
       categorySlug,
       authorId,
       author,
@@ -383,8 +388,14 @@ export class BlogService {
 
     const updatePayload: Partial<IBlogPost> = {
       ...data,
+      ...(data.title !== undefined ? { title: decodeHtmlEntities(data.title) } : {}),
+      ...(data.excerpt !== undefined ? { excerpt: decodeHtmlEntities(data.excerpt) } : {}),
+      ...(data.metaTitle !== undefined ? { metaTitle: decodeHtmlEntities(data.metaTitle) } : {}),
+      ...(data.metaDescription !== undefined
+        ? { metaDescription: decodeHtmlEntities(data.metaDescription) }
+        : {}),
       slug,
-      categoryName,
+      categoryName: decodeHtmlEntities(categoryName),
       categorySlug,
       authorId,
       author,
@@ -623,13 +634,13 @@ export class BlogService {
       if (!exists) {
         const stats = extractWordStats(p.content || "");
         await BlogRepository.createPost({
-          title: p.title,
+          title: decodeHtmlEntities(p.title),
           slug,
           content: p.content,
-          excerpt: p.description || "",
+          excerpt: decodeHtmlEntities(p.description || ""),
           featuredImage: p.featuredImage || "",
           categorySlug: p.categorySlug,
-          categoryName: p.categoryName,
+          categoryName: decodeHtmlEntities(p.categoryName),
           tags: p.tags || [],
           author: p.author || { name: "Store4Riders Team" },
           status: "published",

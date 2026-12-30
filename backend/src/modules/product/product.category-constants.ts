@@ -2398,8 +2398,23 @@ export function buildPriceRangeFilterCondition(
         },
       ]
     : [
-        { "variants.price": variantCond },
-        { "variants.specialPrice": { ...variantCond, $gt: 0 } },
+        {
+          variants: {
+            $elemMatch: {
+              specialPrice: { ...variantCond, $gt: 0 },
+            },
+          },
+          ...buildVariantSpecialMatchGuard(false),
+        },
+        {
+          ...noActiveLowerSpecialPrice,
+          variants: {
+            $elemMatch: {
+              price: variantCond,
+            },
+          },
+          ...buildVariantPriceWithoutActiveSpecialGuard(false),
+        },
       ];
 
   return {

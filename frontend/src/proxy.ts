@@ -239,9 +239,9 @@ export async function proxy(request: NextRequest) {
     if (pathname === "/") {
       return applySeoHeaders(NextResponse.rewrite(new URL("/admin", request.url)));
     }
-    if (pathname === `/${secretPath}`) {
+    if (pathname === `/${secretPath}` || pathname.startsWith(`/${secretPath}/`)) {
       return applySeoHeaders(
-        NextResponse.rewrite(new URL(`/admin/${secretPath}`, request.url))
+        NextResponse.rewrite(new URL(`/admin${pathname}`, request.url))
       );
     }
     return applySeoHeaders(NextResponse.next());

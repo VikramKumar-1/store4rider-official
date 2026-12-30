@@ -4,7 +4,11 @@
  * Adheres to Google Search Central & Schema.org specifications (2024-2026).
  */
 
-import { resolveActiveSpecialPrice, normalizeLegacyMediaUrl } from "@store4riders/shared-utils";
+import {
+  resolveActiveSpecialPrice,
+  normalizeLegacyMediaUrl,
+  prioritizeMetaSupportedImages,
+} from "@store4riders/shared-utils";
 
 export interface SchemaBreadcrumbItem {
   name: string;
@@ -327,6 +331,8 @@ export function buildProductSchema(
     if (normalizedImage) images.push(normalizedImage);
   }
 
+  const orderedImages = prioritizeMetaSupportedImages(images);
+
   const sku = product.sku || product._id || product.slug;
   const { effectivePrice: price, isInStock } = resolveProductSeoPricingAndStock(product);
 
@@ -350,7 +356,7 @@ export function buildProductSchema(
     "@id": `${productUrl}#product`,
     name: product.name,
     url: productUrl,
-    image: images.length > 0 ? images : [`${normalizedSiteUrl}/Store4riders-Logo.jpg`],
+    image: orderedImages.length > 0 ? orderedImages : [`${normalizedSiteUrl}/Store4riders-Logo.jpg`],
     description: cleanText(product.metaDescription || product.shortDescription || product.description || product.name),
     sku: sku,
     productID: sku,

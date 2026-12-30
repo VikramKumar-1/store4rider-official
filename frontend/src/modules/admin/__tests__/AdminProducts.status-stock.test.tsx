@@ -195,4 +195,75 @@ describe("AdminProducts — Separate Status & Stock columns", () => {
       expect(lastAdminProductsParams?.sku).toBeUndefined();
     });
   });
+
+  it("displays variant price range, active special price (ignoring expired dates), and matched-variant badge on price filter (RO-088 / BUG-ADMIN-002)", async () => {
+    const originalItems = [...mockProducts];
+    mockProducts.length = 0;
+    mockProducts.push(
+      {
+        _id: "vp1",
+        name: "BOBO BM4 Multi-Price",
+        slug: "bobo-bm4",
+        sku: "BOBO-BM4",
+        basePrice: 1299,
+        status: "published",
+        stockStatus: 1,
+        qty: 5,
+        allowBackorders: false,
+        productType: "configurable",
+        images: [],
+        variants: [
+          { id: "v1", sku: "BOBO-BM4-S", price: 1299, stock: 2 },
+          { id: "v2", sku: "BOBO-BM4-L", price: 2499, stock: 3 },
+        ],
+      } as any,
+      {
+        _id: "ep1",
+        name: "Expired Sale Helmet",
+        slug: "expired-sale-helmet",
+        sku: "EXP-H-1",
+        basePrice: 4000,
+        specialPrice: 1500,
+        specialPriceToDate: "2020-01-01T00:00:00.000Z",
+        status: "published",
+        stockStatus: 1,
+        qty: 4,
+        allowBackorders: false,
+        productType: "simple",
+        images: [],
+        variants: [],
+      } as any
+    );
+
+    try {
+      render(<AdminProducts />);
+
+      const boboRow = screen.getByText("BOBO BM4 Multi-Price").closest("tr")!;
+      expect(within(boboRow).getByText("₹1,299 – ₹2,499")).toBeInTheDocument();
+
+      const expRow = screen.getByText("Expired Sale Helmet").closest("tr")!;
+      expect(within(expRow).getByText("₹4,000")).toBeInTheDocument();
+      expect(within(expRow).queryByText("₹1,500")).not.toBeInTheDocument();
+
+      // Apply ₹2000–₹3000 price filter -> shows matched variant hint
+      fireEvent.click(screen.getByRole("button", { name: /Filters/i }));
+      fireEvent.change(screen.getByPlaceholderText("Min price"), { target: { value: "2000" } });
+      fireEvent.change(screen.getByPlaceholderText("Max price"), { target: { value: "3000" } });
+      fireEvent.click(screen.getByRole("button", { name: "Apply Filters" }));
+
+      await waitFor(() => {
+        expect(within(boboRow).getByText(/Variant in range: ₹2,499/)).toBeInTheDocument();
+      });
+
+      // Reversed bounds validation (Price From > Price To) must reject instead of querying
+      const { toast } = await import("sonner");
+      fireEvent.change(screen.getByPlaceholderText("Min price"), { target: { value: "3000" } });
+      fireEvent.change(screen.getByPlaceholderText("Max price"), { target: { value: "2000" } });
+      fireEvent.click(screen.getByRole("button", { name: "Apply Filters" }));
+      expect(toast.error).toHaveBeenCalledWith("Price From cannot be greater than Price To.");
+    } finally {
+      mockProducts.length = 0;
+      mockProducts.push(...originalItems);
+    }
+  });
 });

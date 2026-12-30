@@ -1,4 +1,4 @@
-import { slugify } from "@store4riders/shared-utils";
+import { decodeHtmlEntities, slugify } from "@store4riders/shared-utils";
 import { normalizeExternalImageUrl } from "@/core/utils/mediaUrlHelper";
 import {
   IGuidePost,
@@ -13,16 +13,12 @@ import {
  */
 export function stripHtmlToText(html: string): string {
   if (!html) return "";
-  return html
-    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "")
-    .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, "")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&quot;/g, '"')
-    .replace(/&#039;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
+  return decodeHtmlEntities(
+    html
+      .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "")
+      .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, "")
+      .replace(/<[^>]+>/g, " ")
+  )
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -92,10 +88,13 @@ export function buildBlogPostingSchema(
         "https://www.facebook.com/store4riders/",
         "https://www.youtube.com/channel/UCfXjs09-TOC1WJnutHUjphg",
       ];
-  const description = post.description || post.excerpt || post.metaDescription || cleanBody.slice(0, 160);
+  const displayTitle = decodeHtmlEntities(post.title);
+  const description = decodeHtmlEntities(
+    post.description || post.excerpt || post.metaDescription || cleanBody.slice(0, 160)
+  );
   const datePublished = post.publishedDate || (post.publishedAt ? new Date(post.publishedAt).toISOString() : new Date().toISOString());
   const dateModified = post.modifiedDate || (post.updatedAt ? new Date(post.updatedAt).toISOString() : datePublished);
-  const categoryName = post.categoryName || post.category?.name || "Motorcycle Guides";
+  const categoryName = decodeHtmlEntities(post.categoryName || post.category?.name || "Motorcycle Guides");
 
   return {
     "@context": "https://schema.org",
@@ -105,8 +104,8 @@ export function buildBlogPostingSchema(
       "@type": "WebPage",
       "@id": canonicalUrl,
     },
-    headline: post.title,
-    name: post.title,
+    headline: displayTitle,
+    name: displayTitle,
     description: description,
     articleBody: cleanBody,
     articleSection: categoryName,
@@ -187,8 +186,8 @@ export function buildBlogCollectionSchema(
     blogPost: posts.slice(0, 10).map((post) => ({
       "@type": "BlogPosting",
       "@id": `${siteUrl}/guides/post/${post.slug}`,
-      headline: post.title,
-      description: post.description || post.excerpt,
+      headline: decodeHtmlEntities(post.title),
+      description: decodeHtmlEntities(post.description || post.excerpt),
       url: `${siteUrl}/guides/post/${post.slug}`,
       datePublished: post.publishedDate || post.publishedAt,
       image: normalizeExternalImageUrl(post.featuredImage) || undefined,

@@ -454,3 +454,66 @@ export function extractChildSkusFromConfigurableVariations(
   }
   return skus;
 }
+
+const RAW_MONGO_OBJECT_ID_RE = /^[0-9a-fA-F]{24}$/;
+
+/**
+ * Returns true if the string looks like a raw 24-character hexadecimal MongoDB ObjectId.
+ */
+export function isRawMongoObjectId(value?: string | null): boolean {
+  if (!value || typeof value !== "string") return false;
+  return RAW_MONGO_OBJECT_ID_RE.test(value.trim());
+}
+
+/**
+ * Formats a variant's customer-facing color/size/option attributes into a concise label
+ * (e.g. `"Matte Black / L"`, `"Size: L"`, or `"Color: Black"`). Returns `undefined`
+ * when no meaningful option attributes exist.
+ */
+export function formatVariantDisplayLabel(
+  attributes?: Record<string, unknown> | null,
+  variationLabels?: Record<string, string> | string
+): string | undefined {
+  if (!attributes || typeof attributes !== "object") return undefined;
+
+  const rawColor = extractVariantColorFromAttributes(attributes);
+  const color = isMeaningfulVariantValue(rawColor) ? rawColor : "";
+
+  const secondary = extractVariantSecondaryOption(attributes, variationLabels);
+  const secondaryVal =
+    secondary && isMeaningfulVariantValue(secondary.value) ? secondary.value : "";
+
+  if (color && secondaryVal) {
+    return `${color} / ${secondaryVal}`;
+  }
+  if (secondary && secondaryVal) {
+    const niceLabel = secondary.label
+      .toLowerCase()
+      .replace(/\b\w/g, (ch) => ch.toUpperCase());
+    return `${niceLabel}: ${secondaryVal}`;
+  }
+  if (color) {
+    return `Color: ${color}`;
+  }
+  return undefined;
+}
+
+/**
+ * Resolves the safe customer-facing variant text for an order/exchange item:
+ * prefers persisted/enriched `variantLabel`, preserves legacy human-readable `variantId`
+ * strings (e.g. `"Size: L"`), and hides raw 24-char hexadecimal MongoDB ObjectIds.
+ */
+export function resolveOrderItemVariantDisplay(
+  item?: { variantLabel?: string | null; variantId?: string | null } | null
+): string | undefined {
+  if (!item) return undefined;
+  const label = typeof item.variantLabel === "string" ? item.variantLabel.trim() : "";
+  if (label && !isRawMongoObjectId(label)) {
+    return label;
+  }
+  const vid = typeof item.variantId === "string" ? item.variantId.trim() : "";
+  if (vid && !isRawMongoObjectId(vid)) {
+    return vid;
+  }
+  return undefined;
+}

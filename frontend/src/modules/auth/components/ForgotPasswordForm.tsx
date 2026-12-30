@@ -294,9 +294,9 @@ export default function ForgotPasswordForm({
 
   if (submitted) {
     return (
-      <form noValidate method="POST" onSubmit={handleOtpResetSubmit} className="space-y-4 w-full min-w-0">
-        <div className="text-center space-y-1.5 mb-2">
-          <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
+      <form noValidate method="POST" onSubmit={handleOtpResetSubmit} className="space-y-3 w-full min-w-0">
+        <div className="text-center space-y-1 mb-1">
+          <div className="w-9 h-9 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
             <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" strokeWidth="2" stroke="currentColor" aria-hidden="true">
               <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
             </svg>
@@ -365,11 +365,11 @@ export default function ForgotPasswordForm({
           <label htmlFor={newPassId} className="block text-xs font-bold text-neutral-700 uppercase tracking-wide">
             New Password
           </label>
-          <div id={newPassRulesId} className="flex flex-col gap-1 pb-0.5">
-            <ValidationItem isValid={hasMinLength} text="Minimum 8 characters" />
-            <ValidationItem isValid={hasNumber} text="Must contain at least 1 number" />
-            <ValidationItem isValid={hasUpperAndLowerCase} text="Must contain capital and lowercase letters" />
-            <ValidationItem isValid={hasSymbol} text="Must contain at least 1 special character" />
+          <div id={newPassRulesId} className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1 pb-0.5">
+            <ValidationItem isValid={hasMinLength} text="Min 8 characters" />
+            <ValidationItem isValid={hasNumber} text="At least 1 number" />
+            <ValidationItem isValid={hasUpperAndLowerCase} text="Upper & lowercase letters" />
+            <ValidationItem isValid={hasSymbol} text="At least 1 special character" />
           </div>
           <div className="relative">
             <input
@@ -388,7 +388,7 @@ export default function ForgotPasswordForm({
               disabled={otpResetMutation.isPending}
               aria-invalid={newPasswordError ? "true" : "false"}
               aria-describedby={newPasswordError ? `${newPassRulesId} ${newPassErrorId}` : newPassRulesId}
-              className={`w-full min-h-[44px] px-3.5 py-2.5 pr-11 border ${
+              className={`w-full min-h-[42px] px-3.5 py-2 pr-11 border ${
                 newPasswordError ? "border-red-500 bg-red-50/20" : "border-neutral-300"
               } rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-banner/20 focus:border-banner`}
             />
@@ -429,7 +429,7 @@ export default function ForgotPasswordForm({
             disabled={otpResetMutation.isPending}
             aria-invalid={confirmPasswordError ? "true" : "false"}
             aria-describedby={confirmPasswordError ? confirmPassErrorId : undefined}
-            className={`w-full min-h-[44px] px-3.5 py-2.5 border ${
+            className={`w-full min-h-[42px] px-3.5 py-2 border ${
               confirmPasswordError ? "border-red-500 bg-red-50/20" : "border-neutral-300"
             } rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-banner/20 focus:border-banner`}
           />
@@ -443,13 +443,13 @@ export default function ForgotPasswordForm({
         <button
           type="submit"
           disabled={otpResetMutation.isPending}
-          className="w-full min-h-[48px] flex items-center justify-center gap-2 py-2.5 px-4 rounded-md text-sm font-semibold text-white bg-banner hover:bg-orange-600 disabled:opacity-60 disabled:cursor-not-allowed transition-colors cursor-pointer"
+          className="w-full min-h-[44px] flex items-center justify-center gap-2 py-2 px-4 rounded-md text-sm font-semibold text-white bg-banner hover:bg-orange-600 disabled:opacity-60 disabled:cursor-not-allowed transition-colors cursor-pointer"
         >
           {otpResetMutation.isPending && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
           <span>{otpResetMutation.isPending ? "Resetting Password..." : "Verify OTP & Reset Password"}</span>
         </button>
 
-        <div className="pt-2 flex flex-wrap items-center justify-between gap-2 text-xs border-t border-neutral-100">
+        <div className="pt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs border-t border-neutral-100">
           <button
             type="button"
             onClick={handleResend}
@@ -473,11 +473,11 @@ export default function ForgotPasswordForm({
             }}
             className="text-neutral-500 hover:text-neutral-700 underline py-1 cursor-pointer"
           >
-            Change email address
+            Use a different email
           </button>
         </div>
 
-        <div className="text-center pt-1">
+        <div className="text-center pt-0.5">
           <Link href={loginHref} className="text-xs font-medium text-banner hover:text-orange-600">
             &larr; Back to login
           </Link>

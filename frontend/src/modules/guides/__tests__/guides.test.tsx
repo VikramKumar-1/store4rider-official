@@ -106,6 +106,8 @@ import {
   fetchStaticBlogPostSlugs,
 } from "../utils/getPost";
 import { getVideoEmbedInfo } from "../utils/video";
+import { buildBlogPostingSchema, buildBlogCollectionSchema } from "../utils/schema";
+import { decodeHtmlEntities } from "@store4riders/shared-utils";
 
 describe("Guides Storefront Live Blog Regression Suite", () => {
   beforeEach(() => {
@@ -509,5 +511,68 @@ describe("Guides Storefront Live Blog Regression Suite", () => {
 
     const liveEmbed = getVideoEmbedInfo("https://www.youtube.com/live/LiveVideo99");
     expect(liveEmbed?.embedUrl).toBe("https://www.youtube-nocookie.com/embed/LiveVideo99?rel=0&modestbranding=1");
+  });
+
+  it("GuidesHubModule exposes a persistent accessible label for the search input (RSP-051 / BUG-003)", () => {
+    render(<GuidesHubModule />);
+    const searchInput = screen.getByRole("textbox", { name: "Search guides" });
+    expect(searchInput).toBeInTheDocument();
+  });
+
+  it("GuideDetailModule exposes persistent accessible labels for newsletter and comment inputs", () => {
+    render(
+      <GuideDetailModule
+        slug={mockPosts[0].slug}
+        initialPost={mockPosts[0]}
+        initialRelatedPosts={[]}
+      />
+    );
+    expect(screen.getByRole("textbox", { name: "Email address for guide updates" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Your name" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Your email address" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Your comment" })).toBeInTheDocument();
+  });
+
+  it("decodes single- and double-encoded HTML entities in GuideCard, GuideDetailModule, and JSON-LD schema without XSS (RSP-052 / BUG-004)", () => {
+    const encodedPost: IBlogPost = {
+      ...mockPosts[0],
+      slug: "how-to-store-motorcycle-riding-gear",
+      title: "Sprockets: Speed &amp; Acceleration",
+      excerpt: "India&#039;s humidity &amp;#039;test&#039; doesn&amp;#039;t hurt &lt;script&gt;alert(1)&lt;/script&gt;",
+      categoryName: "Gear &amp; Care",
+    };
+
+    const { container } = render(<GuideCard post={encodedPost} />);
+    expect(screen.getByText("Sprockets: Speed & Acceleration")).toBeInTheDocument();
+    expect(screen.getByText("Gear & Care")).toBeInTheDocument();
+    expect(container.textContent).toContain("India's humidity 'test' doesn't hurt");
+    expect(container.textContent).not.toContain("&#039;");
+    expect(container.textContent).not.toContain("&amp;");
+    // XSS safety: literal decoded <script> must remain escaped text, never an executable DOM element
+    expect(container.querySelector("script")).toBeNull();
+
+    render(
+      <GuideDetailModule
+        slug={encodedPost.slug}
+        initialPost={encodedPost}
+        initialRelatedPosts={[]}
+      />
+    );
+    expect(screen.getAllByText(/India's humidity 'test' doesn't hurt/).length).toBeGreaterThanOrEqual(2);
+
+    const postingSchema = buildBlogPostingSchema(encodedPost, "https://www.store4riders.com");
+    expect(postingSchema.headline).toBe("Sprockets: Speed & Acceleration");
+    expect(postingSchema.description).toContain("India's humidity 'test' doesn't hurt");
+    expect(postingSchema.description).not.toContain("&#039;");
+
+    const collectionSchema = buildBlogCollectionSchema(
+      "Guides",
+      "Guides list",
+      [encodedPost],
+      "https://www.store4riders.com/guides"
+    );
+    expect(collectionSchema.blogPost[0].headline).toBe("Sprockets: Speed & Acceleration");
+    expect(collectionSchema.blogPost[0].description).toContain("India's humidity 'test' doesn't hurt");
+    expect(decodeHtmlEntities("India&amp;#039;s")).toBe("India's");
   });
 });

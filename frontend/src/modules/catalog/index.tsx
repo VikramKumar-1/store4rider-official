@@ -31,6 +31,7 @@ import { updateQueryUrlShallow } from "@/core/utils/shallowUrl";
 import { DESKTOP_MEDIA_QUERY } from "@/core/utils/viewport";
 import {
   CATALOG_RESULTS_TOP_ID,
+  clearCatalogFilters,
   scrollToCatalogResultsTop,
   serializeCatalogFilterSignature,
 } from "./utils/filterHelpers";
@@ -49,6 +50,8 @@ const CatalogContent: React.FC<{
   totalCount?: number;
   isLoading?: boolean;
   isFetching?: boolean;
+  hasError?: boolean;
+  onRetry?: () => void;
   categoryNode?: any;
   initialAggregations?: any;
   onPrefetchPage?: (page: number) => void;
@@ -57,6 +60,8 @@ const CatalogContent: React.FC<{
   totalCount,
   isLoading,
   isFetching,
+  hasError,
+  onRetry,
   categoryNode,
   initialAggregations,
   onPrefetchPage
@@ -421,13 +426,71 @@ const CatalogContent: React.FC<{
               </div>
             </div>
 
-            <CatalogGrid 
-              products={products} 
-              totalCount={totalCount} 
-              isLoading={isLoading}
-              isFetching={isFetching}
-              onPrefetchPage={onPrefetchPage}
-            />
+            {hasError && products.length > 0 && (
+              <div
+                role="alert"
+                className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900"
+              >
+                <span className="font-medium">
+                  Could not refresh products right now. Showing last loaded items.
+                </span>
+                {onRetry && (
+                  <button
+                    type="button"
+                    onClick={onRetry}
+                    className="rounded-lg bg-brand px-3 py-1 text-[11px] font-bold text-white hover:bg-brand/90 transition-colors cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                )}
+              </div>
+            )}
+
+            {hasError && products.length === 0 ? (
+              <div
+                role="alert"
+                className="flex flex-col items-center justify-center rounded-2xl border border-neutral-200 bg-neutral-50/70 px-6 py-16 text-center"
+              >
+                <h2 className="text-base font-bold text-neutral-900 mb-1.5">
+                  Unable to load products
+                </h2>
+                <p className="text-xs sm:text-sm text-neutral-600 mb-5 max-w-md">
+                  Connection failed, please try again or clear your active filters.
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                  {onRetry && (
+                    <button
+                      type="button"
+                      onClick={onRetry}
+                      className="rounded-xl bg-brand px-5 py-2.5 text-xs font-bold uppercase tracking-wider text-white hover:bg-brand/90 transition-colors cursor-pointer"
+                    >
+                      Retry
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      clearCatalogFilters(
+                        new URLSearchParams(Array.from(searchParams.entries())),
+                        pathname,
+                        Boolean(params?.brandSlug)
+                      )
+                    }
+                    className="rounded-xl border border-neutral-300 bg-white px-5 py-2.5 text-xs font-bold uppercase tracking-wider text-neutral-700 hover:bg-neutral-100 transition-colors cursor-pointer"
+                  >
+                    Clear Filters
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <CatalogGrid 
+                products={products} 
+                totalCount={totalCount} 
+                isLoading={isLoading}
+                isFetching={isFetching}
+                onPrefetchPage={onPrefetchPage}
+              />
+            )}
           </section>
         </div>
 
@@ -477,7 +540,7 @@ const CatalogContent: React.FC<{
  * 
  * Semantic, SEO-friendly layout for the Product Listing Page.
  */
-export const CatalogModule: React.FC<CatalogProps> = ({ products, totalCount, isLoading, isFetching, categoryNode, initialAggregations, onPrefetchPage }) => {
+export const CatalogModule: React.FC<CatalogProps> = ({ products, totalCount, isLoading, isFetching, hasError, onRetry, categoryNode, initialAggregations, onPrefetchPage }) => {
   return (
     <div className="w-full flex flex-col font-sans bg-white relative min-h-screen">
       
@@ -498,6 +561,8 @@ export const CatalogModule: React.FC<CatalogProps> = ({ products, totalCount, is
           totalCount={totalCount} 
           isLoading={isLoading}
           isFetching={isFetching}
+          hasError={hasError}
+          onRetry={onRetry}
           categoryNode={categoryNode}
           initialAggregations={initialAggregations}
           onPrefetchPage={onPrefetchPage}

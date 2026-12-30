@@ -4,7 +4,12 @@ import { notFound, permanentRedirect } from "next/navigation";
 import { redirectIfMatchedOrNotFound } from "@/core/utils/urlRedirects";
 import { ProductsPageModule } from "@/modules/catalog/components/ProductsPageModule";
 import { ProductDetailPageModule } from "@/modules/product-detail/components/ProductDetailPageModule";
-import { resolveActiveSpecialPrice, resolveProductSpecificationsFromTree, normalizeLegacyMediaUrl } from "@store4riders/shared-utils";
+import {
+  resolveActiveSpecialPrice,
+  resolveProductSpecificationsFromTree,
+  normalizeLegacyMediaUrl,
+  pickMetaSupportedImageUrl,
+} from "@store4riders/shared-utils";
 import { PolicyPageLayout } from "@/components/layout/PolicyPageLayout";
 import ProductsLoading from "../products/loading";
 import ProductDetailLoading from "../products/[slug]/loading";
@@ -279,9 +284,11 @@ function buildProductMetadata(product: any, candidateSlug: string): Metadata {
         .filter(Boolean)
     : ["riding gear", "motorcycle", "store4riders", product.name];
   const resolvedThumb = getProductThumbnailUrl(product);
-  const imageUrl =
+  const rawImageUrl =
     (resolvedThumb && resolvedThumb !== "/no-image.svg" ? resolvedThumb : "") ||
     normalizeLegacyMediaUrl(product.images?.[0]?.url);
+  // Meta/Instagram OG scrapers officially support JPEG/PNG only (not WebP); prefer a JPG/PNG counterpart for social tags.
+  const imageUrl = pickMetaSupportedImageUrl(product, rawImageUrl, DEFAULT_OG_IMAGE);
   const canonicalPath = `/${candidateSlug.toLowerCase().trim()}`;
 
   return {
@@ -634,16 +641,41 @@ interface CategoryPageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }
 
+async function resolveNotFoundOrRedirect(
+  slugArray: string[],
+  candidateSlug: string
+): Promise<never> {
+  if (candidateSlug) {
+    const fullPath = `/${slugArray.join("/")}`;
+    await redirectIfMatchedOrNotFound(fullPath, fullPath);
+    if (slugArray.length > 1) {
+      await redirectIfMatchedOrNotFound(`/${candidateSlug}`, fullPath);
+    }
+    if (candidateSlug.endsWith("-2")) {
+      const baseSlug = candidateSlug.slice(0, -2);
+      if (baseSlug) {
+        const cleanProduct = await getProduct(baseSlug);
+        if (cleanProduct) {
+          permanentRedirect(`/${cleanProduct.slug || baseSlug}`);
+        }
+      }
+    } else {
+      const v2Product = await getProduct(`${candidateSlug}-2`);
+      if (v2Product) {
+        permanentRedirect(`/${v2Product.slug || `${candidateSlug}-2`}`);
+      }
+    }
+  }
+  notFound();
+}
+
 export async function generateMetadata({ params }: CategoryPageProps): Promise<Metadata> {
   const resolvedParams = await params;
   const slugArray = resolvedParams.categorySlug || [];
   const candidateSlug = (slugArray[slugArray.length - 1] || "").replace(/\.html$/i, "");
 
   if (!candidateSlug) {
-    return {
-      title: "Page Not Found | Store4Riders",
-      robots: getRobotsMetadata(false),
-    };
+    notFound();
   }
 
   const isCanonicalCategory = isCanonicalCategoryPath(slugArray);
@@ -652,10 +684,7 @@ export async function generateMetadata({ params }: CategoryPageProps): Promise<M
     const tree = await getCategoryTree();
     const validation = validateCategoryUrlPath(tree, slugArray, categoryNode);
     if (validation.status === "invalid") {
-      return {
-        title: "Page Not Found | Store4Riders",
-        robots: getRobotsMetadata(false),
-      };
+      return await resolveNotFoundOrRedirect(slugArray, candidateSlug);
     }
     return buildCategoryMetadata(categoryNode, slugArray, validation.canonicalPath);
   };
@@ -700,10 +729,9 @@ export async function generateMetadata({ params }: CategoryPageProps): Promise<M
     return buildPolicyMetadata(policyPage, candidateSlug);
   }
 
-  return {
-    title: "Page Not Found | Store4Riders",
-    robots: getRobotsMetadata(false),
-  };
+  // Trigger redirect/404 during generateMetadata (awaited before HTTP headers flush
+  // with htmlLimitedBots: /.*/) so missing routes emit a real HTTP 404 instead of a soft 404.
+  return await resolveNotFoundOrRedirect(slugArray, candidateSlug);
 }
 
 export default async function CategoryPage({ params, searchParams }: CategoryPageProps) {
@@ -722,28 +750,8 @@ export default async function CategoryPage({ params, searchParams }: CategoryPag
   let categoryNode: any = null;
   let initialProductsData: any = undefined;
 
-  const resolveNotFoundOrRedirect = async (): Promise<never> => {
-    const fullPath = `/${slugArray.join("/")}`;
-    await redirectIfMatchedOrNotFound(fullPath, fullPath);
-    if (slugArray.length > 1) {
-      await redirectIfMatchedOrNotFound(`/${candidateSlug}`, fullPath);
-    }
-    if (candidateSlug.endsWith("-2")) {
-      const baseSlug = candidateSlug.slice(0, -2);
-      if (baseSlug) {
-        const cleanProduct = await getProduct(baseSlug);
-        if (cleanProduct) {
-          permanentRedirect(`/${cleanProduct.slug || baseSlug}`);
-        }
-      }
-    } else {
-      const v2Product = await getProduct(`${candidateSlug}-2`);
-      if (v2Product) {
-        permanentRedirect(`/${v2Product.slug || `${candidateSlug}-2`}`);
-      }
-    }
-    notFound();
-  };
+  const handleNotFoundOrRedirect = (): Promise<never> =>
+    resolveNotFoundOrRedirect(slugArray, candidateSlug);
 
   if (isCanonicalCategory) {
     // Fast-path for official storefront category URLs: fetch category node + initial products in parallel
@@ -766,7 +774,7 @@ export default async function CategoryPage({ params, searchParams }: CategoryPag
       if (policyPage) {
         return renderPolicyPage(policyPage, candidateSlug);
       }
-      return resolveNotFoundOrRedirect();
+      return handleNotFoundOrRedirect();
     }
   } else if (isKnownCategorySlug(candidateSlug)) {
     // Legacy/known category URLs: fetch in parallel while preserving Product -> Category precedence
@@ -786,7 +794,7 @@ export default async function CategoryPage({ params, searchParams }: CategoryPag
       if (policyPage) {
         return renderPolicyPage(policyPage, candidateSlug);
       }
-      return resolveNotFoundOrRedirect();
+      return handleNotFoundOrRedirect();
     }
 
     if (!hasFilterParams) {
@@ -812,7 +820,7 @@ export default async function CategoryPage({ params, searchParams }: CategoryPag
     } else if (policyPage) {
       return renderPolicyPage(policyPage, candidateSlug);
     } else {
-      return resolveNotFoundOrRedirect();
+      return handleNotFoundOrRedirect();
     }
   }
 
@@ -824,7 +832,7 @@ export default async function CategoryPage({ params, searchParams }: CategoryPag
   // Enforce strict canonical category hierarchy across the entire storefront
   const urlValidation = validateCategoryUrlPath(categoryTree, slugArray, categoryNode);
   if (urlValidation.status === "invalid") {
-    return resolveNotFoundOrRedirect();
+    return handleNotFoundOrRedirect();
   }
   if (urlValidation.status === "redirect") {
     const qsParams = new URLSearchParams();

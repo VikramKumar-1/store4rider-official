@@ -100,4 +100,16 @@ describe("AdminLogin", () => {
     expect(btn.disabled).toBe(true);
     expect(btn.querySelector("svg.animate-spin")).not.toBeNull();
   });
+
+  it("links Forgot Password to a clean route without appending onto ?expired=true", () => {
+    const { rerender } = render(<AdminLogin />);
+
+    const defaultLink = screen.getByRole("link", { name: "Forgot Password?" });
+    expect(defaultLink.getAttribute("href")).toBe("/admin/rider-staff-gate/forgot-password");
+    expect(defaultLink.getAttribute("href")).not.toContain("?expired=true");
+
+    rerender(<AdminLogin forgotPasswordHref="/rider-staff-gate/forgot-password" />);
+    const subdomainLink = screen.getByRole("link", { name: "Forgot Password?" });
+    expect(subdomainLink.getAttribute("href")).toBe("/rider-staff-gate/forgot-password");
+  });
 });

@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { apiClient, getAdminLoginPath, isAdminPortalContext } from "../api/client";
+import { apiClient, getAdminBasePath, getAdminLoginPath, isAdminPortalContext } from "../api/client";
 import { extractApiErrorInfo } from "../utils/apiError";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useCartStore } from "@/stores/useCartStore";
@@ -221,20 +221,25 @@ export function useLogout() {
       }
     },
     onSettled: () => {
-      // Prevent account guards from redirecting to /login while deliberate logout navigates home
+      const scope: "admin" | "customer" = isAdminPortalContext() ? "admin" : "customer";
+      const isAdminLogout = scope === "admin";
+
+      // Prevent account guards from redirecting to /login while deliberate logout navigates away
       setLoggingOut(true);
 
-      // 1. Clear Zustand auth store (user, token, refreshToken, isAuthenticated: false)
-      logoutStore();
+      // 1. Clear Zustand auth store for the active portal scope
+      logoutStore(scope);
 
-      // 2. Clear user cart binding, revert to guest cart
-      useCartStore.getState().switchUserCart(null);
+      // 2. Clear user cart binding only on customer storefront logout
+      if (!isAdminLogout) {
+        useCartStore.getState().switchUserCart(null);
+      }
 
-      // 3. Clear all cached React Query data (wishlist, profile, orders)
+      // 3. Clear all cached React Query data (wishlist, profile, orders, admin queries)
       queryClient.clear();
 
       toast.success("Logged out successfully");
-      router.replace("/");
+      router.replace(isAdminLogout ? getAdminBasePath() : "/");
       setTimeout(() => setLoggingOut(false), 500);
     },
   });

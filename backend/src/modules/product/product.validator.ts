@@ -881,35 +881,71 @@ export class ProductValidator {
         ]
       };
 
-      // Resolve search terms with fuzzy typo-tolerance (e.g. 'helmt' -> 'helmet')
-      const { terms, correctedTerms } = resolveFuzzySearchTerms(cleanSearch);
-      
-      if (terms.length > 0) {
-        const effectiveTerms = correctedTerms.length > 0 ? correctedTerms : terms;
-        const exclusionConditions = isAdmin
-          ? []
-          : buildSearchAccessoryExclusionConditions(effectiveTerms, category || undefined);
+      if (isAdmin) {
+        // Admin search matches literally against the fields declared in the UI placeholder
+        // (name, brand, SKU, variant SKU) — never fuzzy-mutate tokens like "ridepro" -> "rider"
+        // or match category paths that pull in unrelated catalog rows.
+        const adminTokens = cleanSearch
+          .split(/\s+/)
+          .map((t) => t.trim())
+          .filter(Boolean);
 
-        const searchConditions = buildSearchTermConditions(terms, correctedTerms, {
-          exactShortWords: true,
-          includeVariationFields: exclusionConditions.length === 0,
-        });
-        
-        const wordSearchAnd: any = { $and: searchConditions };
+        if (adminTokens.length > 0) {
+          const wordSearchAnd = {
+            $and: adminTokens.map((token) => {
+              const tokenRx = new RegExp(ProductValidator.escapeRegExp(token), "i");
+              return {
+                $or: [
+                  { name: tokenRx },
+                  { brand: tokenRx },
+                  { sku: tokenRx },
+                  { "variants.sku": tokenRx },
+                ],
+              };
+            }),
+          };
 
-        // Search matches either the full SKU/title directly OR all words
-        andConditions.push({
-          $or: [
-            directSkuCondition,
-            wordSearchAnd
-          ]
-        });
-
-        if (exclusionConditions.length > 0) {
-          andConditions.push(...exclusionConditions);
+          andConditions.push({
+            $or: [
+              directSkuCondition,
+              wordSearchAnd,
+            ],
+          });
+        } else {
+          andConditions.push(directSkuCondition);
         }
       } else {
-        andConditions.push(directSkuCondition);
+        // Resolve search terms with fuzzy typo-tolerance (e.g. 'helmt' -> 'helmet')
+        const { terms, correctedTerms } = resolveFuzzySearchTerms(cleanSearch);
+
+        if (terms.length > 0) {
+          const effectiveTerms = correctedTerms.length > 0 ? correctedTerms : terms;
+          const exclusionConditions = buildSearchAccessoryExclusionConditions(
+            effectiveTerms,
+            category || undefined
+          );
+
+          const searchConditions = buildSearchTermConditions(terms, correctedTerms, {
+            exactShortWords: true,
+            includeVariationFields: exclusionConditions.length === 0,
+          });
+
+          const wordSearchAnd: any = { $and: searchConditions };
+
+          // Search matches either the full SKU/title directly OR all words
+          andConditions.push({
+            $or: [
+              directSkuCondition,
+              wordSearchAnd
+            ]
+          });
+
+          if (exclusionConditions.length > 0) {
+            andConditions.push(...exclusionConditions);
+          }
+        } else {
+          andConditions.push(directSkuCondition);
+        }
       }
     }
 

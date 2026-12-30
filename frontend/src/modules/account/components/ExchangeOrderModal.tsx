@@ -8,6 +8,7 @@ import {
   findExchangeForOrderItem,
   getOrderItemExchangeEligibility,
   isOrderItemExchangeEligible,
+  resolveOrderItemVariantDisplay,
 } from "@store4riders/shared-utils";
 import { useRequestReturn } from "@/core/hooks/useOrderActions";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
@@ -250,7 +251,10 @@ export const ExchangeOrderModal: React.FC<ExchangeOrderModalProps> = ({
     });
 
     const selectedItemNames = selectedOrderItems
-      .map((item: any) => `${item.name}${item.variantId ? ` [${item.variantId}]` : ""}`)
+      .map((item: any) => {
+        const variantDisplay = resolveOrderItemVariantDisplay(item);
+        return `${item.name}${variantDisplay ? ` [${variantDisplay}]` : ""}`;
+      })
       .join(", ");
 
     const formattedPayload = `Type: ${selectedReasonLabel} | Item(s): ${selectedItemNames || "Ordered Item"} | Replacement: ${cleanReq} | Note: ${cleanDetails}`;
@@ -421,7 +425,12 @@ export const ExchangeOrderModal: React.FC<ExchangeOrderModalProps> = ({
                         ) : null}
                       </div>
                       <div className="flex items-center gap-2 text-[11px] text-neutral-500 mt-0.5">
-                        {item.variantId && <span>Variant: <strong className="text-neutral-700">{item.variantId}</strong></span>}
+                        {(() => {
+                          const variantDisplay = resolveOrderItemVariantDisplay(item);
+                          return variantDisplay ? (
+                            <span>Variant: <strong className="text-neutral-700">{variantDisplay}</strong></span>
+                          ) : null;
+                        })()}
                         <span>Qty: {item.quantity}</span>
                         <span>• {formatPrice(unitPrice)}</span>
                       </div>

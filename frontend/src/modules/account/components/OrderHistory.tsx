@@ -2,7 +2,7 @@
 
 import React, { Suspense, useState, useMemo, useEffect } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
-import { formatPrice, inferExchangeProgressFromNotes, getExchangeWindowStatus, getOrderExchangesList, isOrderItemExchangeEligible } from "@store4riders/shared-utils";
+import { formatPrice, inferExchangeProgressFromNotes, getExchangeWindowStatus, getOrderExchangesList, isOrderItemExchangeEligible, resolveOrderItemVariantDisplay } from "@store4riders/shared-utils";
 import Link from "next/link";
 import CdnImage from "@/components/ui/CdnImage";
 import { 
@@ -434,9 +434,12 @@ function OrderHistoryInner() {
                     </p>
 
                     <div className="flex items-center gap-2 text-[11px] text-neutral-500 flex-wrap">
-                      {firstItem?.variantId && (
-                        <span>Variant: <strong className="text-neutral-700">{firstItem.variantId}</strong></span>
-                      )}
+                      {(() => {
+                        const variantDisplay = resolveOrderItemVariantDisplay(firstItem);
+                        return variantDisplay ? (
+                          <span>Variant: <strong className="text-neutral-700">{variantDisplay}</strong></span>
+                        ) : null;
+                      })()}
                       <span>Qty: <strong className="text-neutral-700">{firstItem?.quantity || 1}</strong></span>
                       {firstItem?.unitPrice && (
                         <span>• {formatPrice(firstItem.unitPrice)}</span>

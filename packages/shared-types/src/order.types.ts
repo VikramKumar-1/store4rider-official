@@ -43,6 +43,7 @@ export interface IExchangeItem {
   orderItemId?: string;
   productId: string;
   variantId?: string;
+  variantLabel?: string;
   sku: string;
   name: string;
   quantity: number;
@@ -92,6 +93,7 @@ export interface IOrderItem {
   id?: string;
   productId: string;
   variantId?: string;
+  variantLabel?: string;
   name: string;
   sku: string;
   quantity: number;

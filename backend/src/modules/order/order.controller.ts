@@ -86,7 +86,11 @@ export class OrderController {
       // Non-blocking sync fallback
     }
     const orders = await OrderRepository.findByUserId(userId);
-    return ApiResponse.success(orders, "Orders fetched successfully");
+    const enrichedOrders =
+      typeof OrderService.enrichOrderVariantLabels === "function"
+        ? await OrderService.enrichOrderVariantLabels(orders)
+        : orders;
+    return ApiResponse.success(enrichedOrders, "Orders fetched successfully");
   }
 
   static async retrySummary(req: NextRequest) {
@@ -107,10 +111,14 @@ export class OrderController {
     if (!order || !order.userId || String(order.userId) !== String(userId)) {
       return ApiResponse.error("Order not found", 404);
     }
-    const enrichedOrder =
+    const enrichedWithPayment =
       typeof OrderService.attachPaymentSummary === "function"
         ? await OrderService.attachPaymentSummary(order)
         : order;
+    const [enrichedOrder] =
+      typeof OrderService.enrichOrderVariantLabels === "function"
+        ? await OrderService.enrichOrderVariantLabels([enrichedWithPayment])
+        : [enrichedWithPayment];
     return ApiResponse.success(enrichedOrder, "Order fetched successfully");
   }
 

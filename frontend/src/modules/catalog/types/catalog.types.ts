@@ -24,6 +24,8 @@ export interface CatalogProps {
   totalCount?: number;
   isLoading?: boolean;
   isFetching?: boolean;
+  hasError?: boolean;
+  onRetry?: () => void;
   categoryNode?: any;
   initialAggregations?: any;
   onPrefetchPage?: (page: number) => void;

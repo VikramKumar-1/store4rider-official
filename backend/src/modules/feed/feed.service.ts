@@ -2,10 +2,16 @@ import { ProductModel } from "../product/product.model";
 import { CategoryModel } from "../category/category.model";
 import { getCache, setCache } from "../../core/cache/redis";
 import { isProductInStock } from "../../core/search/meilisearch";
-import { resolveActiveSpecialPrice, normalizeLegacyMediaUrl } from "@store4riders/shared-utils";
+import {
+  resolveActiveSpecialPrice,
+  normalizeLegacyMediaUrl,
+  isMetaSupportedImageUrl,
+  pickMetaSupportedImageUrl,
+  prioritizeMetaSupportedImages,
+} from "@store4riders/shared-utils";
 
-const FEED_CACHE_KEY = "google_merchant_feed_v2";
-const FACEBOOK_FEED_CACHE_KEY = "facebook_catalog_feed_v2";
+const FEED_CACHE_KEY = "google_merchant_feed_v3";
+const FACEBOOK_FEED_CACHE_KEY = "facebook_catalog_feed_v3";
 const FEED_CACHE_TTL_SECONDS = 1800; // 30 minutes fresh
 const FEED_STALE_TTL_SECONDS = 86400; // 24 hours stale-while-revalidate safety window
 
@@ -237,14 +243,15 @@ export class FeedService {
       const resolvedAgeGroup = isApparel ? ("adult" as const) : undefined;
       const productGtin = String(product.gtin || product.ean || product.upc || "").trim() || undefined;
 
-      const productImages = Array.isArray(product.images)
+      const rawProductImages = Array.isArray(product.images)
         ? product.images
             .map((img: any) =>
               normalizeLegacyMediaUrl(typeof img === "string" ? img : img?.url)
             )
             .filter(Boolean)
         : [];
-      const primaryImage = productImages[0] || "";
+      const productImages = prioritizeMetaSupportedImages(rawProductImages);
+      const primaryImage = pickMetaSupportedImageUrl(product, productImages[0] || "", "");
       if (!primaryImage) continue;
 
       const enabledVariants = Array.isArray(product.variants)
@@ -294,7 +301,12 @@ export class FeedService {
           const inStock = product.allowBackorders === true || Number(variant.stock) > 0;
           const color = getAttrValue(variant.attributes, ["color", "colour"]);
           const size = getAttrValue(variant.attributes, ["size"]);
-          const variantImage = normalizeLegacyMediaUrl(variant.imageUrl) || primaryImage;
+          const rawVariantImage = normalizeLegacyMediaUrl(variant.imageUrl);
+          const variantImage =
+            rawVariantImage && isMetaSupportedImageUrl(rawVariantImage)
+              ? rawVariantImage
+              : pickMetaSupportedImageUrl(product, rawVariantImage || primaryImage, primaryImage) ||
+                primaryImage;
           const variantTitleParts = [product.name, color, size].filter(Boolean);
 
           items.push({

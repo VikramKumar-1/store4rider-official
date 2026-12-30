@@ -1,6 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import axios from "axios";
-import { apiClient, refreshAccessToken, shouldRetryQuery } from "../client";
+import {
+  apiClient,
+  getAdminBasePath,
+  getAdminForgotPasswordPath,
+  getAdminLoginPath,
+  refreshAccessToken,
+  shouldRetryQuery,
+} from "../client";
 import { useAuthStore } from "@/stores/useAuthStore";
 
 describe("apiClient - Token Refresh & Session Resilience", () => {
@@ -269,5 +276,13 @@ describe("apiClient - Token Refresh & Session Resilience", () => {
     expect(t2).toBe("shared_fresh_access");
     expect(t3).toBe("shared_fresh_access");
     expect(postSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("builds clean admin forgot-password URLs while keeping ?expired=true on getAdminLoginPath()", () => {
+    expect(getAdminBasePath(false)).toBe("/admin/rider-staff-gate");
+    expect(getAdminBasePath(true)).toBe("/rider-staff-gate");
+    expect(getAdminForgotPasswordPath(false)).toBe("/admin/rider-staff-gate/forgot-password");
+    expect(getAdminForgotPasswordPath(true)).toBe("/rider-staff-gate/forgot-password");
+    expect(getAdminLoginPath()).toContain("?expired=true");
   });
 });

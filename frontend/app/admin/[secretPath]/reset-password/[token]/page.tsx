@@ -1,5 +1,6 @@
 import React from "react";
 import { notFound } from "next/navigation";
+import { headers } from "next/headers";
 import { Metadata } from "next";
 import ResetPasswordForm from "@/modules/auth/components/ResetPasswordForm";
 import { AdminPortalShell } from "@/modules/admin/components/AdminPortalShell";
@@ -31,6 +32,13 @@ export default async function SecretAdminResetPasswordPage({
     notFound();
   }
 
+  const requestHeaders = await headers();
+  const host = (requestHeaders.get("x-forwarded-host") || requestHeaders.get("host") || "")
+    .split(",")[0]
+    .trim()
+    .toLowerCase();
+  const redirectTo = host.startsWith("admin.") ? `/${secretPath}` : `/admin/${secretPath}`;
+
   return (
     <AdminPortalShell
       title="Set New Password"
@@ -39,7 +47,7 @@ export default async function SecretAdminResetPasswordPage({
       <ResetPasswordForm
         token={token}
         scope="admin"
-        redirectTo={`/admin/${secretPath}`}
+        redirectTo={redirectTo}
       />
     </AdminPortalShell>
   );

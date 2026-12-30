@@ -1,8 +1,11 @@
 import { NextRequest } from "next/server";
+import { z } from "zod";
 import { ApiResponse } from "../../core/response/ApiResponse";
 import { connectToDatabase } from "../../core/database/connection";
 import { runAbandonedOrderCleanup, validateCronAuth } from "../../core/cron";
 import { logger } from "../../core/utils/logger";
+
+const metaScrapeLimitSchema = z.coerce.number().int().min(1).max(50).default(25);
 
 /**
  * @swagger
@@ -57,6 +60,32 @@ import { logger } from "../../core/utils/logger";
  *     responses:
  *       200:
  *         description: Post-delivery review reminders processed
+ *
+ * /api/v1/cron/meta-scrape-products:
+ *   get:
+ *     summary: Pre-scrape published product URLs into Meta Open Graph cache (rate-limited backfill)
+ *     tags: [Cron]
+ *     parameters:
+ *       - in: query
+ *         name: secret
+ *         schema:
+ *           type: string
+ *         description: CRON_SECRET for VPS authentication
+ *       - in: query
+ *         name: limit
+ *         schema:
+ *           type: integer
+ *           minimum: 1
+ *           maximum: 50
+ *           default: 25
+ *         description: Maximum number of product URLs to scrape in this run
+ *     responses:
+ *       200:
+ *         description: Meta Open Graph scrape batch completed
+ *       400:
+ *         description: Invalid limit query parameter
+ *       401:
+ *         description: Unauthorized cron request
  */
 export async function cronRouter(req: NextRequest, routePath: string[]) {
   const method = req.method;
@@ -153,6 +182,41 @@ export async function cronRouter(req: NextRequest, routePath: string[]) {
       );
     } catch (err: any) {
       logger.error("Post-delivery review cron failed", { error: err.message });
+      return ApiResponse.error(err.message, err.statusCode || 500);
+    }
+  }
+
+  if (method === "GET" && routePath[0] === "meta-scrape-products") {
+    try {
+      const headers: Record<string, string> = {};
+      req.headers.forEach((val, key) => { headers[key.toLowerCase()] = val; });
+
+      validateCronAuth({
+        headers,
+        searchParams: req.nextUrl.searchParams,
+      });
+
+      const rawLimit = req.nextUrl.searchParams.get("limit");
+      const parsedLimit = metaScrapeLimitSchema.safeParse(
+        rawLimit === null || rawLimit.trim() === "" ? undefined : rawLimit
+      );
+      if (!parsedLimit.success) {
+        return ApiResponse.error(
+          "Invalid limit parameter. Must be an integer between 1 and 50.",
+          400
+        );
+      }
+
+      await connectToDatabase();
+      const { ProductService } = await import("../product/product.service");
+      const result = await ProductService.processMetaOgScrapeBackfill(parsedLimit.data);
+
+      return ApiResponse.success(
+        result,
+        `Meta Open Graph scrape complete: scraped=${result.scraped}, failed=${result.failed}, skipped=${result.skipped}${result.stoppedReason ? ` (stopped: ${result.stoppedReason})` : ""}.`
+      );
+    } catch (err: any) {
+      logger.error({ error: err.message }, "Meta Open Graph scrape cron failed");
       return ApiResponse.error(err.message, err.statusCode || 500);
     }
   }

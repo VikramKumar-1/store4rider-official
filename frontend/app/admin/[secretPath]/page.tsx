@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { headers } from "next/headers";
 import { Metadata } from "next";
 import { AdminLogin } from "@/modules/admin/components/AdminLogin";
 
@@ -25,5 +26,12 @@ export default async function SecretAdminLoginPage({ params }: SecretAdminLoginP
     notFound();
   }
 
-  return <AdminLogin />;
+  const requestHeaders = await headers();
+  const host = (requestHeaders.get("x-forwarded-host") || requestHeaders.get("host") || "")
+    .split(",")[0]
+    .trim()
+    .toLowerCase();
+  const basePath = host.startsWith("admin.") ? `/${secretPath}` : `/admin/${secretPath}`;
+
+  return <AdminLogin forgotPasswordHref={`${basePath}/forgot-password`} />;
 }

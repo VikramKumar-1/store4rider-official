@@ -36,6 +36,7 @@ import {
   areCategorySlugsEquivalent,
   getStoreNavbarCategoryTree,
 } from "@/core/utils/navCategories";
+import { resolveActiveSpecialPrice } from "@store4riders/shared-utils";
 import { toast } from "sonner";
 import Link from "next/link";
 import { AdminProductThumbnail } from "./AdminProductThumbnail";
@@ -123,6 +124,13 @@ export function AdminProducts() {
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(20);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+
+  useEffect(() => {
+    const trimmed = search.trim();
+    const timer = setTimeout(() => setDebouncedSearch(trimmed), trimmed ? 300 : 0);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   // Category & Magento Filters
   const [filterCategory, setFilterCategory] = useState<string>(categoryParam);
@@ -338,7 +346,7 @@ export function AdminProducts() {
   const { data, isLoading, isFetching } = useAdminProducts({
     page,
     limit,
-    search: search.trim() || undefined,
+    search: debouncedSearch || undefined,
     category: appliedFilters.category,
     sku: appliedFilters.sku,
     attributeSet: appliedFilters.attributeSet !== "All Attribute Sets" ? appliedFilters.attributeSet : undefined,
@@ -392,6 +400,20 @@ export function AdminProducts() {
   };
 
   const handleApplyFilters = () => {
+    const parsedFrom = filterPriceFrom.trim() !== "" ? parseFloat(filterPriceFrom) : undefined;
+    const parsedTo = filterPriceTo.trim() !== "" ? parseFloat(filterPriceTo) : undefined;
+
+    if ((parsedFrom !== undefined && (!Number.isFinite(parsedFrom) || parsedFrom < 0)) ||
+        (parsedTo !== undefined && (!Number.isFinite(parsedTo) || parsedTo < 0))) {
+      toast.error("Price filters must be valid non-negative numbers.");
+      return;
+    }
+
+    if (parsedFrom !== undefined && parsedTo !== undefined && parsedFrom > parsedTo) {
+      toast.error("Price From cannot be greater than Price To.");
+      return;
+    }
+
     setPage(1);
     setAppliedFilters({
       category: filterCategory || undefined,
@@ -400,8 +422,8 @@ export function AdminProducts() {
       status: filterStatus !== "all" ? filterStatus : undefined,
       stock: filterStock !== "all" ? filterStock : undefined,
       productType: filterType !== "all" ? filterType : undefined,
-      priceFrom: filterPriceFrom ? parseFloat(filterPriceFrom) : undefined,
-      priceTo: filterPriceTo ? parseFloat(filterPriceTo) : undefined,
+      priceFrom: parsedFrom,
+      priceTo: parsedTo,
     });
   };
 
@@ -825,8 +847,92 @@ export function AdminProducts() {
                         )}
                       </td>
 
-                      <td className="px-4 py-3 font-medium text-slate-800">
-                        ₹{(product.specialPrice || product.basePrice || 0).toFixed(2)}
+                      <td className="px-4 py-3 font-medium text-slate-800 whitespace-nowrap">
+                        {(() => {
+                          const formatInr = (val: number) =>
+                            `₹${val.toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+                          const parentBase = Number(product.basePrice) || 0;
+                          const parentDates = {
+                            specialPriceFromDate: (product as any).specialPriceFromDate,
+                            specialPriceToDate: (product as any).specialPriceToDate,
+                          };
+                          const activeRootSpecial = resolveActiveSpecialPrice({
+                            basePrice: parentBase > 0 ? parentBase : undefined,
+                            specialPrice: product.specialPrice,
+                            ...parentDates,
+                          });
+                          const rootEffective = activeRootSpecial ?? parentBase;
+
+                          const variantPrices = (Array.isArray(product.variants) ? product.variants : [])
+                            .map((v: any) => {
+                              const vBase = Number(v?.price) > 0 ? Number(v.price) : parentBase;
+                              const vActiveSp = resolveActiveSpecialPrice(
+                                {
+                                  basePrice: vBase > 0 ? vBase : undefined,
+                                  specialPrice: v?.specialPrice,
+                                  specialPriceFromDate: v?.specialPriceFromDate,
+                                  specialPriceToDate: v?.specialPriceToDate,
+                                },
+                                undefined,
+                                parentDates
+                              );
+                              return vActiveSp ?? (activeRootSpecial && (vBase <= 0 || activeRootSpecial < vBase) ? activeRootSpecial : vBase);
+                            })
+                            .filter((pr: number) => Number.isFinite(pr) && pr > 0);
+
+                          const hasPriceFilter =
+                            appliedFilters.priceFrom !== undefined || appliedFilters.priceTo !== undefined;
+                          const inActiveRange = (pr: number) =>
+                            (appliedFilters.priceFrom === undefined || pr >= appliedFilters.priceFrom) &&
+                            (appliedFilters.priceTo === undefined || pr <= appliedFilters.priceTo);
+
+                          if (variantPrices.length > 0) {
+                            const minVar = Math.min(...variantPrices);
+                            const maxVar = Math.max(...variantPrices);
+                            const matchingVarPrices = hasPriceFilter ? variantPrices.filter(inActiveRange) : [];
+                            const showMatchedHint =
+                              hasPriceFilter &&
+                              minVar !== maxVar &&
+                              matchingVarPrices.length > 0 &&
+                              (!inActiveRange(minVar) || !inActiveRange(maxVar));
+                            const matchedMin = showMatchedHint ? Math.min(...matchingVarPrices) : 0;
+                            const matchedMax = showMatchedHint ? Math.max(...matchingVarPrices) : 0;
+
+                            return (
+                              <div>
+                                <div>
+                                  {minVar === maxVar
+                                    ? formatInr(minVar)
+                                    : `${formatInr(minVar)} – ${formatInr(maxVar)}`}
+                                </div>
+                                {showMatchedHint && (
+                                  <span className="inline-block text-[10px] font-semibold text-brand bg-brand/5 border border-brand/20 px-1.5 py-0.5 rounded mt-1">
+                                    ↳ Variant in range:{" "}
+                                    {matchedMin === matchedMax
+                                      ? formatInr(matchedMin)
+                                      : `${formatInr(matchedMin)} – ${formatInr(matchedMax)}`}
+                                  </span>
+                                )}
+                                {minVar === maxVar && activeRootSpecial !== undefined && parentBase > activeRootSpecial && (
+                                  <div className="text-[10.5px] text-slate-400 line-through font-normal">
+                                    {formatInr(parentBase)}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          }
+
+                          return (
+                            <div>
+                              <div>{formatInr(rootEffective)}</div>
+                              {activeRootSpecial !== undefined && parentBase > activeRootSpecial && (
+                                <div className="text-[10.5px] text-slate-400 line-through font-normal">
+                                  {formatInr(parentBase)}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       <td className="px-4 py-3">

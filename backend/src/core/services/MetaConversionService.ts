@@ -37,6 +37,42 @@ export interface MetaEventPayload {
   customData?: MetaCustomData;
 }
 
+export interface MetaScrapeResult {
+  ok: boolean;
+  url?: string;
+  status?: number;
+  skipped?: boolean;
+  reason?: string;
+  errorCode?: number;
+  errorMessage?: string;
+  rateLimited?: boolean;
+  authError?: boolean;
+}
+
+const META_SCRAPE_COOLDOWN_MS = 5 * 60 * 1000;
+const META_SCRAPE_CACHE_MAX_SIZE = 2000;
+const META_APP_USAGE_STOP_THRESHOLD = 75;
+const META_RATE_LIMIT_ERROR_CODES = new Set([4, 17, 32, 613, 80004]);
+const META_AUTH_ERROR_CODES = new Set([10, 190, 200]);
+
+function isPublicStorefrontHostname(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase();
+  if (!host) return false;
+  if (
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "0.0.0.0" ||
+    host === "[::1]" ||
+    host === "::1" ||
+    host.endsWith(".local") ||
+    /^(admin|staging|dev|preview)\./i.test(host) ||
+    /\.vercel\.app$/i.test(host)
+  ) {
+    return false;
+  }
+  return host.includes(".");
+}
+
 function hashSha256(value?: string): string | undefined {
   if (!value) return undefined;
   const clean = value.trim().toLowerCase();
@@ -71,6 +107,111 @@ function splitFullName(fullName?: string): { firstName?: string; lastName?: stri
 
 export class MetaConversionService {
   private static apiVersion = "v19.0";
+  private static lastScrapeAttemptAt = new Map<string, number>();
+
+  private static resolveScrapeAccessToken(): { token?: string; source?: string } {
+    const scrapeToken = (process.env.FB_SCRAPE_ACCESS_TOKEN || "").trim();
+    if (scrapeToken) {
+      return { token: scrapeToken, source: "FB_SCRAPE_ACCESS_TOKEN" };
+    }
+    const appId = (process.env.FB_APP_ID || "").trim();
+    const appSecret = (process.env.FB_APP_SECRET || "").trim();
+    if (appId && appSecret) {
+      return { token: `${appId}|${appSecret}`, source: "FB_APP_ID|FB_APP_SECRET" };
+    }
+    const capiToken = (process.env.FB_ACCESS_TOKEN || "").trim();
+    if (capiToken) {
+      return { token: capiToken, source: "FB_ACCESS_TOKEN" };
+    }
+    return {};
+  }
+
+  private static resolvePublicStorefrontOrigin(): string | undefined {
+    const candidates = [
+      process.env.NEXT_PUBLIC_SITE_URL,
+      process.env.NEXT_PUBLIC_APP_URL,
+      process.env.STOREFRONT_URL,
+      process.env.FRONTEND_URL,
+    ]
+      .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+      .join(",")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    for (const candidate of candidates) {
+      try {
+        const parsed = new URL(candidate);
+        if (parsed.protocol !== "https:") continue;
+        if (!isPublicStorefrontHostname(parsed.hostname)) continue;
+        return parsed.origin.replace(/\/+$/, "");
+      } catch {
+        continue;
+      }
+    }
+    return undefined;
+  }
+
+  private static normalizeScrapeTargetUrl(
+    urlOrSlug: string
+  ): { url?: string; reason?: "missing_origin" | "invalid_or_non_public_url" } {
+    const raw = String(urlOrSlug || "").trim();
+    if (!raw || /\s/.test(raw) || raw.includes("..")) {
+      return { reason: "invalid_or_non_public_url" };
+    }
+
+    if (/^https?:\/\//i.test(raw)) {
+      try {
+        const parsed = new URL(raw);
+        if (parsed.protocol !== "https:" || !isPublicStorefrontHostname(parsed.hostname)) {
+          return { reason: "invalid_or_non_public_url" };
+        }
+        parsed.hash = "";
+        return { url: parsed.toString() };
+      } catch {
+        return { reason: "invalid_or_non_public_url" };
+      }
+    }
+
+    const origin = this.resolvePublicStorefrontOrigin();
+    if (!origin) {
+      return { reason: "missing_origin" };
+    }
+
+    const cleanSlug = raw.replace(/^\/+|\/+$/g, "");
+    if (!cleanSlug || cleanSlug.startsWith("http")) {
+      return { reason: "invalid_or_non_public_url" };
+    }
+
+    return { url: `${origin}/${cleanSlug}` };
+  }
+
+  private static isAppUsageNearLimit(headerValue: string | null): boolean {
+    if (!headerValue) return false;
+    try {
+      const usage = JSON.parse(headerValue) as Record<string, unknown>;
+      const callCount = Number(usage?.call_count ?? 0);
+      const totalCpuTime = Number(usage?.total_cputime ?? 0);
+      const totalTime = Number(usage?.total_time ?? 0);
+      return (
+        callCount >= META_APP_USAGE_STOP_THRESHOLD ||
+        totalCpuTime >= META_APP_USAGE_STOP_THRESHOLD ||
+        totalTime >= META_APP_USAGE_STOP_THRESHOLD
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  private static recordScrapeAttempt(url: string, now: number): void {
+    if (this.lastScrapeAttemptAt.size >= META_SCRAPE_CACHE_MAX_SIZE) {
+      const oldestKey = this.lastScrapeAttemptAt.keys().next().value;
+      if (oldestKey) {
+        this.lastScrapeAttemptAt.delete(oldestKey);
+      }
+    }
+    this.lastScrapeAttemptAt.set(url, now);
+  }
 
   private static async resolvePixelId(): Promise<string | undefined> {
     const envPixel = (process.env.FB_PIXEL_ID || process.env.NEXT_PUBLIC_FB_PIXEL_ID || "").trim();
@@ -253,5 +394,131 @@ export class MetaConversionService {
         order_id: eventId,
       },
     });
+  }
+
+  /**
+   * Requests Meta's Open Graph scraper to fetch and cache metadata for a public product URL.
+   * Safe to call fire-and-forget: never throws and never logs credentials.
+   */
+  static async requestUrlScrape(
+    urlOrSlug: string,
+    options?: { force?: boolean }
+  ): Promise<MetaScrapeResult> {
+    const { token, source: tokenSource } = this.resolveScrapeAccessToken();
+    if (!token) {
+      logger.info(
+        "[MetaScrape] Skipped URL scrape: configure FB_SCRAPE_ACCESS_TOKEN, FB_APP_ID+FB_APP_SECRET, or FB_ACCESS_TOKEN."
+      );
+      return { ok: false, skipped: true, reason: "missing_token" };
+    }
+
+    const normalized = this.normalizeScrapeTargetUrl(urlOrSlug);
+    if (!normalized.url) {
+      return {
+        ok: false,
+        skipped: true,
+        reason: normalized.reason || "invalid_or_non_public_url",
+      };
+    }
+
+    const targetUrl = normalized.url;
+    const now = Date.now();
+    if (!options?.force) {
+      const previousAttempt = this.lastScrapeAttemptAt.get(targetUrl);
+      if (previousAttempt !== undefined && now - previousAttempt < META_SCRAPE_COOLDOWN_MS) {
+        return { ok: false, skipped: true, url: targetUrl, reason: "cooldown" };
+      }
+    }
+    this.recordScrapeAttempt(targetUrl, now);
+
+    try {
+      const endpoint = `https://graph.facebook.com/${this.apiVersion}/`;
+      const body = new URLSearchParams({
+        id: targetUrl,
+        scrape: "true",
+        access_token: token,
+      }).toString();
+
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body,
+        signal: AbortSignal.timeout(8000),
+      });
+
+      const appUsageHeader = response.headers?.get?.("x-app-usage") ?? null;
+      const nearRateLimit = this.isAppUsageNearLimit(appUsageHeader);
+      const result = await response.json().catch(() => null);
+
+      if (!response.ok || result?.error) {
+        const errorCode =
+          result?.error?.code !== undefined ? Number(result.error.code) : undefined;
+        const errorType = String(result?.error?.type || "");
+        const errorMessage = String(result?.error?.message || `HTTP ${response.status}`);
+        const rateLimited =
+          nearRateLimit ||
+          response.status === 429 ||
+          (errorCode !== undefined && META_RATE_LIMIT_ERROR_CODES.has(errorCode));
+        const authError =
+          !rateLimited &&
+          (response.status === 401 ||
+            (errorCode !== undefined && META_AUTH_ERROR_CODES.has(errorCode)) ||
+            (errorCode === 100 && /access.?token|oauth|permission/i.test(errorMessage)) ||
+            errorType === "OAuthException");
+
+        if (authError) {
+          logger.warn(
+            { url: targetUrl, status: response.status, errorCode, tokenSource, errorMessage },
+            "[MetaScrape] Authentication/permission error. Set FB_APP_ID+FB_APP_SECRET or FB_SCRAPE_ACCESS_TOKEN for URL scraping."
+          );
+        } else {
+          logger.warn(
+            {
+              url: targetUrl,
+              status: response.status,
+              errorCode,
+              tokenSource,
+              rateLimited,
+              errorMessage,
+            },
+            "[MetaScrape] Meta URL scrape request failed."
+          );
+        }
+
+        return {
+          ok: false,
+          url: targetUrl,
+          status: response.status,
+          errorCode,
+          errorMessage,
+          rateLimited,
+          authError,
+        };
+      }
+
+      logger.info(
+        { url: targetUrl, status: response.status, tokenSource, nearRateLimit },
+        "[MetaScrape] Successfully scraped product URL into Meta Open Graph cache."
+      );
+      return {
+        ok: true,
+        url: targetUrl,
+        status: response.status,
+        ...(nearRateLimit ? { rateLimited: true } : {}),
+      };
+    } catch (err: any) {
+      const errorMessage = err?.message || "Unknown scrape error";
+      logger.warn(
+        { url: targetUrl, tokenSource, errorMessage },
+        "[MetaScrape] Network or timeout error while requesting Meta URL scrape."
+      );
+      return {
+        ok: false,
+        url: targetUrl,
+        errorMessage,
+      };
+    }
   }
 }

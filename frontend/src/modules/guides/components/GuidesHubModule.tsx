@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useId } from "react";
 import { IBlogCategory, IBlogPost } from "@store4riders/shared-types";
 import { Breadcrumb } from "@/components/ui/Breadcrumb";
 import { Pagination } from "@/components/ui/Pagination";
@@ -37,6 +37,7 @@ export const GuidesHubModule: React.FC<GuidesHubModuleProps> = ({
   initialPostsData,
   initialCategories,
 }) => {
+  const searchInputId = useId();
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [activeTag, setActiveTag] = useState<string>(initialTag);
   const [searchQuery, setSearchQuery] = useState<string>(initialSearch);
@@ -186,7 +187,11 @@ export const GuidesHubModule: React.FC<GuidesHubModuleProps> = ({
 
             {/* Search Input */}
             <div className="relative max-w-xl">
+              <label htmlFor={searchInputId} className="sr-only">
+                Search guides
+              </label>
               <input
+                id={searchInputId}
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -194,11 +199,15 @@ export const GuidesHubModule: React.FC<GuidesHubModuleProps> = ({
                 suppressHydrationWarning
                 className="w-full bg-white border border-neutral-300 text-neutral-900 placeholder-neutral-400 pl-11 pr-16 py-3.5 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand focus:border-brand transition-all shadow-sm"
               />
-              <MagnifyingGlassIcon className="w-5 h-5 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <MagnifyingGlassIcon
+                aria-hidden="true"
+                className="w-5 h-5 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2"
+              />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery("")}
+                  aria-label="Clear guide search"
                   suppressHydrationWarning
                   className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs text-neutral-400 hover:text-neutral-700"
                 >

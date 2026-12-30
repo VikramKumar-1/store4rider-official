@@ -513,5 +513,20 @@ describe('Product Filter & Query Validation Suite', () => {
       const adminHidden = (adminRes.filters as any).$and.find((c: any) => c.hiddenCategorySlugs?.$nin);
       expect(adminHidden).toBeUndefined();
     });
+
+    it('guards admin price filter variants against expired specialPrice and struck-through MRPs (RO-088 / BUG-ADMIN-002)', () => {
+      const req = createMockReq('http://localhost/api/products?scope=admin&priceFrom=2000&priceTo=3000');
+      const result = ProductValidator.validateListQuery(req);
+      const andConditions = (result.filters as any).$and as any[];
+      const priceCond = andConditions.find((c: any) => Array.isArray(c?.$or) && c.$or.some((b: any) => b?.variants?.$elemMatch));
+      expect(priceCond).toBeDefined();
+
+      // Must NOT include raw unguarded `{ "variants.price": ... }` or `{ "variants.specialPrice": ... }`
+      expect(priceCond.$or.some((b: any) => Object.prototype.hasOwnProperty.call(b, 'variants.price'))).toBe(false);
+      expect(priceCond.$or.some((b: any) => Object.prototype.hasOwnProperty.call(b, 'variants.specialPrice'))).toBe(false);
+      // Both guarded $expr branches must be present
+      const guardedBranches = priceCond.$or.filter((b: any) => b?.variants?.$elemMatch && b?.$expr);
+      expect(guardedBranches).toHaveLength(2);
+    });
   });
 });

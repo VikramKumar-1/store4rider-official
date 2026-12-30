@@ -54,6 +54,8 @@ const productSchema = new Schema<IProduct>(
     metaKeywords: { type: String },
     metaDescription: { type: String },
     googleProductCategory: { type: String, default: "" },
+    metaOgScrapedAt: { type: Date },
+    metaOgScrapeFailedAt: { type: Date },
     relatedSkus: [{ type: String }],
     upsellSkus: [{ type: String }],
     crosssellSkus: [{ type: String }],
@@ -152,6 +154,7 @@ productSchema.index({ "variants.stock": 1 });
 
 // High-performance compound indexes for category filtering and sorting
 productSchema.index({ status: 1, visibility: 1, isFeatured: -1, createdAt: -1, _id: -1 });
+productSchema.index({ status: 1, visibility: 1, metaOgScrapedAt: 1, metaOgScrapeFailedAt: 1 });
 productSchema.index({ categorySlugs: 1, status: 1, stockStatus: 1 });
 productSchema.index({ categorySlugs: 1, brand: 1, status: 1 });
 productSchema.index({ categorySlugs: 1, isFeatured: -1, createdAt: -1, _id: -1 });
@@ -170,7 +173,9 @@ if (
     !mongoose.models.Product.schema.path("forcedCategorySlugs") ||
     !mongoose.models.Product.schema.path("categoryIds") ||
     !mongoose.models.Product.schema.path("edgistifySku") ||
-    !mongoose.models.Product.schema.path("previousSkus"))
+    !mongoose.models.Product.schema.path("previousSkus") ||
+    !mongoose.models.Product.schema.path("metaOgScrapedAt") ||
+    !mongoose.models.Product.schema.path("metaOgScrapeFailedAt"))
 ) {
   delete (mongoose.models as any).Product;
 }

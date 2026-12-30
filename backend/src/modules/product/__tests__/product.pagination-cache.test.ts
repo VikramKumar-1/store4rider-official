@@ -83,4 +83,52 @@ describe("ProductService.getProducts pagination caching", () => {
     expect(idChain.limit).toHaveBeenCalledWith(12);
     expect(results.map((r: any) => r._id)).toEqual(["id-2", "id-1"]);
   });
+
+  it("sorts price-asc and price-desc via effective payable price aggregation and casts ObjectId strings in $match (BR-005 / BUG-002)", async () => {
+    const aggExec = vi.fn().mockResolvedValue([{ _id: "prod-sale" }, { _id: "prod-mrp" }]);
+    const aggregateSpy = vi
+      .spyOn(ProductModel, "aggregate")
+      .mockReturnValue({ exec: aggExec } as any);
+
+    const docsChain = {
+      select: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockReturnThis(),
+      exec: vi.fn().mockResolvedValue([
+        { _id: "prod-mrp", name: "MRP 1949 Helmet", basePrice: 1949 },
+        { _id: "prod-sale", name: "MRP 1949 Sale 1559 Helmet", basePrice: 1949, specialPrice: 1559 },
+      ]),
+    };
+    const findSpy = vi.spyOn(ProductModel, "find").mockReturnValue(docsChain as any);
+
+    const excludedHex = "674000000000000000000001";
+    const ascResults = await ProductRepository.findAll(
+      { status: { $nin: ["draft", "archived"] }, $and: [{ _id: { $nin: [excludedHex] } }] },
+      0,
+      12,
+      { basePrice: 1, _id: -1 }
+    );
+
+    expect(aggregateSpy).toHaveBeenCalledTimes(1);
+    const ascPipeline = aggregateSpy.mock.calls[0][0] as any[];
+    expect(ascPipeline[0].$match.$and[0]._id.$nin[0]).not.toBe(excludedHex);
+    expect(String(ascPipeline[0].$match.$and[0]._id.$nin[0])).toBe(excludedHex);
+
+    const sortStage = ascPipeline.find((st) => st.$sort);
+    expect(sortStage.$sort).toEqual({ __isZeroPrice: 1, __effectiveSortPrice: 1, _id: -1 });
+    expect(findSpy).toHaveBeenCalledTimes(1);
+    expect(ascResults.map((r: any) => r._id)).toEqual(["prod-sale", "prod-mrp"]);
+
+    aggregateSpy.mockClear();
+    aggExec.mockResolvedValueOnce([{ _id: "prod-mrp" }, { _id: "prod-sale" }]);
+    await ProductRepository.findAll(
+      { status: { $nin: ["draft", "archived"] } },
+      12,
+      12,
+      { basePrice: -1, _id: -1 }
+    );
+    const descPipeline = aggregateSpy.mock.calls[0][0] as any[];
+    expect(descPipeline.find((st) => st.$sort).$sort).toEqual({ __effectiveSortPrice: -1, _id: -1 });
+    expect(descPipeline.find((st) => st.$skip)).toEqual({ $skip: 12 });
+    expect(descPipeline.find((st) => st.$limit)).toEqual({ $limit: 12 });
+  });
 });

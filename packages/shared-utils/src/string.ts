@@ -147,6 +147,65 @@ export const sanitizeAuthorBioHtml = (rawBio: string): string => {
   return working.trim();
 };
 
+const NAMED_HTML_ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  rsquo: "\u2019",
+  lsquo: "\u2018",
+  rdquo: "\u201D",
+  ldquo: "\u201C",
+  ndash: "\u2013",
+  mdash: "\u2014",
+  hellip: "\u2026",
+};
+
+const HTML_ENTITY_REGEX = /&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g;
+
+/**
+ * Decodes named, decimal, and hexadecimal HTML entities into plain text.
+ * Runs up to `maxPasses` (default 2) so double-encoded CMS strings such as
+ * `&amp;#039;` decode cleanly without risking unbounded loops.
+ */
+export const decodeHtmlEntities = (input?: string | null, maxPasses = 2): string => {
+  if (!input || typeof input !== "string") return "";
+  let current = input;
+  const passes = Math.max(1, Math.min(maxPasses, 4));
+
+  for (let i = 0; i < passes; i++) {
+    const next = current.replace(HTML_ENTITY_REGEX, (match, entity: string) => {
+      if (entity[0] === "#") {
+        const isHex = entity[1] === "x" || entity[1] === "X";
+        const codePoint = parseInt(entity.slice(isHex ? 2 : 1), isHex ? 16 : 10);
+        if (Number.isFinite(codePoint) && codePoint > 0 && codePoint <= 0x10ffff) {
+          if (codePoint < 0x20 && codePoint !== 9 && codePoint !== 10 && codePoint !== 13) {
+            return match;
+          }
+          try {
+            return String.fromCodePoint(codePoint);
+          } catch {
+            return match;
+          }
+        }
+        return match;
+      }
+
+      const lower = entity.toLowerCase();
+      return Object.prototype.hasOwnProperty.call(NAMED_HTML_ENTITIES, lower)
+        ? NAMED_HTML_ENTITIES[lower]
+        : match;
+    });
+
+    if (next === current) break;
+    current = next;
+  }
+
+  return current;
+};
+
 /**
  * Strips HTML tags and decodes common entities into clean plain text
  * (useful for meta descriptions, JSON-LD, and compact admin previews).
@@ -155,15 +214,11 @@ export const stripHtmlTags = (html: string): string => {
   if (!html || typeof html !== "string") return "";
   const bodyMatch = html.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i);
   const source = bodyMatch && typeof bodyMatch[1] === "string" ? bodyMatch[1] : html;
-  return source
-    .replace(/<(script|style|head|title)\b[\s\S]*?<\/\1>/gi, "")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&quot;/g, '"')
-    .replace(/&#039;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
+  return decodeHtmlEntities(
+    source
+      .replace(/<(script|style|head|title)\b[\s\S]*?<\/\1>/gi, "")
+      .replace(/<[^>]+>/g, " ")
+  )
     .replace(/\s+/g, " ")
     .trim();
 };

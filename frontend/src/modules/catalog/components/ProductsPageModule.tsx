@@ -74,8 +74,10 @@ export const ProductsPageModule = ({
   }, [search]);
   const parsedPage = searchParams.get("page") ? parseInt(searchParams.get("page")!, 10) : 1;
   const page = Number.isFinite(parsedPage) && parsedPage >= 1 ? parsedPage : 1;
-  const minPrice = searchParams.has("minPrice") ? parseFloat(searchParams.get("minPrice")!) : undefined;
-  const maxPrice = searchParams.has("maxPrice") ? parseFloat(searchParams.get("maxPrice")!) : undefined;
+  const rawMinPrice = searchParams.has("minPrice") ? parseFloat(searchParams.get("minPrice")!) : undefined;
+  const rawMaxPrice = searchParams.has("maxPrice") ? parseFloat(searchParams.get("maxPrice")!) : undefined;
+  const minPrice = rawMinPrice !== undefined && Number.isFinite(rawMinPrice) ? rawMinPrice : undefined;
+  const maxPrice = rawMaxPrice !== undefined && Number.isFinite(rawMaxPrice) ? rawMaxPrice : undefined;
   const sort = searchParams.get("sort") || undefined;
   const activeColorParam = searchParams.get("colour") || searchParams.get("color");
   const activeSizeParam = searchParams.get("size");
@@ -189,7 +191,7 @@ export const ProductsPageModule = ({
     hasExtraDynamicFilters
   );
 
-  const { data, isLoading, isFetching, error } = useProducts(
+  const { data, isLoading, isFetching, error, refetch } = useProducts(
     productQueryParams,
     !hasFilterParams && initialProductsData ? { initialData: initialProductsData } : undefined
   );
@@ -532,14 +534,16 @@ export const ProductsPageModule = ({
   });
   }, [data?.items, activeColorParam, singleFilterSize, filterSizes]);
 
-  if (error) return <div className="text-center py-32 text-red-500 font-bold">Failed to load products</div>;
-
   return (
     <CatalogModule 
       products={mappedProducts} 
       totalCount={data?.totalCount || 0} 
       isLoading={isLoading && !data}
       isFetching={isFetching}
+      hasError={Boolean(error)}
+      onRetry={() => {
+        void refetch();
+      }}
       categoryNode={finalCategoryNode}
       initialAggregations={!hasFilterParams ? initialAggregations : undefined}
       onPrefetchPage={handlePrefetchPage}

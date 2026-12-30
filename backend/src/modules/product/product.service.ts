@@ -6,6 +6,7 @@ import {
   collectProductRevalidatePaths,
   triggerStorefrontRevalidation,
 } from "../../core/utils/storefrontRevalidate";
+import { MetaConversionService } from "../../core/services/MetaConversionService";
 import {
   slugify,
   extractProductDimensions,
@@ -26,6 +27,7 @@ import {
   maskExpiredProductPricing,
   resolveActiveSpecialPrice,
   isSpecialPriceDateRangeActive,
+  getIstTodayUtcMidnight,
   stripSpecialPriceFromConfigurableVariations,
 } from "@store4riders/shared-utils";
 import {
@@ -436,7 +438,11 @@ export class ProductService {
     const seoPrioritySlug = options.seoPrioritySlug;
     const isDefaultFeaturedSort = sort && sort.createdAt === -1 && Object.keys(sort).length <= 2;
     const useSeoAdminPriority = Boolean(seoPrioritySlug && isDefaultFeaturedSort);
-    const cacheKey = `products_v27_${page}_${limit}_${filterKey}_${serializeFilter(sort)}_${useSeoAdminPriority ? seoPrioritySlug : ""}`;
+    const hasPriceSort = sort && (sort.basePrice === 1 || sort.basePrice === -1);
+    const priceSortDayKey = hasPriceSort
+      ? getIstTodayUtcMidnight().toISOString().slice(0, 10)
+      : "";
+    const cacheKey = `products_v28_${page}_${limit}_${filterKey}_${serializeFilter(sort)}_${useSeoAdminPriority ? seoPrioritySlug : ""}_${priceSortDayKey}`;
     const cached = await getCache<{ items: IProduct[]; totalCount: number }>(cacheKey);
     if (cached) {
       const flaggedItems = await this.applyBestSellerFlags(cached.items || []);
@@ -2516,6 +2522,7 @@ export class ProductService {
     await indexProduct(product);
     await this.invalidateProductCache(slug);
     triggerStorefrontRevalidation(collectProductRevalidatePaths(product));
+    this.triggerMetaOgScrape(product);
     
     return product;
   }
@@ -2978,6 +2985,14 @@ export class ProductService {
     if (mirrorCtx.warnings.length > 0) {
       options?.onMediaWarnings?.(mirrorCtx.warnings);
     }
+    if (
+      typeof mirroredUpdateData.slug === "string" &&
+      mirroredUpdateData.slug.trim() &&
+      mirroredUpdateData.slug !== existingDoc.slug
+    ) {
+      (mirroredUpdateData as any).metaOgScrapedAt = null;
+      (mirroredUpdateData as any).metaOgScrapeFailedAt = null;
+    }
     product = await ProductRepository.update(realId, mirroredUpdateData);
     } catch (err: any) {
       if (err.code === 11000) {
@@ -3011,6 +3026,7 @@ export class ProductService {
       ...collectProductRevalidatePaths(existingDoc),
       ...collectProductRevalidatePaths(product),
     ]);
+    this.triggerMetaOgScrape(product, realId);
     
     return product;
   }
@@ -3853,5 +3869,126 @@ export class ProductService {
     const entries = await ProductRepository.findSitemapEntries();
     await setCache(cacheKey, entries, 3600);
     return entries;
+  }
+
+  private static isEligibleForMetaOgScrape(product?: Partial<IProduct> | null): boolean {
+    if (!product || !product.slug || !product.slug.trim()) return false;
+    if (product.status === "draft" || product.status === "archived") return false;
+    if (product.visibility === "1" || product.visibility === "Not Visible Individually") {
+      return false;
+    }
+    const cleanSlug = product.slug.trim().replace(/^\/+/, "");
+    if (/^(?:test(?:[-_]|$)|root[-_]test)/i.test(cleanSlug)) return false;
+    return true;
+  }
+
+  private static triggerMetaOgScrape(product?: Partial<IProduct> | null, explicitId?: string): void {
+    if (!this.isEligibleForMetaOgScrape(product) || !product?.slug) return;
+    const productId = explicitId || String((product as any)?._id || "");
+    void MetaConversionService.requestUrlScrape(product.slug)
+      .then(async (result) => {
+        if (result.ok && productId) {
+          await ProductRepository.markMetaOgScrapedAt(productId, new Date());
+        }
+      })
+      .catch((err) => {
+        logger.warn(
+          { slug: product.slug, error: err?.message || "unknown" },
+          "[MetaScrape] Background scrape callback failed."
+        );
+      });
+  }
+
+  private static metaScrapeInProgress = false;
+
+  /**
+   * Rate-limited batch backfill that pre-scrapes published product URLs into Meta's
+   * Open Graph cache. Stops immediately on missing credentials/origin, auth errors,
+   * or Meta rate-limit signals so app quota is protected. Per-URL failures receive
+   * a 24-hour retry backoff so broken slugs never starve healthy products.
+   */
+  static async processMetaOgScrapeBackfill(limit = 25): Promise<{
+    scanned: number;
+    scraped: number;
+    failed: number;
+    skipped: number;
+    stoppedReason: string | null;
+  }> {
+    if (this.metaScrapeInProgress) {
+      return {
+        scanned: 0,
+        scraped: 0,
+        failed: 0,
+        skipped: 0,
+        stoppedReason: "already_running",
+      };
+    }
+
+    this.metaScrapeInProgress = true;
+    const summary = {
+      scanned: 0,
+      scraped: 0,
+      failed: 0,
+      skipped: 0,
+      stoppedReason: null as string | null,
+    };
+
+    try {
+      const safeLimit = Math.max(1, Math.min(50, Math.floor(Number(limit) || 25)));
+      const nowMs = Date.now();
+      const staleBefore = new Date(nowMs - 30 * 24 * 60 * 60 * 1000);
+      const retryFailedBefore = new Date(nowMs - 24 * 60 * 60 * 1000);
+      const pending = await ProductRepository.findProductsPendingMetaScrape(
+        safeLimit,
+        staleBefore,
+        retryFailedBefore
+      );
+
+      for (let i = 0; i < pending.length; i++) {
+        const item = pending[i];
+        if (!item?.slug) {
+          summary.skipped++;
+          continue;
+        }
+
+        summary.scanned++;
+        const result = await MetaConversionService.requestUrlScrape(item.slug, { force: true });
+
+        if (result.ok) {
+          summary.scraped++;
+          await ProductRepository.markMetaOgScrapedAt(String(item._id), new Date());
+        } else if (result.skipped) {
+          summary.skipped++;
+          if (result.reason === "missing_token" || result.reason === "missing_origin") {
+            summary.stoppedReason = result.reason;
+            break;
+          }
+          await ProductRepository.markMetaOgScrapeFailedAt(String(item._id), new Date());
+        } else {
+          summary.failed++;
+          if (!result.authError && !result.rateLimited) {
+            await ProductRepository.markMetaOgScrapeFailedAt(String(item._id), new Date());
+          }
+        }
+
+        if (result.authError) {
+          summary.stoppedReason = "auth_error";
+          break;
+        }
+        if (result.rateLimited) {
+          summary.stoppedReason = "rate_limited";
+          break;
+        }
+
+        if (i < pending.length - 1) {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+      }
+
+      logger.info(summary, "[MetaScrape] Backfill batch finished.");
+      return summary;
+    } finally {
+      this.metaScrapeInProgress = false;
+    }
   }
 }

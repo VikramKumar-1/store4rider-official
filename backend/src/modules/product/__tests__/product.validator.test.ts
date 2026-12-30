@@ -171,6 +171,58 @@ describe('ProductValidator', () => {
     expect(skuCond.$or.some((clause: any) => clause.sku instanceof RegExp)).toBe(true);
   });
 
+  it('should keep admin search strictly literal on name, brand, sku, and variants.sku without fuzzy "rider" mutation (PLAN-0155 / BUG-ADMIN-001)', () => {
+    const req = createMockReq('http://localhost/api/products?scope=admin&category=riding-gear&search=ridepro');
+    const result = ProductValidator.validateListQuery(req);
+    const andConditions = (result.filters as any).$and as any[];
+
+    const searchWrapper = andConditions.find(
+      (cond) =>
+        Array.isArray(cond?.$or) &&
+        cond.$or.some(
+          (branch: any) =>
+            Array.isArray(branch?.$or) &&
+            branch.$or.some((sub: any) => sub?.sku instanceof RegExp) &&
+            branch.$or.some((sub: any) => sub?.['variants.sku'] instanceof RegExp)
+        )
+    );
+    expect(searchWrapper).toBeDefined();
+
+    const wordBranch = searchWrapper.$or.find((branch: any) => Array.isArray(branch?.$and));
+    expect(wordBranch).toBeDefined();
+    expect(wordBranch.$and).toHaveLength(1);
+
+    const clauses = wordBranch.$and[0].$or as Array<Record<string, RegExp>>;
+    expect(clauses.map((c) => Object.keys(c)[0])).toEqual(['name', 'brand', 'sku', 'variants.sku']);
+    for (const clause of clauses) {
+      const rx = Object.values(clause)[0];
+      expect(rx).toBeInstanceOf(RegExp);
+      expect(rx.test('RidePro Jacket')).toBe(true);
+      expect(rx.test('Store4Riders Axor Apex Helmet')).toBe(false);
+    }
+
+    // Storefront search MUST keep fuzzy typo tolerance ("helmt" -> "helmet")
+    const storefrontReq = createMockReq('http://localhost/api/products?search=helmt');
+    const storefrontRes = ProductValidator.validateListQuery(storefrontReq);
+    const storefrontSerialized = JSON.stringify((storefrontRes.filters as any).$and, (_k, v) =>
+      v instanceof RegExp ? v.toString() : v
+    );
+    expect(storefrontSerialized).toContain('helmet');
+  });
+
+  it('should require all multi-word admin search tokens across name, brand, sku, or variants.sku', () => {
+    const req = createMockReq('http://localhost/api/products?scope=admin&search=Axor%20Apex');
+    const result = ProductValidator.validateListQuery(req);
+    const andConditions = (result.filters as any).$and as any[];
+    const searchWrapper = andConditions.find(
+      (cond) => Array.isArray(cond?.$or) && cond.$or.some((branch: any) => Array.isArray(branch?.$and))
+    );
+    const wordBranch = searchWrapper.$or.find((branch: any) => Array.isArray(branch?.$and));
+    expect(wordBranch.$and).toHaveLength(2);
+    expect(wordBranch.$and[0].$or[0].name.test('Axor')).toBe(true);
+    expect(wordBranch.$and[1].$or[0].name.test('Apex')).toBe(true);
+  });
+
   it('should allow explicit parentOnly=false in scope=admin when requested', () => {
     const req = createMockReq('http://localhost/api/products?scope=admin&parentOnly=false');
     const result = ProductValidator.validateListQuery(req);
