@@ -1,7 +1,14 @@
 import { CategoryRepository } from "./category.repository";
 import { ICategory } from "@store4riders/shared-types";
 import { ValidationError, NotFoundError, ConflictError } from "../../core/errors/AppError";
-import { getCache, setCache, deleteCache } from "../../core/cache/redis";
+import {
+  getCache,
+  setCache,
+  deleteCache,
+  getOrSetSWR,
+  bumpCacheVersion,
+  markCacheDirty,
+} from "../../core/cache/redis";
 import { CATEGORY_ALIAS_MAP } from "../product/product.category-constants";
 
 const CACHE_KEY = "category_tree_v2";
@@ -20,16 +27,24 @@ export class CategoryService {
   static async getCategoryTree(mode?: string) {
     const isNavMode = mode === "nav";
     const key = isNavMode ? CACHE_NAV_KEY : CACHE_KEY;
-    const cached = await getCache(key);
-    if (cached) return cached;
-
-    const categories = isNavMode
-      ? await CategoryRepository.findAllForNav()
-      : await CategoryRepository.findAll();
-    const tree = this.buildTree(categories);
-
-    await setCache(key, tree, 3600); // Cache for 1 hour
-    return tree;
+    return getOrSetSWR(
+      key,
+      async () => {
+        const categories = isNavMode
+          ? await CategoryRepository.findAllForNav()
+          : await CategoryRepository.findAll();
+        return this.buildTree(categories);
+      },
+      {
+        softTtlSeconds: 1800, // 30 min soft TTL
+        hardTtlSeconds: 86400, // 24 hr hard TTL
+        fetchTimeoutMs: 4000,
+        lockTtlMs: 8000,
+        namespace: "category",
+        maxBytes: 4 * 1024 * 1024, // Full tree exceeds 2 MB due to descriptions/FAQs/specs
+        validate: (tree) => Array.isArray(tree) && tree.length > 0,
+      }
+    );
   }
 
   static async createCategory(data: Partial<ICategory>): Promise<ICategory> {
@@ -340,9 +355,11 @@ export class CategoryService {
   }
 
   static async invalidateCache() {
+    await bumpCacheVersion("category");
     await deleteCache(CACHE_KEY);
     await deleteCache(CACHE_NAV_KEY);
     await deleteCache("search_trending_v1");
+    await markCacheDirty({ globalTargets: ["categories", "listings"] });
     try {
       const { clearProductCaches } = await import("../../core/cache/redis");
       await clearProductCaches();

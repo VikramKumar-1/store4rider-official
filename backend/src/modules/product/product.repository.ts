@@ -731,6 +731,16 @@ export class ProductRepository {
     if (slug) {
       deleteCache(`product_slug_v7_${slug}`).catch(() => {});
     }
+    import("../../core/cache/redis")
+      .then(async (mod) => {
+        if (typeof mod.bumpCacheVersion === "function") {
+          await mod.bumpCacheVersion("product");
+        }
+        if (typeof mod.markCacheDirty === "function" && slug) {
+          await mod.markCacheDirty({ productSlugs: [slug], globalTargets: ["listings"] });
+        }
+      })
+      .catch(() => {});
   }
 
   private static invalidateListingCachesOnStockTransition(): void {

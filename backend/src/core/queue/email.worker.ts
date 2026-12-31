@@ -174,3 +174,7 @@ emailWorker.on("failed", (job: Job | undefined, err: Error) => {
     void recordAsyncEmailOutcome(job, "failed", err.message);
   }
 });
+
+emailWorker.on("error", (err: Error) => {
+  logger.error(`[EmailWorker] Worker error: ${err?.message || err}`);
+});

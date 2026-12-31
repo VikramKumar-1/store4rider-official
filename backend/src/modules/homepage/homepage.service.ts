@@ -21,7 +21,14 @@ import {
   getInstagramEmbedUrl,
   isDirectVideoUrl,
 } from "@store4riders/shared-utils";
-import { getCache, setCache, deleteCache } from "@/core/cache/redis";
+import {
+  getCache,
+  setCache,
+  deleteCache,
+  getOrSetSWR,
+  bumpCacheVersion,
+  markCacheDirty,
+} from "@/core/cache/redis";
 import {
   uploadBufferToS3,
   isS3Configured,
@@ -104,54 +111,49 @@ export class HomepageService {
    * Fetches public homepage configuration with caching.
    */
   static async getPublicConfig(): Promise<IHomepageConfig> {
-    try {
-      const cached = await getCache(HOMEPAGE_CACHE_KEY);
-      if (cached) {
-        const normalizedCached = this.normalizeConfig(cached);
-        return await this.healBrokenShowcaseAndBannerLinks(normalizedCached);
-      }
-    } catch (err) {
-      logger.warn("Redis error on homepage config getCache:", err);
-    }
+    const fetchFreshHomepageConfig = async (): Promise<IHomepageConfig> => {
+      const config = await HomepageRepository.getConfig();
+      let normalized = this.normalizeConfig(config);
+      normalized = await this.healBrokenShowcaseAndBannerLinks(normalized);
 
-    const config = await HomepageRepository.getConfig();
-    let normalized = this.normalizeConfig(config);
-    normalized = await this.healBrokenShowcaseAndBannerLinks(normalized);
-
-    // Auto-sync Instagram:
-    // 1. First-time boot if empty
-    // 2. Periodic background refresh every 6 hours (Stale-While-Revalidate without blocking page load)
-    if (process.env.INSTAGRAM_ACCESS_TOKEN) {
-      const reelsCount = normalized.sections?.socialMedia?.reels?.length || 0;
-      if (reelsCount === 0) {
-        try {
-          logger.info("Instagram reels collection is empty. Initializing first-time sync from Instagram Graph API...");
-          normalized = await this.syncInstagramFeed();
-        } catch (err: any) {
-          logger.warn("Auto-syncing Instagram feed on empty state failed:", { error: err.message });
+      // Auto-sync Instagram:
+      // 1. First-time boot if empty
+      // 2. Periodic background refresh every 6 hours (Stale-While-Revalidate without blocking page load)
+      if (process.env.INSTAGRAM_ACCESS_TOKEN) {
+        const reelsCount = normalized.sections?.socialMedia?.reels?.length || 0;
+        if (reelsCount === 0) {
+          try {
+            logger.info("Instagram reels collection is empty. Initializing first-time sync from Instagram Graph API...");
+            normalized = await this.syncInstagramFeed();
+          } catch (err: any) {
+            logger.warn("Auto-syncing Instagram feed on empty state failed:", { error: err.message });
+          }
+        } else {
+          Promise.resolve(getCache(INSTAGRAM_LAST_SYNC_KEY))
+            .then(async (lastSync) => {
+              if (!lastSync) {
+                await setCache(INSTAGRAM_LAST_SYNC_KEY, Date.now(), INSTAGRAM_AUTO_SYNC_TTL);
+                HomepageService.syncInstagramFeed().catch((syncErr) => {
+                  logger.warn("Background auto-sync of Instagram feed failed:", syncErr?.message);
+                });
+              }
+            })
+            .catch(() => {});
         }
-      } else {
-        // Asynchronous background refresh: automatically keeps followers, bio, and reels live
-        Promise.resolve(getCache(INSTAGRAM_LAST_SYNC_KEY))
-          .then(async (lastSync) => {
-            if (!lastSync) {
-              await setCache(INSTAGRAM_LAST_SYNC_KEY, Date.now(), INSTAGRAM_AUTO_SYNC_TTL);
-              HomepageService.syncInstagramFeed().catch((syncErr) => {
-                logger.warn("Background auto-sync of Instagram feed failed:", syncErr?.message);
-              });
-            }
-          })
-          .catch(() => {});
       }
-    }
 
-    try {
-      await setCache(HOMEPAGE_CACHE_KEY, normalized, HOMEPAGE_CACHE_TTL);
-    } catch (err) {
-      logger.warn("Redis error on homepage config setCache:", err);
-    }
+      return normalized;
+    };
 
-    return normalized;
+    return getOrSetSWR(HOMEPAGE_CACHE_KEY, fetchFreshHomepageConfig, {
+      softTtlSeconds: 900, // 15 min soft TTL
+      hardTtlSeconds: 86400, // 24 hr hard TTL
+      fetchTimeoutMs: 10000,
+      lockTtlMs: 15000,
+      namespace: "homepage",
+      maxBytes: 4 * 1024 * 1024,
+      validate: (val) => Boolean(val && typeof val === "object"),
+    });
   }
 
   /**
@@ -1254,10 +1256,12 @@ export class HomepageService {
    */
   static async invalidateCache(): Promise<void> {
     try {
+      await bumpCacheVersion("homepage");
       await Promise.all([
         deleteCache(HOMEPAGE_CACHE_KEY),
         deleteCache(LEGACY_HOMEPAGE_CACHE_KEY),
       ]);
+      await markCacheDirty({ globalTargets: ["homepage"] });
       const { triggerStorefrontRevalidation } = await import("../../core/utils/storefrontRevalidate");
       triggerStorefrontRevalidation(["/"]);
     } catch (err) {

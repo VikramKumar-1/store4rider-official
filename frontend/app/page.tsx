@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import HomepageModule from "@/modules/homepage";
 import { buildOrganizationSchema } from "@/core/utils/seo-schema";
 import { getCachedHomepageServerData } from "@/core/utils/serverHomepageCache";
+import { getSharedPublicSettings } from "@/core/utils/serverPublicSettings";
 import { getProductThumbnailUrl } from "@/core/utils/mediaUrlHelper";
 import { resolveActiveSpecialPrice } from "@store4riders/shared-utils";
 import {
@@ -126,9 +127,11 @@ export default async function Home() {
     const baseUrl = process.env.API_URL || process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
     const fetchUrl = baseUrl.includes('/v1') ? `${baseUrl}/products` : `${baseUrl}/v1/products`;
     const browseGearUrl = baseUrl.includes('/v1') ? `${baseUrl}/products/browse-riding-gear?limit=8` : `${baseUrl}/v1/products/browse-riding-gear?limit=8`;
-    const settingsUrl = baseUrl.includes('/v1') ? `${baseUrl}/settings/public` : `${baseUrl}/v1/settings/public`;
     const homepageUrl = baseUrl.includes('/v1') ? `${baseUrl}/homepage/public` : `${baseUrl}/v1/homepage/public`;
     const reviewsUrl = baseUrl.includes('/v1') ? `${baseUrl}/reviews/store?random=true&limit=10` : `${baseUrl}/v1/reviews/store?random=true&limit=10`;
+
+    // Deduplicated with RootLayout via React.cache() + Next.js Data Cache (0 extra HTTP call)
+    storeSettings = await getSharedPublicSettings();
 
     const cachedData = await getCachedHomepageServerData(async () => {
       const resultPayload = {
@@ -140,16 +143,12 @@ export default async function Home() {
         storeReviews: [] as any[],
       };
 
-      const [prodResult, browseGearResult, settingsResult, hConfig, reviewsResult] = await Promise.allSettled([
+      const [prodResult, browseGearResult, hConfig, reviewsResult] = await Promise.allSettled([
         fetch(`${fetchUrl}?limit=50`, {
           cache: "no-store",
           signal: AbortSignal.timeout(3500),
         }),
         fetch(browseGearUrl, {
-          cache: "no-store",
-          signal: AbortSignal.timeout(3500),
-        }),
-        fetch(settingsUrl, {
           cache: "no-store",
           signal: AbortSignal.timeout(3500),
         }),
@@ -170,11 +169,6 @@ export default async function Home() {
         const browseData = await browseGearResult.value.json();
         const rawBrowse = Array.isArray(browseData?.data) ? browseData.data : [];
         resultPayload.browseGearProducts = rawBrowse.map(slimHomepageProduct);
-      }
-
-      if (settingsResult.status === "fulfilled" && settingsResult.value.ok) {
-        const sData = await settingsResult.value.json();
-        resultPayload.storeSettings = sData?.data || null;
       }
 
       if (hConfig.status === "fulfilled") {
@@ -223,7 +217,7 @@ export default async function Home() {
     backendProducts = cachedData.backendProducts;
     browseGearProducts = cachedData.browseGearProducts;
     touringGearProducts = cachedData.touringGearProducts || [];
-    storeSettings = cachedData.storeSettings;
+    storeSettings = storeSettings || cachedData.storeSettings || null;
     homepageConfig = cachedData.homepageConfig;
     storeReviews = cachedData.storeReviews;
   } catch (error) {

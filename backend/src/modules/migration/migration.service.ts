@@ -59,6 +59,7 @@ export class MigrationService {
   }
 
   private static clearedCompletedJobs = new Set<string>();
+  private static readonly MAX_CLEARED_JOBS_TRACKED = 500;
 
   static async getJobStatus(jobId: string) {
     const { getMigrationJob } = await import("../../core/queue/migration.queue");
@@ -77,6 +78,10 @@ export class MigrationService {
       job.name !== "exportCSV" &&
       !MigrationService.clearedCompletedJobs.has(String(job.id))
     ) {
+      if (MigrationService.clearedCompletedJobs.size >= MigrationService.MAX_CLEARED_JOBS_TRACKED) {
+        const oldest = MigrationService.clearedCompletedJobs.values().next().value;
+        if (oldest !== undefined) MigrationService.clearedCompletedJobs.delete(oldest);
+      }
       MigrationService.clearedCompletedJobs.add(String(job.id));
       try {
         const redisCache = await import("../../core/cache/redis");

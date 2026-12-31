@@ -6,6 +6,7 @@ import { NavigationProgress } from "@/components/NavigationProgress";
 import { DeferredAnalytics } from "@/components/DeferredAnalytics";
 import { DeferredLayoutWidgets } from "@/components/DeferredLayoutWidgets";
 import { buildWebSiteSchema, buildOrganizationSchema, DEFAULT_OG_IMAGE, getRobotsMetadata } from "@/core/utils/seo-schema";
+import { getSharedPublicSettings } from "@/core/utils/serverPublicSettings";
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -79,30 +80,12 @@ export const metadata: Metadata = {
   },
 };
 
-async function getLayoutPublicSettings() {
-  const baseUrl = process.env.API_URL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
-  const settingsUrl = baseUrl.includes("/v1") ? `${baseUrl}/settings/public` : `${baseUrl}/v1/settings/public`;
-  try {
-    const res = await fetch(settingsUrl, {
-      next: { revalidate: 300, tags: ["public-settings"] },
-      signal: AbortSignal.timeout(4500),
-    });
-    if (res.ok) {
-      const json = await res.json();
-      return json?.data || null;
-    }
-  } catch {
-    // Graceful fallback when API server is unavailable during static analysis
-  }
-  return null;
-}
-
 export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const storeSettings = await getLayoutPublicSettings();
+  const storeSettings = await getSharedPublicSettings();
   const gtmId = (storeSettings?.gtmId || envGtmId || "").trim() || undefined;
   const gaMeasurementId = (storeSettings?.gaMeasurementId || envGaMeasurementId || "").trim() || undefined;
   const fbPixelId = (storeSettings?.fbPixelId || envFbPixelId || "").trim() || undefined;

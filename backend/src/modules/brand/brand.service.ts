@@ -3,7 +3,13 @@ import { BrandRepository } from "./brand.repository";
 import { IBrand } from "@store4riders/shared-types";
 import { ConflictError, NotFoundError } from "../../core/errors/AppError";
 import { BRANDS_METADATA, BrandMetadataRecord } from "./data/brands-metadata";
-import { getCache, setCache, clearBrandCaches, clearProductCaches } from "../../core/cache/redis";
+import {
+  getCache,
+  setCache,
+  getOrSetSWR,
+  clearBrandCaches,
+  clearProductCaches,
+} from "../../core/cache/redis";
 import { triggerStorefrontRevalidation } from "../../core/utils/storefrontRevalidate";
 import { findBrandMetadata, getBrandLookupTerms, resolveBrandAliasMatch } from "../../core/utils/brandQuery";
 
@@ -85,68 +91,84 @@ export class BrandService {
 
   static async getNavBrands(includeInactive: boolean = false): Promise<IBrand[]> {
     const cacheKey = `brands_nav_v2_${Boolean(includeInactive)}`;
-    const cached = await getCache(cacheKey);
-    if (cached) return cached as IBrand[];
-
-    const allBrands = await this.getAllBrands(includeInactive);
-    const slimBrands = allBrands.map((b: any) => {
-      const {
-        description: _desc,
-        faqs: _faqs,
-        metaTitle: _mt,
-        metaDescription: _md,
-        metaKeywords: _mk,
-        ...rest
-      } = b;
-      return rest as IBrand;
-    });
-
-    await setCache(cacheKey, slimBrands, BRAND_CACHE_TTL);
-    return slimBrands;
+    return getOrSetSWR(
+      cacheKey,
+      async () => {
+        const allBrands = await this.getAllBrands(includeInactive);
+        return allBrands.map((b: any) => {
+          const {
+            description: _desc,
+            faqs: _faqs,
+            metaTitle: _mt,
+            metaDescription: _md,
+            metaKeywords: _mk,
+            ...rest
+          } = b;
+          return rest as IBrand;
+        });
+      },
+      {
+        softTtlSeconds: 1800, // 30 min soft TTL
+        hardTtlSeconds: 86400, // 24 hr hard TTL
+        fetchTimeoutMs: 4000,
+        lockTtlMs: 8000,
+        namespace: "brand",
+        maxBytes: 2 * 1024 * 1024,
+        validate: (list) => Array.isArray(list) && list.length > 0,
+      }
+    );
   }
 
   static async getAllBrands(includeInactive: boolean = false): Promise<IBrand[]> {
     const cacheKey = `brands_all_v7_${Boolean(includeInactive)}`;
-    const cached = await getCache(cacheKey);
-    if (cached) return cached as IBrand[];
+    return getOrSetSWR(
+      cacheKey,
+      async () => {
+        // Strictly use MongoDB records as single source of truth; never auto-seed DB brands on read.
+        const allDbRecords = await BrandRepository.findAll(true, true);
+        const enriched: IBrand[] = [];
 
-    // Strictly use MongoDB records as single source of truth; never auto-seed DB brands on read.
-    const allDbRecords = await BrandRepository.findAll(true, true);
-    const enriched: IBrand[] = [];
+        for (const b of allDbRecords) {
+          if (b.isDeleted) {
+            continue;
+          }
 
-    for (const b of allDbRecords) {
-      if (b.isDeleted) {
-        continue;
+          const meta = this.findStaticMetadata(b.slug) || (b.name ? this.findStaticMetadata(b.name) : undefined);
+          const { showInMenu, navGroup, menuGroups } = this.resolveMenuConfig(b);
+          const resolvedLogo = b.logo || meta?.logo;
+
+          enriched.push({
+            ...b,
+            logo: resolvedLogo,
+            aliases: Array.from(new Set([...(b.aliases || []), ...(meta?.aliases || [])])),
+            description: b.description || meta?.description,
+            faqs: b.faqs && b.faqs.length > 0 ? b.faqs : meta?.faqs,
+            showInMenu,
+            menuGroup: navGroup,
+            menuGroups,
+            metaTitle: b.metaTitle || meta?.metaTitle,
+            metaDescription: b.metaDescription || meta?.metaDescription,
+            metaKeywords: b.metaKeywords || meta?.metaKeywords,
+          });
+        }
+
+        // Sort all brands alphabetically
+        enriched.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+
+        return includeInactive
+          ? enriched
+          : enriched.filter((b) => b.isActive !== false);
+      },
+      {
+        softTtlSeconds: 1800, // 30 min soft TTL
+        hardTtlSeconds: 86400, // 24 hr hard TTL
+        fetchTimeoutMs: 4000,
+        lockTtlMs: 8000,
+        namespace: "brand",
+        maxBytes: 2 * 1024 * 1024,
+        validate: (list) => Array.isArray(list) && list.length > 0,
       }
-
-      const meta = this.findStaticMetadata(b.slug) || (b.name ? this.findStaticMetadata(b.name) : undefined);
-      const { showInMenu, navGroup, menuGroups } = this.resolveMenuConfig(b);
-      const resolvedLogo = b.logo || meta?.logo;
-
-      enriched.push({
-        ...b,
-        logo: resolvedLogo,
-        aliases: Array.from(new Set([...(b.aliases || []), ...(meta?.aliases || [])])),
-        description: b.description || meta?.description,
-        faqs: b.faqs && b.faqs.length > 0 ? b.faqs : meta?.faqs,
-        showInMenu,
-        menuGroup: navGroup,
-        menuGroups,
-        metaTitle: b.metaTitle || meta?.metaTitle,
-        metaDescription: b.metaDescription || meta?.metaDescription,
-        metaKeywords: b.metaKeywords || meta?.metaKeywords,
-      });
-    }
-
-    // Sort all brands alphabetically
-    enriched.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
-
-    const finalBrands = includeInactive
-      ? enriched
-      : enriched.filter((b) => b.isActive !== false);
-
-    await setCache(cacheKey, finalBrands, BRAND_CACHE_TTL);
-    return finalBrands;
+    );
   }
 
   static async getPaginatedBrands(params: {

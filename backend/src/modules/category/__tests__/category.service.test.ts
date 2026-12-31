@@ -10,6 +10,7 @@ vi.mock('../../../core/cache/redis');
 describe('CategoryService — Comprehensive Unit Tests', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(redis.getOrSetSWR).mockImplementation(async (_key, fetcher) => fetcher());
   });
 
   describe('1. Category Tree & Submenu Hierarchy', () => {
@@ -32,12 +33,12 @@ describe('CategoryService — Comprehensive Unit Tests', () => {
       expect(tree[1].name).toBe('Riding Jackets');
       expect(tree[1].children).toHaveLength(0);
       
-      expect(redis.setCache).toHaveBeenCalled();
+      expect(redis.getOrSetSWR).toHaveBeenCalled();
     });
 
     it('should return cached tree if available in Redis', async () => {
       const mockTree = [{ id: '1', name: 'Cached', children: [] }];
-      vi.mocked(redis.getCache).mockResolvedValue(mockTree);
+      vi.mocked(redis.getOrSetSWR).mockResolvedValueOnce(mockTree as any);
       
       const tree = await CategoryService.getCategoryTree();
       

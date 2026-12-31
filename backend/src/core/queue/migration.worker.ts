@@ -40,6 +40,18 @@ import {
 const connection = createWorkerRedisConnection("migrationWorker");
 
 const getCol = getCsvColumnValue;
+const QUERY_CHUNK_SIZE = 500;
+const MEILI_SYNC_CHUNK_SIZE = 25;
+const MAX_MIRROR_CACHE_SIZE = 2000;
+const MAX_STORED_ERRORS = 500;
+
+function chunkArray<T>(items: T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
 
 /**
  * Checks if visibility indicates child variant (not visible individually)
@@ -77,7 +89,6 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
   const canonicalSimpleSkuByLower = new Map<string, string>();
   const categoriesToCreate = new Set<string>();
   const brandsToCreate = new Set<string>();
-  const allParsedRows: any[] = [];
 
   const upsertUniqueCsvRow = (
     targetMap: Map<string, any>,
@@ -107,45 +118,68 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
     targetMap.set(canonicalSku, merged);
   };
 
-  // Pass 1: Stream and Parse the CSV
-  await new Promise((resolve, reject) => {
-    stream
-      .pipe(csv({
-        mapHeaders: ({ header }) => header.trim().replace(/^\ufeff/, ""),
-      }))
-      .on("data", (row) => {
-        const sku = (getCol(row, ["sku", "\ufeffsku", "ï»¿sku"]))?.trim();
-        if (!sku || sku.toLowerCase() === "sku") return; // Skip empty rows or duplicate headers
-
-        let brand = getCol(row, ["brand"]);
-        if (!brand) {
-          const rawAdditional = getCol(row, ["additional_attributes", "additionalattributes"]);
-          if (rawAdditional) {
-            brand = parseAttributesString(rawAdditional)?.brand;
-          }
-        }
-        if (brand) brandsToCreate.add(brand);
-
-        const cats = getCol(row, ["categories"]);
-        if (cats) categoriesToCreate.add(cats);
-
-        const productType = getCol(row, ["product_type"])?.toLowerCase();
-        if (productType === "configurable") {
-          upsertUniqueCsvRow(configurables, canonicalConfSkuByLower, sku, row);
-        } else {
-          upsertUniqueCsvRow(simples, canonicalSimpleSkuByLower, sku, row);
-        }
-        allParsedRows.push(row);
-      })
-      .on("end", () => {
-        logger.info(`CSV parsing complete for job ${job.id}. Found ${configurables.size} configurables and ${simples.size} simples.`);
-        resolve(true);
-      })
-      .on("error", (err) => {
+  // Pass 1: Stream and Parse the CSV (attach error listener on BOTH upstream stream and csv-parser)
+  try {
+    await new Promise((resolve, reject) => {
+      let settled = false;
+      const failOnce = (err: unknown) => {
+        if (settled) return;
+        settled = true;
         logger.error(`Error parsing CSV in job ${job.id}:`, err);
+        if (typeof (stream as any).destroy === "function") {
+          (stream as any).destroy();
+        }
         reject(err);
+      };
+
+      const parser = csv({
+        mapHeaders: ({ header }) => header.trim().replace(/^\ufeff/, ""),
       });
-  });
+
+      stream.on("error", failOnce);
+      parser
+        .on("data", (row) => {
+          const sku = (getCol(row, ["sku", "\ufeffsku", "ï»¿sku"]))?.trim();
+          if (!sku || sku.toLowerCase() === "sku") return; // Skip empty rows or duplicate headers
+
+          let brand = getCol(row, ["brand"]);
+          if (!brand) {
+            const rawAdditional = getCol(row, ["additional_attributes", "additionalattributes"]);
+            if (rawAdditional) {
+              brand = parseAttributesString(rawAdditional)?.brand;
+            }
+          }
+          if (brand) brandsToCreate.add(brand);
+
+          const cats = getCol(row, ["categories"]);
+          if (cats) categoriesToCreate.add(cats);
+
+          const productType = getCol(row, ["product_type"])?.toLowerCase();
+          if (productType === "configurable") {
+            upsertUniqueCsvRow(configurables, canonicalConfSkuByLower, sku, row);
+          } else {
+            upsertUniqueCsvRow(simples, canonicalSimpleSkuByLower, sku, row);
+          }
+        })
+        .on("end", () => {
+          if (settled) return;
+          settled = true;
+          logger.info(`CSV parsing complete for job ${job.id}. Found ${configurables.size} configurables and ${simples.size} simples.`);
+          resolve(true);
+        })
+        .on("error", failOnce);
+
+      stream.pipe(parser);
+    });
+  } finally {
+    if (typeof (stream as any).destroy === "function") {
+      try {
+        (stream as any).destroy();
+      } catch {
+        // Already destroyed/closed
+      }
+    }
+  }
 
   // Resolve Brands via existing DB + canonical aliases first; only insert genuinely new brands as Hidden from menu ($setOnInsert)
   logger.info(`Extracting Brands & Categories... Found ${brandsToCreate.size} raw brands and ${categoriesToCreate.size} raw category strings.`);
@@ -338,38 +372,52 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
   const rootSelectFields =
     "sku name basePrice specialPrice specialPriceFromDate specialPriceToDate images variants colorImages status qty stockStatus description shortDescription customSpecs categoryId categorySlugs categoryIds hiddenCategorySlugs magentoCategories brand brandId slug attributes configurableVariationLabels configurableVariations weight weightUnit length breadth height dimensionUnit allowBackorders isFreeShipping minCartQty maxCartQty taxClassName hsnCode relatedSkus upsellSkus crosssellSkus metaTitle metaKeywords metaDescription sizeChart gender countryOfManufacture attributeSetCode videoUrl googleProductCategory tags isFeatured showFeaturedBadge isBestSeller";
 
-  // 1. Existing root products in MongoDB (exact B-tree $in first, case-insensitive fallback for unmatched SKUs)
-  const existingRoots = await ProductModel.find({ sku: { $in: allCsvSkus } })
-    .select(rootSelectFields)
-    .lean()
-    .exec();
+  // 1. Existing root products in MongoDB (chunked exact B-tree $in first, case-insensitive fallback for unmatched SKUs)
+  const existingRoots: any[] = [];
+  for (const skuChunk of chunkArray(allCsvSkus, QUERY_CHUNK_SIZE)) {
+    const chunkDocs = await ProductModel.find({ sku: { $in: skuChunk } })
+      .select(rootSelectFields)
+      .lean()
+      .exec();
+    if (Array.isArray(chunkDocs)) {
+      existingRoots.push(...chunkDocs);
+    }
+  }
   const rootSkuMap = new Map(existingRoots.map((p: any) => [p.sku, p]));
   const rootSkuLowerMap = new Map(existingRoots.map((p: any) => [String(p.sku).toLowerCase(), p]));
 
   const unmatchedRootSkus = allCsvSkus.filter((s) => !rootSkuMap.has(s));
   if (unmatchedRootSkus.length > 0 && unmatchedRootSkus.length <= 2000) {
-    const ciRegexes = unmatchedRootSkus.map(
-      (s) => new RegExp(`^${s.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&")}$`, "i")
-    );
-    const ciRoots = await ProductModel.find({ sku: { $in: ciRegexes } })
-      .select(rootSelectFields)
-      .lean()
-      .exec();
-    for (const p of ciRoots as any[]) {
-      rootSkuLowerMap.set(String(p.sku).toLowerCase(), p);
+    for (const unmatchedChunk of chunkArray(unmatchedRootSkus, QUERY_CHUNK_SIZE)) {
+      const ciRegexes = unmatchedChunk.map(
+        (s) => new RegExp(`^${s.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&")}$`, "i")
+      );
+      const ciRoots = await ProductModel.find({ sku: { $in: ciRegexes } })
+        .select(rootSelectFields)
+        .lean()
+        .exec();
+      for (const p of ciRoots as any[]) {
+        rootSkuLowerMap.set(String(p.sku).toLowerCase(), p);
+      }
     }
   }
   const getExistingRootBySku = (s: string) => rootSkuMap.get(s) || rootSkuLowerMap.get(s.toLowerCase());
 
-  // 2. Existing child variants inside other products in MongoDB
-  const ciAllVariantRegexes =
+  // 2. Existing child variants inside other products in MongoDB (chunked to avoid BSON/memory spikes)
+  const ciAllVariantRegexes: Array<string | RegExp> =
     allCsvSkus.length <= 2000
       ? allCsvSkus.map((s) => new RegExp(`^${s.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&")}$`, "i"))
       : allCsvSkus;
-  const existingVariantParents = await ProductModel.find({ "variants.sku": { $in: ciAllVariantRegexes } })
-    .select("sku slug name basePrice specialPrice variants stockStatus qty allowBackorders configurableVariationLabels")
-    .lean()
-    .exec();
+  const existingVariantParents: any[] = [];
+  for (const variantChunk of chunkArray(ciAllVariantRegexes, QUERY_CHUNK_SIZE)) {
+    const chunkParents = await ProductModel.find({ "variants.sku": { $in: variantChunk } })
+      .select("sku slug name basePrice specialPrice variants stockStatus qty allowBackorders configurableVariationLabels")
+      .lean()
+      .exec();
+    if (Array.isArray(chunkParents)) {
+      existingVariantParents.push(...chunkParents);
+    }
+  }
 
   const allCsvSkuLowerSet = new Set(allCsvSkus.map((s) => s.toLowerCase()));
   const variantToParentMap = new Map<string, { parentSku: string; parentDoc: any; variantIndex: number; canonicalVariantSku: string }>();
@@ -388,9 +436,9 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
 
   logger.info(`Job ${job.id}: Pre-scan result - Found ${rootSkuMap.size} existing root products, ${variantToParentMap.size} existing child variants in DB.`);
 
-  // S3 Image URL Formatter (shared helper)
+  // S3 Image URL Formatter (shared helper; lower concurrency limits sharp/buffer RAM spikes in worker)
   const formatImageUrl = createCsvImageUrlFormatter();
-  const mirrorCtx = createMirrorContext({ context: `migrationWorker:${job.id}` });
+  const mirrorCtx = createMirrorContext({ context: `migrationWorker:${job.id}`, concurrency: 2 });
 
   // Case-insensitive lookup map for simples rows
   const simplesLowerMap = new Map<string, any>();
@@ -474,6 +522,14 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
     }
   };
   const errors: any[] = [];
+  let errorOverflowCount = 0;
+  const pushError = (entry: any) => {
+    if (errors.length < MAX_STORED_ERRORS) {
+      errors.push(entry);
+    } else {
+      errorOverflowCount += 1;
+    }
+  };
   let updatedVariantsCount = 0;
   let skippedGarbageCount = 0;
 
@@ -497,7 +553,13 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
 
       if (Object.keys(updateVariantFields).length > 0) {
         try {
-          const mirroredVariantFields = await mirrorVariantUpdateSet(updateVariantFields, mirrorCtx);
+          let mirroredVariantFields = updateVariantFields;
+          try {
+            mirroredVariantFields = await mirrorVariantUpdateSet(updateVariantFields, mirrorCtx);
+          } catch (mirrorErr: any) {
+            logger.warn(`Job ${job.id}: Variant media mirror skipped for ${sku}: ${mirrorErr?.message}`);
+          }
+          if (mirrorCtx.cache.size > MAX_MIRROR_CACHE_SIZE) mirrorCtx.cache.clear();
           await ProductModel.updateOne(
             { "variants.sku": canonicalVariantSku },
             { $set: mirroredVariantFields }
@@ -505,7 +567,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
           addRevalidatedSlug(parentDoc?.slug);
           updatedVariantsCount++;
         } catch (err: any) {
-          errors.push({ sku, error: `Failed to update variant: ${err.message}` });
+          pushError({ sku, error: `Failed to update variant: ${err.message}` });
         }
       }
     } else {
@@ -516,7 +578,13 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
         addChildSkuFlag(sku);
         affectedParentSkus.add(parentInDb.sku);
 
-        const childData = await mirrorProductMediaUrls(mapRowToProduct(row), mirrorCtx);
+        let childData = mapRowToProduct(row);
+        try {
+          childData = await mirrorProductMediaUrls(childData, mirrorCtx);
+        } catch (mirrorErr: any) {
+          logger.warn(`Job ${job.id}: Child media mirror skipped for ${sku}: ${mirrorErr?.message}`);
+        }
+        if (mirrorCtx.cache.size > MAX_MIRROR_CACHE_SIZE) mirrorCtx.cache.clear();
         const childPrice = childData.basePrice > 0 ? childData.basePrice : (parentInDb.basePrice || 0);
 
         try {
@@ -553,7 +621,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
           );
           updatedVariantsCount++;
         } catch (err: any) {
-          errors.push({ sku, error: `Failed to add new variant to parent ${parentSku}: ${err.message}` });
+          pushError({ sku, error: `Failed to add new variant to parent ${parentSku}: ${err.message}` });
         }
       }
     }
@@ -721,13 +789,13 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
       if (!parentProd._present.hasName || parentProd.name.trim() === sku) {
         logger.warn(`Job ${job.id}: Skipping invalid new configurable product with #N/A or blank name (SKU: ${sku})`);
         skippedGarbageCount++;
-        errors.push({ sku, reason: "Skipped: Invalid product name (#N/A or blank)" });
+        pushError({ sku, reason: "Skipped: Invalid product name (#N/A or blank)" });
         continue;
       }
       if (parentProd.basePrice <= 0) {
         logger.warn(`Job ${job.id}: Skipping invalid new configurable product with zero price (SKU: ${sku})`);
         skippedGarbageCount++;
-        errors.push({ sku, reason: "Skipped: Zero price on standalone product" });
+        pushError({ sku, reason: "Skipped: Zero price on standalone product" });
         continue;
       }
     }
@@ -753,13 +821,13 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
       if (!rawName || rawName === "#N/A" || rawName.toLowerCase() === "#n/a" || rawName.trim() === sku) {
         logger.warn(`Job ${job.id}: Skipping invalid new product with #N/A or blank name (SKU: ${sku})`);
         skippedGarbageCount++;
-        errors.push({ sku, reason: "Skipped: Invalid product name (#N/A or blank)" });
+        pushError({ sku, reason: "Skipped: Invalid product name (#N/A or blank)" });
         continue;
       }
       if (isNaN(rawPrice) || rawPrice <= 0) {
         logger.warn(`Job ${job.id}: Skipping invalid new standalone product with zero price (SKU: ${sku})`);
         skippedGarbageCount++;
-        errors.push({ sku, reason: "Skipped: Zero price on standalone product" });
+        pushError({ sku, reason: "Skipped: Zero price on standalone product" });
         continue;
       }
     }
@@ -771,13 +839,37 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
 
   // Mirror any external third-party product/variant/colorImages URLs to Store4Riders S3 + CloudFront
   for (let i = 0; i < finalParentProducts.length; i++) {
-    finalParentProducts[i] = await mirrorProductMediaUrls(finalParentProducts[i], mirrorCtx);
+    try {
+      finalParentProducts[i] = await mirrorProductMediaUrls(finalParentProducts[i], mirrorCtx);
+    } catch (mirrorErr: any) {
+      logger.warn(`Job ${job.id}: Media mirror skipped for SKU ${finalParentProducts[i]?.sku}: ${mirrorErr?.message}`);
+    }
+    if (mirrorCtx.cache.size > MAX_MIRROR_CACHE_SIZE) {
+      mirrorCtx.cache.clear();
+    }
   }
+
+  // Release large Pass 1/2 raw maps & pre-scan arrays before Pass 3 bulkWrite allocations
+  configurables.clear();
+  simples.clear();
+  simplesLowerMap.clear();
+  canonicalConfSkuByLower.clear();
+  canonicalSimpleSkuByLower.clear();
+  rootSkuMap.clear();
+  rootSkuLowerMap.clear();
+  variantToParentMap.clear();
+  existingRoots.length = 0;
+  existingVariantParents.length = 0;
+  allCsvSkus.length = 0;
+  unmatchedRootSkus.length = 0;
+  parentSkusFromChildren.length = 0;
+  oldSkusFromCsv.length = 0;
+  mirrorCtx.cache.clear();
 
   logger.info(`Job ${job.id}: Mapped ${finalParentProducts.length} root products to upsert, ${updatedVariantsCount} variants directly updated, ${skippedGarbageCount} garbage rows safely rejected.`);
 
   // Pass 3: MongoDB BulkWrite with Safe Patching & Creation Safeguards
-  const BATCH_SIZE = 500;
+  const BATCH_SIZE = 200;
   let batchCount = 0;
   let createdProductsCount = 0;
   let updatedProductsCount = 0;
@@ -948,9 +1040,11 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
             .lean()
             .exec();
           if (syncedDocs.length > 0) {
-            await Promise.all(
-              syncedDocs.map((doc: any) => indexProduct(doc))
-            );
+            for (const meiliChunk of chunkArray(syncedDocs, MEILI_SYNC_CHUNK_SIZE)) {
+              await Promise.allSettled(
+                meiliChunk.map((doc: any) => indexProduct(doc))
+              );
+            }
           }
         }
       } catch (searchError: any) {
@@ -964,20 +1058,23 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
     } catch (error: any) {
       logger.error(`[Job ${job.id}] Batch ${batchCount} encountered errors: ${error.message}`);
       failCount += batch.length;
-      errors.push({ batch: batchCount, error: error.message });
+      pushError({ batch: batchCount, error: error.message });
     }
   }
+
+  // Release mapped root array before Pass 4 parent stock recalculation
+  finalParentProducts.length = 0;
 
   // Pass 4: Recalculate Parent Stock Status & Base Price for Affected Parents
   if (affectedParentSkus.size > 0) {
     logger.info(`Job ${job.id}: Recalculating stock status and base price for ${affectedParentSkus.size} parent products...`);
     for (const parentSku of affectedParentSkus) {
       try {
-        let parentDoc: any = await ProductModel.findOne({ sku: parentSku });
+        let parentDoc: any = await ProductModel.findOne({ sku: parentSku }).lean().exec();
         if (!parentDoc) {
           parentDoc = await ProductModel.findOne({
             sku: new RegExp(`^${parentSku.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&")}$`, "i"),
-          });
+          }).lean().exec();
         }
         addRevalidatedSlug(parentDoc?.slug);
         if (parentDoc && parentDoc.variants && parentDoc.variants.length > 0) {
@@ -1044,6 +1141,14 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
       `(Created: ${createdProductsCount}, Updated: ${updatedProductsCount}, Variants: ${updatedVariantsCount}), ` +
       `Failed: ${failCount}, Skipped: ${skippedGarbageCount}`
   );
+
+  if (errorOverflowCount > 0) {
+    errors.push({
+      truncated: true,
+      omittedCount: errorOverflowCount,
+      reason: `Additional ${errorOverflowCount} error/skip entries omitted to protect Redis/worker memory.`,
+    });
+  }
 
   return {
     success: true,
@@ -1145,7 +1250,13 @@ export const migrationWorker = new Worker(
     }
     return await processMigrationJob(job);
   },
-  { connection, concurrency: 2 }
+  {
+    connection,
+    concurrency: 1, // Process 1 heavy CSV job at a time to prevent OOM spikes in s4r-worker
+    lockDuration: 5 * 60_000, // 5 min lock prevents false stall detection on large Magento CSV imports
+    stalledInterval: 60_000,
+    maxStalledCount: 2,
+  }
 );
 
 migrationWorker.on("completed", (job: Job) => {
@@ -1153,5 +1264,13 @@ migrationWorker.on("completed", (job: Job) => {
 });
 
 migrationWorker.on("failed", (job: Job | undefined, err: Error) => {
-  logger.error(`Migration job ${job?.id} failed with reason: ${err.message}`);
+  logger.error(`Migration job ${job?.id} failed with reason: ${err?.message || err}`);
+});
+
+migrationWorker.on("error", (err: Error) => {
+  logger.error(`[MigrationWorker] Worker error: ${err?.message || err}`);
+});
+
+migrationWorker.on("stalled", (jobId: string) => {
+  logger.warn(`[MigrationWorker] Job ${jobId} stalled — BullMQ will recover safely`);
 });

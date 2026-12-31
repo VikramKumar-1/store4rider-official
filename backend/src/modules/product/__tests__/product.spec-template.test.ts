@@ -55,6 +55,10 @@ vi.mock("../../../core/cache/redis", () => ({
   setCache: vi.fn().mockResolvedValue(undefined),
   deleteCache: vi.fn().mockResolvedValue(undefined),
   clearProductCaches: vi.fn().mockResolvedValue(undefined),
+  getOrSetSWR: vi.fn(async (_key: string, fetcher: () => Promise<any>) => fetcher()),
+  applyTtlJitter: vi.fn((seconds: number) => seconds),
+  bumpCacheVersion: vi.fn().mockResolvedValue("1"),
+  markCacheDirty: vi.fn().mockResolvedValue(undefined),
 }));
 
 import { ProductService } from "../product.service";

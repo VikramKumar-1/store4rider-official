@@ -5,6 +5,9 @@ vi.mock("@/core/cache/redis", () => ({
   getCache: vi.fn(),
   setCache: vi.fn(),
   deleteCache: vi.fn(),
+  getOrSetSWR: vi.fn(async (_key: string, fetcher: () => Promise<any>) => fetcher()),
+  bumpCacheVersion: vi.fn().mockResolvedValue("1"),
+  markCacheDirty: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../homepage.repository", () => ({

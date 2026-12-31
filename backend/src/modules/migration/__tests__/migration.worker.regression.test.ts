@@ -799,4 +799,84 @@ describe("processMigrationJob - Full End-to-End CSV Worker Regression", () => {
     expect(result.skippedCategorySlugs).toContain("random-auto-cat");
     expect(result.createdCategoriesCount).toBe(0);
   });
+
+  it("rejects cleanly and destroys stream when upstream CSV stream emits an error", async () => {
+    const failingStream = new Readable({
+      read() {
+        process.nextTick(() => this.destroy(new Error("S3 socket reset")));
+      },
+    });
+    const destroySpy = vi.spyOn(failingStream, "destroy");
+    mockGetS3Stream.mockResolvedValue(failingStream);
+
+    await expect(
+      processMigrationJob({
+        id: "job-stream-err",
+        data: { s3Key: "migrations/broken.csv", adminId: "admin_1" },
+        updateProgress: vi.fn().mockResolvedValue(undefined),
+      } as any)
+    ).rejects.toThrow("S3 socket reset");
+
+    expect(destroySpy).toHaveBeenCalled();
+  });
+
+  it("chunks pre-scan $in queries (<=500) and bulkWrite batches (<=200) for large CSVs", async () => {
+    const rows = ["sku,name,product_type,price,qty,status"];
+    for (let i = 1; i <= 620; i++) {
+      rows.push(`CHUNK-SKU-${i},"Helmet ${i}",simple,2999,5,1`);
+    }
+    mockGetS3Stream.mockResolvedValue(Readable.from(Buffer.from(rows.join("\n"), "utf-8")));
+    mockProductFind.mockImplementation(() => makeQueryMock([]));
+    mockProductFindOne.mockImplementation(() => makeQueryMock(null));
+    mockBulkWrite.mockImplementation(async (ops: any[]) => ({
+      upsertedCount: ops.length,
+      modifiedCount: 0,
+      matchedCount: 0,
+    }));
+
+    const result = await processMigrationJob({
+      id: "job-chunk-620",
+      data: { s3Key: "migrations/large-620.csv", adminId: "admin_1" },
+      updateProgress: vi.fn().mockResolvedValue(undefined),
+    } as any);
+
+    expect(result.createdProductsCount).toBe(620);
+
+    // Every ProductModel.find({ sku: { $in } }) and variant pre-scan must stay <= 500 items
+    const preScanCalls = mockProductFind.mock.calls.filter(
+      ([q]: any[]) => Array.isArray(q?.sku?.$in) || Array.isArray(q?.["variants.sku"]?.$in)
+    );
+    expect(preScanCalls.length).toBeGreaterThanOrEqual(4);
+    for (const [q] of preScanCalls) {
+      const list = q?.sku?.$in || q?.["variants.sku"]?.$in;
+      expect(list.length).toBeLessThanOrEqual(500);
+    }
+
+    // Every bulkWrite batch must stay <= 200 operations (620 rows -> 4 batches)
+    expect(mockBulkWrite).toHaveBeenCalledTimes(4);
+    for (const [ops] of mockBulkWrite.mock.calls) {
+      expect(ops.length).toBeLessThanOrEqual(200);
+    }
+  });
+
+  it("caps stored error entries at 500 plus a truncation marker to protect Redis/worker memory", async () => {
+    const rows = ["sku,name,product_type,price,qty,status"];
+    for (let i = 1; i <= 540; i++) {
+      rows.push(`BAD-SKU-${i},"",simple,0,0,1`);
+    }
+    mockGetS3Stream.mockResolvedValue(Readable.from(Buffer.from(rows.join("\n"), "utf-8")));
+    mockProductFind.mockImplementation(() => makeQueryMock([]));
+    mockProductFindOne.mockImplementation(() => makeQueryMock(null));
+    mockBulkWrite.mockResolvedValue({ upsertedCount: 0, modifiedCount: 0, matchedCount: 0 });
+
+    const result = await processMigrationJob({
+      id: "job-error-cap",
+      data: { s3Key: "migrations/bad-540.csv", adminId: "admin_1" },
+      updateProgress: vi.fn().mockResolvedValue(undefined),
+    } as any);
+
+    expect(result.skippedGarbageCount).toBe(540);
+    expect(result.errors).toHaveLength(501);
+    expect(result.errors[500]).toMatchObject({ truncated: true, omittedCount: 40 });
+  });
 });

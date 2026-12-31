@@ -131,4 +131,170 @@ describe("getCachedHomepageServerData", () => {
     expect(cachedAfterStaleSettled).toEqual(freshPayload);
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
+
+  it("serves stale valid homepage immediately after soft TTL while refreshing once in background", async () => {
+    vi.useFakeTimers();
+    try {
+      const oldPayload: HomepageServerPayload = {
+        backendProducts: [{ _id: "1", name: "Old Helmet" }],
+        browseGearProducts: [],
+        homepageConfig: { hero: { title: "Old Hero" } },
+        storeReviews: [],
+      };
+      const newPayload: HomepageServerPayload = {
+        backendProducts: [{ _id: "2", name: "New Helmet" }],
+        browseGearProducts: [],
+        homepageConfig: { hero: { title: "New Hero" } },
+        storeReviews: [],
+      };
+      const fetcher = vi
+        .fn()
+        .mockResolvedValueOnce(oldPayload)
+        .mockResolvedValueOnce(newPayload);
+
+      expect(await getCachedHomepageServerData(fetcher)).toEqual(oldPayload);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+
+      // Advance past 5-min soft TTL, still within 60-min hard TTL
+      vi.advanceTimersByTime(5 * 60 * 1000 + 1000);
+
+      // 10 concurrent stale visitors all get old valid data instantly, with only 1 background refresh
+      const staleResults = await Promise.all(
+        Array.from({ length: 10 }, () => getCachedHomepageServerData(fetcher))
+      );
+      staleResults.forEach((res) => expect(res).toEqual(oldPayload));
+      expect(fetcher).toHaveBeenCalledTimes(2);
+
+      // Drain microtasks so background refresh commits
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(await getCachedHomepageServerData(fetcher)).toEqual(newPayload);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves old valid homepage on failed or empty background refresh and backs off", async () => {
+    vi.useFakeTimers();
+    try {
+      const validPayload: HomepageServerPayload = {
+        backendProducts: [{ _id: "1", name: "Good Helmet" }],
+        browseGearProducts: [],
+        homepageConfig: { hero: { title: "Good Hero" } },
+        storeReviews: [],
+      };
+      const emptyPayload: HomepageServerPayload = {
+        backendProducts: [],
+        browseGearProducts: [],
+        homepageConfig: null,
+        storeReviews: [],
+      };
+
+      const fetcher = vi
+        .fn()
+        .mockResolvedValueOnce(validPayload)
+        .mockRejectedValueOnce(new Error("Backend down"))
+        .mockResolvedValueOnce(emptyPayload);
+
+      await getCachedHomepageServerData(fetcher, {
+        softTtlMs: 5000,
+        hardTtlMs: 60000,
+        retryCooldownMs: 30000,
+      });
+
+      // Stale hit triggers failing background refresh -> old data preserved, no unhandled rejection
+      vi.advanceTimersByTime(6000);
+      expect(
+        await getCachedHomepageServerData(fetcher, {
+          softTtlMs: 5000,
+          hardTtlMs: 60000,
+          retryCooldownMs: 30000,
+        })
+      ).toEqual(validPayload);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      // Within 30s failure backoff -> does NOT hammer failing backend
+      vi.advanceTimersByTime(5000);
+      expect(
+        await getCachedHomepageServerData(fetcher, {
+          softTtlMs: 5000,
+          hardTtlMs: 60000,
+          retryCooldownMs: 30000,
+        })
+      ).toEqual(validPayload);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+
+      // After cooldown expires, empty payload still does NOT overwrite valid stale cache
+      vi.advanceTimersByTime(30000);
+      expect(
+        await getCachedHomepageServerData(fetcher, {
+          softTtlMs: 5000,
+          hardTtlMs: 60000,
+          retryCooldownMs: 30000,
+        })
+      ).toEqual(validPayload);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(fetcher).toHaveBeenCalledTimes(3);
+      expect(
+        await getCachedHomepageServerData(fetcher, {
+          softTtlMs: 5000,
+          hardTtlMs: 60000,
+          retryCooldownMs: 30000,
+        })
+      ).toEqual(validPayload);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("discards stale background refresh if invalidated mid-flight", async () => {
+    vi.useFakeTimers();
+    try {
+      const oldPayload: HomepageServerPayload = {
+        backendProducts: [{ _id: "1", name: "Old" }],
+        browseGearProducts: [],
+        homepageConfig: { hero: { title: "Old" } },
+        storeReviews: [],
+      };
+      const freshAfterEdit: HomepageServerPayload = {
+        backendProducts: [{ _id: "2", name: "Fresh Admin Edit" }],
+        browseGearProducts: [],
+        homepageConfig: { hero: { title: "Fresh" } },
+        storeReviews: [],
+      };
+
+      let resolveBg!: (payload: HomepageServerPayload) => void;
+      const bgPromise = new Promise<HomepageServerPayload>((resolve) => {
+        resolveBg = resolve;
+      });
+
+      const fetcher = vi
+        .fn()
+        .mockResolvedValueOnce(oldPayload)
+        .mockReturnValueOnce(bgPromise)
+        .mockResolvedValueOnce(freshAfterEdit);
+
+      await getCachedHomepageServerData(fetcher, { softTtlMs: 5000, hardTtlMs: 60000 });
+      vi.advanceTimersByTime(6000);
+      expect(await getCachedHomepageServerData(fetcher, { softTtlMs: 5000, hardTtlMs: 60000 })).toEqual(oldPayload);
+
+      // Admin edits homepage while background refresh is still running
+      clearServerHomepageCache();
+      expect(await getCachedHomepageServerData(fetcher, { softTtlMs: 5000, hardTtlMs: 60000 })).toEqual(freshAfterEdit);
+
+      // Old background refresh finally resolves -> must NOT overwrite freshAfterEdit
+      resolveBg(oldPayload);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(await getCachedHomepageServerData(fetcher, { softTtlMs: 5000, hardTtlMs: 60000 })).toEqual(freshAfterEdit);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

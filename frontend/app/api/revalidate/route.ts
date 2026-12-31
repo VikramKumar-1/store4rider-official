@@ -85,8 +85,8 @@ export async function GET(request: NextRequest) {
   const secret = request.nextUrl.searchParams.get("secret");
   const path = request.nextUrl.searchParams.get("path");
 
-  const expectedSecret = process.env.REVALIDATION_SECRET || "s4r-secret-revalidate-token";
-  if (secret !== expectedSecret) {
+  const expectedSecret = (process.env.REVALIDATION_SECRET || "").trim();
+  if (!expectedSecret || secret !== expectedSecret) {
     return NextResponse.json({ message: "Invalid revalidation secret" }, { status: 401 });
   }
 
@@ -96,9 +96,9 @@ export async function GET(request: NextRequest) {
 
   try {
     clearServerCategoryTreeCache();
-    clearServerHomepageCache();
     revalidatePath(path);
     if (path === "/") {
+      clearServerHomepageCache();
       revalidatePath("/", "layout");
     }
     if (path === "/sitemap.xml") {
@@ -130,7 +130,10 @@ export async function POST(request: NextRequest) {
 
   try {
     clearServerCategoryTreeCache();
-    clearServerHomepageCache();
+    const includesHomepage = paths.includes("/");
+    if (includesHomepage) {
+      clearServerHomepageCache();
+    }
     let shouldRevalidateSitemap = false;
     for (const path of paths) {
       revalidatePath(path);

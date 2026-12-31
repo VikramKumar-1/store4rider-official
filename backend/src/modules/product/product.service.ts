@@ -35,7 +35,16 @@ import {
   buildSearchAccessoryExclusionConditions,
   buildSearchTermConditions,
 } from "../../core/utils/fuzzySearch";
-import { getCache, setCache, deleteCache, clearProductCaches } from "../../core/cache/redis";
+import {
+  getCache,
+  setCache,
+  deleteCache,
+  clearProductCaches,
+  getOrSetSWR,
+  applyTtlJitter,
+  bumpCacheVersion,
+  markCacheDirty,
+} from "../../core/cache/redis";
 import {
   applyForcedCategoryGuardOverride,
   buildCategoryExclusionConditions,
@@ -443,6 +452,85 @@ export class ProductService {
       ? getIstTodayUtcMidnight().toISOString().slice(0, 10)
       : "";
     const cacheKey = `products_v28_${page}_${limit}_${filterKey}_${serializeFilter(sort)}_${useSeoAdminPriority ? seoPrioritySlug : ""}_${priceSortDayKey}`;
+    const isCanonicalSwrListing = page <= 3 && !options.searchQuery && filterKey.length <= 240;
+
+    const loadProductsPage = async (): Promise<{ items: IProduct[]; totalCount: number }> => {
+      const skip = (page - 1) * limit;
+      const countCacheKey = `products_count_v7_${filterKey}`;
+      const cachedCount = await getCache(countCacheKey);
+
+      let items: IProduct[];
+      let totalCount: number;
+
+      if (useSeoAdminPriority && seoPrioritySlug) {
+        const { ProductModel } = await import("./product.model");
+        const aggRes = await ProductModel.aggregate([
+          { $match: effectiveFilters },
+          {
+            $addFields: {
+              __seoAdminAssigned: {
+                $cond: [
+                  {
+                    $or: [
+                      { $in: [seoPrioritySlug, { $ifNull: ["$categorySlugs", []] }] },
+                      { $eq: ["$categoryId", seoPrioritySlug] },
+                    ],
+                  },
+                  1,
+                  0,
+                ],
+              },
+            },
+          },
+          { $sort: { __seoAdminAssigned: -1, ...sort } },
+          {
+            $facet: {
+              items: [{ $skip: skip }, { $limit: limit }, { $project: { __seoAdminAssigned: 0 } }],
+              total: [{ $count: "count" }],
+            },
+          },
+        ]).exec();
+        items = (aggRes?.[0]?.items || []) as IProduct[];
+        totalCount = Number(aggRes?.[0]?.total?.[0]?.count || 0);
+        await setCache(countCacheKey, totalCount, applyTtlJitter(PRODUCT_LIST_TTL));
+      } else if (typeof cachedCount === "number") {
+        totalCount = cachedCount;
+        items =
+          totalCount === 0 || skip >= totalCount
+            ? []
+            : await ProductRepository.findAll(effectiveFilters, skip, limit, sort);
+      } else {
+        [items, totalCount] = await Promise.all([
+          ProductRepository.findAll(effectiveFilters, skip, limit, sort),
+          ProductRepository.count(effectiveFilters),
+        ]);
+        await setCache(countCacheKey, totalCount, applyTtlJitter(PRODUCT_LIST_TTL));
+      }
+
+      const enrichedItems = await this.applyBestSellerFlags(items);
+      return { items: enrichedItems, totalCount };
+    };
+
+    if (isCanonicalSwrListing) {
+      const result = await getOrSetSWR<{ items: IProduct[]; totalCount: number }>(
+        cacheKey,
+        loadProductsPage,
+        {
+          softTtlSeconds: PRODUCT_LIST_TTL, // 5 min soft TTL
+          hardTtlSeconds: 7200, // 2 hr hard TTL
+          fetchTimeoutMs: 10000,
+          lockTtlMs: 15000,
+          namespace: "products",
+          validate: (val) => Boolean(val && Array.isArray(val.items) && typeof val.totalCount === "number"),
+        }
+      );
+      const flaggedItems = await this.applyBestSellerFlags(result.items || []);
+      return {
+        ...result,
+        items: flaggedItems.map((item) => maskExpiredProductPricing(item)),
+      };
+    }
+
     const cached = await getCache<{ items: IProduct[]; totalCount: number }>(cacheKey);
     if (cached) {
       const flaggedItems = await this.applyBestSellerFlags(cached.items || []);
@@ -452,60 +540,8 @@ export class ProductService {
       };
     }
 
-    const skip = (page - 1) * limit;
-    const countCacheKey = `products_count_v7_${filterKey}`;
-    const cachedCount = await getCache(countCacheKey);
-
-    let items: IProduct[];
-    let totalCount: number;
-
-    if (useSeoAdminPriority && seoPrioritySlug) {
-      const { ProductModel } = await import("./product.model");
-      const aggRes = await ProductModel.aggregate([
-        { $match: effectiveFilters },
-        {
-          $addFields: {
-            __seoAdminAssigned: {
-              $cond: [
-                {
-                  $or: [
-                    { $in: [seoPrioritySlug, { $ifNull: ["$categorySlugs", []] }] },
-                    { $eq: ["$categoryId", seoPrioritySlug] },
-                  ],
-                },
-                1,
-                0,
-              ],
-            },
-          },
-        },
-        { $sort: { __seoAdminAssigned: -1, ...sort } },
-        {
-          $facet: {
-            items: [{ $skip: skip }, { $limit: limit }, { $project: { __seoAdminAssigned: 0 } }],
-            total: [{ $count: "count" }],
-          },
-        },
-      ]).exec();
-      items = (aggRes?.[0]?.items || []) as IProduct[];
-      totalCount = Number(aggRes?.[0]?.total?.[0]?.count || 0);
-      await setCache(countCacheKey, totalCount, PRODUCT_LIST_TTL);
-    } else if (typeof cachedCount === "number") {
-      totalCount = cachedCount;
-      items =
-        totalCount === 0 || skip >= totalCount
-          ? []
-          : await ProductRepository.findAll(effectiveFilters, skip, limit, sort);
-    } else {
-      [items, totalCount] = await Promise.all([
-        ProductRepository.findAll(effectiveFilters, skip, limit, sort),
-        ProductRepository.count(effectiveFilters),
-      ]);
-      await setCache(countCacheKey, totalCount, PRODUCT_LIST_TTL);
-    }
-
-    const enrichedItems = await this.applyBestSellerFlags(items);
-    const result = { items: enrichedItems, totalCount };
+    const result = await loadProductsPage();
+    const { items: enrichedItems, totalCount } = result;
 
     if (totalCount === 0 && options.searchQuery && options.buildSearchFilters) {
       const words = options.searchQuery.trim().split(/\s+/).filter(Boolean);
@@ -530,14 +566,14 @@ export class ProductService {
             { bypassCache: false }
           );
           if (relaxedResult.totalCount > 0) {
-            await setCache(cacheKey, relaxedResult, PRODUCT_LIST_TTL);
+            await setCache(cacheKey, relaxedResult, applyTtlJitter(PRODUCT_LIST_TTL));
             return relaxedResult;
           }
         }
       }
     }
 
-    await setCache(cacheKey, result, PRODUCT_LIST_TTL);
+    await setCache(cacheKey, result, applyTtlJitter(PRODUCT_LIST_TTL));
     return {
       ...result,
       items: enrichedItems.map((item) => maskExpiredProductPricing(item)),
@@ -547,14 +583,13 @@ export class ProductService {
   static async getProductBySlug(slug: string, options: { isAdmin?: boolean } = {}): Promise<IProduct> {
     const isAdmin = Boolean(options.isAdmin);
     const cacheKey = `product_slug_v7_${slug}`;
-    const cached = !isAdmin ? await getCache(cacheKey) : null;
-    if (cached) return maskExpiredProductPricing(cached);
 
-    let product = await ProductRepository.findBySlug(slug);
-    if (!product) {
-      product = await ProductRepository.findById(slug);
-    }
-    if (!product) throw new NotFoundError("Product");
+    const resolveProduct = async (): Promise<IProduct | null> => {
+      let product = await ProductRepository.findBySlug(slug);
+      if (!product) {
+        product = await ProductRepository.findById(slug);
+      }
+      if (!product) return null;
 
     // DYNAMIC ORPHAN VARIANT RECOVERY:
     // If no variants are attached, we search the database for child variants 
@@ -1150,11 +1185,26 @@ export class ProductService {
       customSpecs: (product as any).customSpecs,
     });
 
-    if (!isAdmin) {
-      await setCache(cacheKey, product, PRODUCT_DETAIL_TTL);
-      return maskExpiredProductPricing(product);
+      return product;
+    };
+
+    if (isAdmin) {
+      const product = await resolveProduct();
+      if (!product) throw new NotFoundError("Product");
+      return product;
     }
-    return product;
+
+    const product = await getOrSetSWR<IProduct | null>(cacheKey, resolveProduct, {
+      softTtlSeconds: 600, // 10 min soft TTL
+      hardTtlSeconds: 7200, // 2 hr hard TTL (top 50 stay continuously warm; cold products expire sooner to protect 256MB Redis)
+      fetchTimeoutMs: 10000,
+      lockTtlMs: 15000,
+      namespace: "product",
+      negativeTtlSeconds: 90, // Cache non-existent product slugs for 90s against bot scans
+      validate: (val) => Boolean(val && ((val as any)._id || (val as any).id || val.slug)),
+    });
+    if (!product) throw new NotFoundError("Product");
+    return maskExpiredProductPricing(product);
   }
 
   static async getProductsBySkus(skus: string[], inStockOnly = true): Promise<IProduct[]> {
@@ -2538,7 +2588,7 @@ export class ProductService {
     
     // Sync to search index & invalidate cache
     await indexProduct(product);
-    await this.invalidateProductCache(slug);
+    await this.invalidateProductCache(slug, (product as any)?._id ? String((product as any)._id) : undefined);
     triggerStorefrontRevalidation(collectProductRevalidatePaths(product));
     this.triggerMetaOgScrape(product);
     
@@ -3059,6 +3109,7 @@ export class ProductService {
   }
 
   private static async invalidateProductCache(slug?: string, id?: string) {
+    await bumpCacheVersion("product");
     if (id) {
       await deleteCache(`product_slug_v7_${id}`);
     }
@@ -3068,7 +3119,7 @@ export class ProductService {
       await deleteCache(`product_slug_v4_${slug}`);
       await deleteCache(`product_slug_v5_${slug}`);
       await deleteCache(`product_slug_v6_${slug}`);
-    await deleteCache(`product_slug_v7_${slug}`);
+      await deleteCache(`product_slug_v7_${slug}`);
       await deleteCache(`product_kit_v4_${slug}`);
       await deleteCache(`product_kit_v5_${slug}`);
       await deleteCache(`product_upsell_v4_${slug}`);
@@ -3077,6 +3128,10 @@ export class ProductService {
       await deleteCache(`product_crosssell_v4_${slug}`);
     }
     await clearProductCaches(Boolean(slug));
+    await markCacheDirty({
+      productSlugs: slug ? [slug] : [],
+      globalTargets: ["listings", "homepage"],
+    });
   }
 
   static async bulkUpdateFromCsv(csvContent: string): Promise<{ successCount: number; errorRows: any[] }> {
@@ -3464,7 +3519,10 @@ export class ProductService {
                   indexProduct(product).catch((err) =>
                     logger.error(`[BulkCsvUpdate] Meilisearch sync failed for SKU ${lookupSku}:`, err)
                   );
-                  await this.invalidateProductCache(product.slug);
+                  await this.invalidateProductCache(
+                    product.slug,
+                    (product as any)?._id ? String((product as any)._id) : undefined
+                  );
                 }
               } catch (rowErr: any) {
                 errorRows.push({ row: i + 2, reason: rowErr.message || `Failed to update SKU "${lookupSku}"` });

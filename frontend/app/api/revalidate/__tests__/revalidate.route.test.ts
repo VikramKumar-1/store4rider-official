@@ -4,12 +4,18 @@ import { NextRequest } from "next/server";
 const revalidatePathMock = vi.fn();
 const revalidateTagMock = vi.fn();
 
+const clearServerHomepageCacheMock = vi.fn();
+
 vi.mock("next/cache", () => ({
   revalidatePath: (...args: any[]) => revalidatePathMock(...args),
   revalidateTag: (...args: any[]) => revalidateTagMock(...args),
 }));
 
-import { POST } from "../route";
+vi.mock("@/core/utils/serverHomepageCache", () => ({
+  clearServerHomepageCache: () => clearServerHomepageCacheMock(),
+}));
+
+import { GET, POST } from "../route";
 
 describe("POST /api/revalidate — Admin Auth Cookie & Scope Regression", () => {
   beforeEach(() => {
@@ -76,7 +82,26 @@ describe("POST /api/revalidate — Admin Auth Cookie & Scope Regression", () => 
     expect(revalidatePathMock).toHaveBeenCalledWith("/guides");
     expect(revalidatePathMock).toHaveBeenCalledWith("/sitemap.xml");
     expect(revalidateTagMock).toHaveBeenCalledWith("sitemap", { expire: 0 });
+    expect(clearServerHomepageCacheMock).not.toHaveBeenCalled();
 
     fetchSpy.mockRestore();
+  });
+
+  it("rejects GET /api/revalidate when REVALIDATION_SECRET is missing (no hardcoded fallback secret)", async () => {
+    const prevSecret = process.env.REVALIDATION_SECRET;
+    delete process.env.REVALIDATION_SECRET;
+    try {
+      const req = new NextRequest(
+        "https://www.store4riders.com/api/revalidate?path=/&secret=s4r-secret-revalidate-token"
+      );
+      const res = await GET(req);
+      expect(res.status).toBe(401);
+      expect(revalidatePathMock).not.toHaveBeenCalled();
+      expect(clearServerHomepageCacheMock).not.toHaveBeenCalled();
+    } finally {
+      if (prevSecret !== undefined) {
+        process.env.REVALIDATION_SECRET = prevSecret;
+      }
+    }
   });
 });

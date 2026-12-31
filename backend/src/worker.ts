@@ -6,6 +6,7 @@ import { edgistifyWebhookWorker } from "./core/queue/edgistify-webhook.worker";
 import { connectToDatabase } from "./core/database/connection";
 import { NewsletterService } from "./modules/newsletter/newsletter.service";
 import { ProductService } from "./modules/product/product.service";
+import { startCacheWarmer, stopCacheWarmer } from "./core/cache/cacheWarmer";
 import { logger } from "./core/utils/logger";
 
 logger.info("Store4Riders BullMQ Workers starting...");
@@ -59,6 +60,9 @@ const metaScrapeIntervalTimer = metaScrapeEnabled
     }, 60 * 60_000)
   : null;
 
+// Background SWR cache warmer + event-based dirty-set re-warmer (single PM2 worker instance)
+startCacheWarmer();
+
 let isShuttingDown = false;
 const shutdown = async (signal: string) => {
   if (isShuttingDown) return;
@@ -67,6 +71,7 @@ const shutdown = async (signal: string) => {
   clearInterval(newsletterScheduleTimer);
   if (metaScrapeStartupTimer) clearTimeout(metaScrapeStartupTimer);
   if (metaScrapeIntervalTimer) clearInterval(metaScrapeIntervalTimer);
+  stopCacheWarmer();
   try {
     await Promise.allSettled([
       emailWorker.close(),

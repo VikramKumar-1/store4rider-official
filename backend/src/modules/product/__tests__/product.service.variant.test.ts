@@ -101,6 +101,19 @@ vi.mock("../../../core/cache/redis", () => ({
   deleteCache: vi.fn(async (key: string) => {
     memCache.delete(key);
   }),
+  getOrSetSWR: vi.fn(async (key: string, fetcher: () => Promise<any>, options?: any) => {
+    if (memCache.has(key)) {
+      return structuredClone(memCache.get(key));
+    }
+    const val = await fetcher();
+    if (val !== null && val !== undefined && (!options?.validate || options.validate(val))) {
+      memCache.set(key, structuredClone(val));
+    }
+    return val;
+  }),
+  applyTtlJitter: vi.fn((seconds: number) => seconds),
+  bumpCacheVersion: vi.fn().mockResolvedValue("1"),
+  markCacheDirty: vi.fn().mockResolvedValue(undefined),
   clearProductCaches: vi.fn(async (preserveDetails: boolean = false) => {
     for (const k of Array.from(memCache.keys())) {
       if (k.startsWith("products_") || k.startsWith("aggs_") || (!preserveDetails && k.startsWith("product_"))) {

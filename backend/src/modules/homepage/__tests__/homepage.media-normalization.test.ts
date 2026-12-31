@@ -29,6 +29,9 @@ vi.mock("@/core/cache/redis", () => ({
   getCache: vi.fn().mockResolvedValue(null),
   setCache: vi.fn().mockResolvedValue(undefined),
   deleteCache: vi.fn().mockResolvedValue(undefined),
+  getOrSetSWR: vi.fn(async (_key: string, fetcher: () => Promise<any>) => fetcher()),
+  bumpCacheVersion: vi.fn().mockResolvedValue("1"),
+  markCacheDirty: vi.fn().mockResolvedValue(undefined),
 }));
 
 import { HomepageService } from "../homepage.service";

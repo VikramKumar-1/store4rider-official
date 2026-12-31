@@ -148,6 +148,8 @@ vi.mock("../../../core/cache/redis", () => ({
   clearProductCaches: vi.fn(async (preserveDetails: boolean = false) => {
     clearProductCachesCalls.push(preserveDetails);
   }),
+  bumpCacheVersion: vi.fn().mockResolvedValue("1"),
+  markCacheDirty: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../../../core/search/meilisearch", () => ({

@@ -24,3 +24,7 @@ snapmintWebhookWorker.on("completed", (job: Job) => {
 snapmintWebhookWorker.on("failed", (job: Job | undefined, err: Error) => {
   logger.error(`[SnapmintWebhookWorker] Job ${job?.id} failed: ${err.message}`);
 });
+
+snapmintWebhookWorker.on("error", (err: Error) => {
+  logger.error(`[SnapmintWebhookWorker] Worker error: ${err?.message || err}`);
+});

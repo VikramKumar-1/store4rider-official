@@ -36,3 +36,7 @@ edgistifyWebhookWorker.on("completed", (job: Job) => {
 edgistifyWebhookWorker.on("failed", (job: Job | undefined, err: Error) => {
   logger.error(`[EdgistifyWebhookWorker] Job ${job?.id} failed: ${err.message}`);
 });
+
+edgistifyWebhookWorker.on("error", (err: Error) => {
+  logger.error(`[EdgistifyWebhookWorker] Worker error: ${err?.message || err}`);
+});

@@ -10,8 +10,9 @@ import { PermissionAction } from "../../../core/config/permissions";
 import * as redisCache from "../../../core/cache/redis";
 
 describe("Backend Footer & Policy Pages — End-to-End Persistence & Auto-Delete Guards", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.restoreAllMocks();
+    await redisCache.deleteCache("store_settings");
   });
 
   describe("1. No Auto-Delete / TTL Index Guard on SettingModel", () => {
@@ -154,8 +155,9 @@ describe("Backend Footer & Policy Pages — End-to-End Persistence & Auto-Delete
     });
 
     it("preserves custom footerConfig and policyPages after Redis cache expires (DB fallback)", async () => {
-      vi.spyOn(redisCache, "getCache").mockResolvedValue(null);
-      const setCacheSpy = vi.spyOn(redisCache, "setCache").mockResolvedValue(undefined as any);
+      const swrSpy = vi
+        .spyOn(redisCache, "getOrSetSWR")
+        .mockImplementation(async (_key, fetcher) => fetcher());
 
       const dbDoc = new SettingModel({
         taxRate: 18,
@@ -197,12 +199,19 @@ describe("Backend Footer & Policy Pages — End-to-End Persistence & Auto-Delete
       expect(loaded.policyPages?.[0]?.contentHtml).toBe("<p>Still here after 1 hour</p>");
       // Clean canonical URLs should NOT trigger any migration rewrite on read
       expect(updateOneSpy).not.toHaveBeenCalled();
-      expect(setCacheSpy).toHaveBeenCalledWith("store_settings", expect.any(Object), 3600);
+      expect(swrSpy).toHaveBeenCalledWith(
+        "store_settings",
+        expect.any(Function),
+        expect.objectContaining({
+          softTtlSeconds: 1800,
+          hardTtlSeconds: 86400,
+          namespace: "settings",
+        })
+      );
     });
 
     it("does NOT rewrite short preset URLs or strip intentional links/empty arrays after cache expiry", async () => {
-      vi.spyOn(redisCache, "getCache").mockResolvedValue(null);
-      vi.spyOn(redisCache, "setCache").mockResolvedValue(undefined as any);
+      vi.spyOn(redisCache, "getOrSetSWR").mockImplementation(async (_key, fetcher) => fetcher());
 
       const dbDoc = new SettingModel({
         taxRate: 18,
