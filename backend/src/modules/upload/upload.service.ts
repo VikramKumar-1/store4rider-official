@@ -2,6 +2,10 @@ import * as cheerio from "cheerio";
 import dns from "dns/promises";
 import net from "net";
 import sharp from "sharp";
+
+// Prevent libvips from holding unbounded native C++ bitmap caches outside V8 heap
+sharp.cache(false);
+sharp.concurrency(1);
 import { getPresignedUrl, uploadBufferToS3 } from "../../core/storage/s3";
 import { AppError } from "../../core/errors/AppError";
 import { logger } from "../../core/utils/logger";

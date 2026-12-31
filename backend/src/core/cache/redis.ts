@@ -6,22 +6,32 @@ const REDIS_URL = process.env.REDIS_URL;
 let redisClient: Redis | null = null;
 let isRedisConnected = false;
 
-// Ultra-fast in-memory fallback cache with bounded TTL store
-const MAX_MEMORY_CACHE_SIZE = 5000;
+// Ultra-fast in-memory fallback cache with bounded TTL store (used only when Redis is offline)
+const MAX_MEMORY_CACHE_SIZE = 500;
 const memoryCache = new Map<string, { value: any; expiry: number }>();
 
 const setMemoryCache = (key: string, value: any, ttlSeconds: number) => {
+  const now = Date.now();
   if (memoryCache.has(key)) {
     memoryCache.delete(key);
   } else if (memoryCache.size >= MAX_MEMORY_CACHE_SIZE) {
-    const oldestKey = memoryCache.keys().next().value;
-    if (oldestKey !== undefined) {
-      memoryCache.delete(oldestKey);
+    // Evict expired entries first before dropping the oldest live entry
+    for (const [k, entry] of memoryCache.entries()) {
+      if (now >= entry.expiry) {
+        memoryCache.delete(k);
+      }
+      if (memoryCache.size < MAX_MEMORY_CACHE_SIZE) break;
+    }
+    if (memoryCache.size >= MAX_MEMORY_CACHE_SIZE) {
+      const oldestKey = memoryCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        memoryCache.delete(oldestKey);
+      }
     }
   }
   memoryCache.set(key, {
     value,
-    expiry: Date.now() + ttlSeconds * 1000,
+    expiry: now + ttlSeconds * 1000,
   });
 };
 
@@ -37,6 +47,16 @@ if (REDIS_URL) {
 
     redisClient.on("ready", () => {
       isRedisConnected = true;
+      // Release stale catalog/API fallback heap memory on reconnect while preserving
+      // any short-lived auth revocation/grace markers written during the Redis blip.
+      const now = Date.now();
+      for (const [k, entry] of memoryCache.entries()) {
+        const isAuthSafetyKey =
+          k.startsWith("blacklist:") || k.startsWith("bl_") || k.startsWith("grace_rt_");
+        if (!isAuthSafetyKey || now >= entry.expiry) {
+          memoryCache.delete(k);
+        }
+      }
       (globalThis as any).__hasLoggedRedisOffline = false;
       logger.info("Connected to Redis Cache Engine");
     });

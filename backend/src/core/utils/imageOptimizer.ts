@@ -1,5 +1,9 @@
 import sharp from "sharp";
 
+// Prevent libvips from holding unbounded native C++ bitmap caches outside V8 heap
+sharp.cache(false);
+sharp.concurrency(1);
+
 export interface WebpOptimizeOptions {
   /** Maximum allowed output size in bytes (default: 100 KB). */
   maxBytes?: number;

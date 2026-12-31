@@ -1091,7 +1091,15 @@ export function resolveProductSpecificationsFromTree(
   const specifications = buildSpecificationsFromTemplate(
     categorySpecTemplate,
     baseAttrs,
-    product
+    {
+      ...product,
+      extractionMode: "suggest",
+      categoryHint:
+        product.categoryHint ||
+        [product.subCategory, product.category, product.subCategorySlug, product.categorySlug]
+          .filter(Boolean)
+          .join(" "),
+    }
   );
   return { categorySpecTemplate, specifications };
 }

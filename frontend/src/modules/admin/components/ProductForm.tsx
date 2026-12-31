@@ -319,15 +319,30 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
   }, [categoryId, categorySlugs, categoryTree, existingProduct]);
 
   const categoryCustomSpecDef = useMemo(() => {
-    // Prefer deepest leaf / multi-category match from productCategoryChain before parent fallbacks
+    // Prefer deepest leaf / multi-category match from productCategoryChain before parent fallbacks,
+    // while preventing an unrelated category's custom template from overriding a distinct primary blueprint.
+    const rawPrimaryCode = selectedCategoryNode?.attributeSetCode?.trim();
+    const normalizedPrimary = rawPrimaryCode ? normalizeAttributeSetCode(rawPrimaryCode) : "Default";
+    const hasDistinctPrimaryBlueprint =
+      Boolean(rawPrimaryCode) &&
+      normalizedPrimary !== "Default" &&
+      normalizedPrimary !== "CategoryCustom" &&
+      Boolean(CATEGORY_SPEC_DEFINITIONS[normalizedPrimary]);
+    const primaryHasOwnSpecs =
+      Array.isArray(selectedCategoryNode?.specDefinitions) && selectedCategoryNode.specDefinitions.length > 0;
+
     const chainWithPrimary = [
       ...productCategoryChain,
       ...(selectedCategoryNode ? [selectedCategoryNode] : []),
       ...selectedCategoryAncestors,
     ];
-    const customOwner = chainWithPrimary.find(
-      (node) => Array.isArray(node?.specDefinitions) && node.specDefinitions.length > 0
-    );
+    const customOwner = chainWithPrimary.find((node) => {
+      if (!Array.isArray(node?.specDefinitions) || node.specDefinitions.length === 0) return false;
+      if (!primaryHasOwnSpecs && hasDistinctPrimaryBlueprint && node !== selectedCategoryNode) {
+        return !node.attributeSetCode || normalizeAttributeSetCode(node.attributeSetCode) === normalizedPrimary;
+      }
+      return true;
+    });
     if (!customOwner) return null;
     return {
       title: `${customOwner.name} Specifications & Attributes`,

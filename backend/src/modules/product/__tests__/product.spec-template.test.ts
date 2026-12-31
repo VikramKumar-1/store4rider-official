@@ -137,7 +137,7 @@ describe("ProductService.getProductBySlug — Category Specifications & Attribut
     expect(product.specifications?.find((s) => s.key === "suitable_for_tank")).toBeUndefined();
   });
 
-  it("extracts missing template specifications from product description & origin instead of showing only Country of Origin", async () => {
+  it("extracts missing template specifications from product description & origin on PDP using hardened rules", async () => {
     findBySlugMock.mockResolvedValue({
       _id: "prod_dry_bag_minimal_attrs",
       name: "Rynox Expedition Dry Bag 2 - Stormproof - 15 ltr",
@@ -295,6 +295,159 @@ describe("ProductService.getProductBySlug — Category Specifications & Attribut
       { key: "rear_sprocket_teeth", value: "48T" },
       { key: "chain_links", value: "128 Links" },
       { key: "motorcycle_model", value: "Yamaha R15 V3" },
+    ]);
+  });
+
+  it("auto-fills custom category Quick-Pick preset chips from description on PDP while blocking negations and FAQ noise", async () => {
+    findBySlugMock.mockResolvedValue({
+      _id: "prod_helmet_chips",
+      name: "Axor Apex Helmet",
+      slug: "axor-apex-helmet-chips",
+      sku: "AXOR-CHIPS-1",
+      categoryId: "motorcycle-helmets",
+      categorySlugs: ["motorcycle-helmets"],
+      basePrice: 4999,
+      description: `
+        <p>Built with ECE 22.06 and ISI certification. Not DOT certified. Comes with Dark Smoke visor.</p>
+        <h3>Frequently Asked Questions</h3>
+        <p><strong>Q1:</strong> Is there a Snell version?</p>
+        <p><strong>A1:</strong> Yes, check our Snell M2020 racing model.</p>
+      `,
+      attributes: {},
+      images: [],
+      variants: [],
+    });
+
+    categoryFindMock.mockReturnValue(
+      makeExecChain([
+        {
+          _id: "cat_mh",
+          name: "Motorcycle Helmets",
+          slug: "motorcycle-helmets",
+          specDefinitions: [
+            {
+              key: "safety_approvals",
+              label: "Safety Approvals",
+              multiSelect: true,
+              presets: ["BIS/ISI", "DOT", "ECE 22.06", "ECE 22.05", "Snell"],
+            },
+            {
+              key: "visor_finish",
+              label: "Visor Finish",
+              presets: ["Clear", "Dark Smoke", "Iridium Blue"],
+            },
+          ],
+        },
+      ])
+    );
+
+    const product = await ProductService.getProductBySlug("axor-apex-helmet-chips");
+    expect(product.specifications).toEqual([
+      {
+        key: "safety_approvals",
+        label: "Safety Approvals",
+        value: "BIS/ISI & ECE 22.06",
+        isHighlight: true,
+      },
+      {
+        key: "visor_finish",
+        label: "Visor Finish",
+        value: "Dark Smoke",
+        isHighlight: false,
+      },
+    ]);
+  });
+
+  it("prevents stale magentoCategories and unrelated secondary subcategories from hijacking the primary category template", async () => {
+    findBySlugMock.mockResolvedValue({
+      _id: "prod_helmet_stale_magento",
+      name: "Axor Apex Helmet",
+      slug: "axor-apex-helmet",
+      sku: "AXOR-APEX-1",
+      categoryId: "full-face-helmets",
+      categorySlugs: ["full-face-helmets", "riding-gloves"],
+      magentoCategories: "Root/Motorcycle Bags/Saddle Bags",
+      basePrice: 4999,
+      attributes: {
+        material: "Polycarbonate",
+      },
+      images: [],
+      variants: [],
+    });
+
+    categoryFindMock.mockReturnValue(
+      makeExecChain([
+        {
+          _id: "cat_ffh",
+          name: "Full Face Helmets",
+          slug: "full-face-helmets",
+          attributeSetCode: "Helmets",
+          specDefinitions: [{ key: "material", label: "Shell Material" }],
+        },
+        {
+          _id: "cat_gloves",
+          name: "Riding Gloves",
+          slug: "riding-gloves",
+          parentId: "riding-gear",
+          attributeSetCode: "Gloves",
+          specDefinitions: [{ key: "knuckle_protection", label: "Knuckle Armor" }],
+        },
+      ])
+    );
+
+    const product = await ProductService.getProductBySlug("axor-apex-helmet");
+    expect(product.categorySpecTemplate).toEqual([
+      { key: "material", label: "Shell Material" },
+    ]);
+    expect(product.specifications).toEqual([
+      { key: "material", label: "Shell Material", value: "Polycarbonate", isHighlight: false },
+    ]);
+    expect(categoryFindMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("extracts exact-key 2-column HTML specification tables on PDP while rejecting prose sentences and comparison matrices", async () => {
+    findBySlugMock.mockResolvedValue({
+      _id: "prod_table_strict",
+      name: "MadDog Scout Light",
+      slug: "maddog-scout-light",
+      sku: "MD-SCOUT",
+      categoryId: "aux-lights",
+      categorySlugs: ["aux-lights"],
+      basePrice: 5500,
+      description: `
+        <table>
+          <tr><th>Color</th><td>Black</td></tr>
+          <tr><th>Voltage</th><td>12V</td></tr>
+          <tr><th>Color Temperature</th><td>5000K - 5700K</td></tr>
+        </table>
+        <table>
+          <tr><th>Model</th><th>Scout</th><th>Alpha</th></tr>
+          <tr><td>Voltage</td><td>12V</td><td>24V</td></tr>
+        </table>
+      `,
+      attributes: {},
+      images: [],
+      variants: [],
+    });
+
+    categoryFindMock.mockReturnValue(
+      makeExecChain([
+        {
+          _id: "cat_aux",
+          name: "Auxiliary Lights",
+          slug: "aux-lights",
+          specDefinitions: [
+            { key: "voltage", label: "Voltage" },
+            { key: "color_temperature", label: "Color Temperature" },
+          ],
+        },
+      ])
+    );
+
+    const product = await ProductService.getProductBySlug("maddog-scout-light");
+    expect(product.specifications).toEqual([
+      { key: "voltage", label: "Voltage", value: "12V", isHighlight: false },
+      { key: "color_temperature", label: "Color Temperature", value: "5000K - 5700K", isHighlight: false },
     ]);
   });
 });

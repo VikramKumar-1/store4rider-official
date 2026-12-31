@@ -57,6 +57,15 @@ export function ProductSpecsTab() {
   const smartSuggestedMap = useMemo(() => {
     if (!currentSpecDefinition?.fields?.length) return {};
     const resolved = buildSpecificationsFromTemplate(currentSpecDefinition.fields, null, {
+      extractionMode: "suggest",
+      categoryHint: [
+        selectedCategoryNode?.name,
+        selectedCategoryNode?.slug,
+        activeTemplate,
+        currentSpecDefinition?.title,
+      ]
+        .filter(Boolean)
+        .join(" "),
       name,
       shortDescription,
       description,
@@ -77,6 +86,8 @@ export function ProductSpecsTab() {
     return map;
   }, [
     currentSpecDefinition,
+    selectedCategoryNode,
+    activeTemplate,
     name,
     shortDescription,
     description,

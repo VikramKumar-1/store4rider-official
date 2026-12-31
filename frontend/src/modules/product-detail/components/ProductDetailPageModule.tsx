@@ -810,9 +810,7 @@ export const ProductDetailPageModule = ({
     product && !hasBackendSpecTemplate && !hasBackendSpecifications
   );
   const needsClientSpecEnrichment = Boolean(
-    product &&
-      (needsClientTreeResolution ||
-        (hasBackendSpecTemplate && (!hasBackendSpecifications || product!.specifications!.length <= 1)))
+    product && (needsClientTreeResolution || (hasBackendSpecTemplate && !hasBackendSpecifications))
   );
   const { data: categoryTree = [] } = useCategoryTree({ enabled: needsClientTreeResolution });
 

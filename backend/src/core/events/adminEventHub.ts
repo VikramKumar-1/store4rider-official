@@ -141,9 +141,8 @@ export class AdminEventHub {
   }
 }
 
-// Global singleton to survive Next.js module re-evaluations
+// Global singleton to survive Next.js module re-evaluations in both dev and production
+// (prevents duplicate Redis subscriber connections across route bundles)
 const globalForEvents = globalThis as unknown as { adminEventHub?: AdminEventHub };
 export const adminEventHub = globalForEvents.adminEventHub || new AdminEventHub();
-if (process.env.NODE_ENV !== "production") {
-  globalForEvents.adminEventHub = adminEventHub;
-}
+globalForEvents.adminEventHub = adminEventHub;

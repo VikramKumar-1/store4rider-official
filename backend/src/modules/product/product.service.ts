@@ -600,10 +600,14 @@ export class ProductService {
           children = await ProductModel.find({ sku: { $in: skuRegexes } }).lean().exec();
         }
       } else if (product.productType === 'configurable' && product.sku) {
-        children = await ProductModel.find({ sku: { $regex: new RegExp(`^${product.sku}[-_]`, "i") } }).lean().exec();
+        const escapedSku = product.sku.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        children = await ProductModel.find({
+          sku: { $regex: new RegExp(`^${escapedSku}[-_]`, "i") },
+          productType: { $ne: "configurable" },
+        }).lean().exec();
         children.forEach(c => {
           if (!skuToAttributes[c.sku]) {
-            const parts = c.sku.replace(new RegExp(`^${product.sku}[-_]`, "i"), "").split(/[-_]/).filter(Boolean);
+            const parts = c.sku.replace(new RegExp(`^${escapedSku}[-_]`, "i"), "").split(/[-_]/).filter(Boolean);
             const attrs: Record<string, string> = {};
             if (parts[0]) attrs.color = parts[0];
             if (parts[1]) attrs.size = parts[1];
@@ -825,39 +829,41 @@ export class ProductService {
         .map((p: string) => slugify(p.trim()))
         .filter((p: string) => p && !p.includes("root") && !p.includes("default"));
 
-    if (product.magentoCategories) {
-      const parts = product.magentoCategories.split(",").flatMap(resolvedCategoryParts);
-      for (const p of parts) {
-        if (!candidateSlugs.includes(p)) candidateSlugs.push(p);
+    const explicitOrConditions: any[] = [];
+    if (candidateSlugs.length > 0) {
+      explicitOrConditions.push({ slug: { $in: candidateSlugs } });
+    }
+    const candidateObjectIds = new Set<string>();
+    if (product.categoryId && mongoose.default.isValidObjectId(product.categoryId)) {
+      candidateObjectIds.add(String(product.categoryId));
+    }
+    if (Array.isArray((product as any).categoryIds)) {
+      for (const cid of (product as any).categoryIds) {
+        if (typeof cid === "string" && mongoose.default.isValidObjectId(cid)) {
+          candidateObjectIds.add(cid);
+        }
       }
     }
-
-        const orConditions: any[] = [];
-        if (candidateSlugs.length > 0) {
-          orConditions.push({ slug: { $in: candidateSlugs } });
-        }
-        const candidateObjectIds = new Set<string>();
-        if (product.categoryId && mongoose.default.isValidObjectId(product.categoryId)) {
-          candidateObjectIds.add(String(product.categoryId));
-        }
-        if (Array.isArray((product as any).categoryIds)) {
-          for (const cid of (product as any).categoryIds) {
-            if (typeof cid === "string" && mongoose.default.isValidObjectId(cid)) {
-              candidateObjectIds.add(cid);
-            }
-          }
-        }
-        if (candidateObjectIds.size > 0) {
-          orConditions.push({ _id: { $in: Array.from(candidateObjectIds) } });
-        }
+    if (candidateObjectIds.size > 0) {
+      explicitOrConditions.push({ _id: { $in: Array.from(candidateObjectIds) } });
+    }
 
         let matchedCats: any[] = [];
         let primaryCat: any = null;
         let subCat: any = null;
         let parentCat: any = null;
         let directCat: any = null;
-        if (orConditions.length > 0) {
-          matchedCats = await CategoryModel.find({ $or: orConditions }).lean().exec();
+        if (explicitOrConditions.length > 0) {
+          matchedCats = await CategoryModel.find({ $or: explicitOrConditions }).lean().exec();
+        }
+        // Only fall back to legacy magentoCategories when no explicit DB categories matched,
+        // preventing stale Magento paths from hijacking the product's assigned template.
+        if (matchedCats.length === 0 && product.magentoCategories) {
+          const legacySlugs = product.magentoCategories.split(",").flatMap(resolvedCategoryParts);
+          const uniqueLegacy = Array.from(new Set(legacySlugs.filter(Boolean)));
+          if (uniqueLegacy.length > 0) {
+            matchedCats = await CategoryModel.find({ slug: { $in: uniqueLegacy } }).lean().exec();
+          }
         }
 
         if (product.categoryId) {
@@ -1053,8 +1059,14 @@ export class ProductService {
           return bHasSpecs - aHasSpecs;
         });
 
-        const isPrimaryTopLevelWhileSubExists = Boolean(
-          subCat && primaryCat && !primaryCat.parentId && String(subCat._id) !== String(primaryCat._id)
+        const isSubCatChildOfPrimary = Boolean(
+          subCat &&
+            primaryCat &&
+            String(subCat._id) !== String(primaryCat._id) &&
+            (String(subCat.parentId || "").trim() === String(primaryCat._id) ||
+              (primaryCat.slug &&
+                String(subCat.parentId || "").trim().toLowerCase() === String(primaryCat.slug).toLowerCase()) ||
+              (subCat.slug && primaryCat.slug && LEAF_TO_PARENT_MAP[subCat.slug] === primaryCat.slug))
         );
         const isPrimaryAncestorOfMatched = Boolean(
           primaryCat &&
@@ -1062,9 +1074,11 @@ export class ProductService {
               (primaryCat.slug && matchedParentIds.has(String(primaryCat.slug))))
         );
         const rawChain =
-          isPrimaryTopLevelWhileSubExists || isPrimaryAncestorOfMatched
+          isSubCatChildOfPrimary || isPrimaryAncestorOfMatched
             ? [...orderedMatchedCats, directSubCat, subCat, primaryCat, parentCat, directCat]
-            : [directSubCat, primaryCat, subCat, parentCat, ...orderedMatchedCats, directCat];
+            : primaryCat
+            ? [primaryCat, directSubCat, subCat, parentCat, ...orderedMatchedCats, directCat]
+            : [directSubCat, subCat, parentCat, ...orderedMatchedCats, directCat];
         const categoryChain: any[] = [];
         const seenCatKeys = new Set<string>();
         for (const cat of rawChain) {
@@ -1116,6 +1130,10 @@ export class ProductService {
     if (categoryHierarchy.length > 0) (product as any).categoryHierarchy = categoryHierarchy;
     product.categorySpecTemplate = resolvedSpecTemplate;
     product.specifications = buildSpecificationsFromTemplate(resolvedSpecTemplate, product.attributes, {
+      extractionMode: "suggest",
+      categoryHint: [subCategoryName, categoryName, subCategorySlug, categorySlug]
+        .filter(Boolean)
+        .join(" "),
       name: product.name,
       shortDescription: product.shortDescription || (product as any).short_description,
       description: product.description,

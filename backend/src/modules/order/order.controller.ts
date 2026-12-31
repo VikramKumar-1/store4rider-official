@@ -165,12 +165,42 @@ export class OrderController {
     const { adminEventHub } = await import("../../core/events/adminEventHub");
     const encoder = new TextEncoder();
 
+    let cleanupStream: (() => void) | null = null;
     const stream = new ReadableStream({
       start(controller) {
+        let closed = false;
+        let heartbeat: ReturnType<typeof setInterval> | null = null;
+        let unsubscribe: (() => void) | null = null;
+
+        const onAbort = () => {
+          cleanup();
+        };
+
+        const cleanup = () => {
+          if (closed) return;
+          closed = true;
+          if (heartbeat) {
+            clearInterval(heartbeat);
+            heartbeat = null;
+          }
+          if (unsubscribe) {
+            unsubscribe();
+            unsubscribe = null;
+          }
+          req.signal.removeEventListener("abort", onAbort);
+          try {
+            controller.close();
+          } catch {
+            // Stream already closed
+          }
+        };
+        cleanupStream = cleanup;
+
         const initial = `event: connected\ndata: ${JSON.stringify({ connected: true, orderId: targetDbId, timestamp: Date.now() })}\n\n`;
         controller.enqueue(encoder.encode(initial));
 
-        const unsubscribe = adminEventHub.subscribe((event) => {
+        unsubscribe = adminEventHub.subscribe((event) => {
+          if (closed) return;
           try {
             if (
               event.type !== "ORDER_UPDATED" &&
@@ -196,25 +226,30 @@ export class OrderController {
             const chunk = `event: order_update\ndata: ${JSON.stringify(safePayload)}\n\n`;
             controller.enqueue(encoder.encode(chunk));
           } catch {
-            // Stream already closed
+            cleanup();
           }
         });
 
-        const heartbeat = setInterval(() => {
+        heartbeat = setInterval(() => {
+          if (closed) {
+            cleanup();
+            return;
+          }
           try {
             controller.enqueue(encoder.encode(`: ping\n\n`));
           } catch {
-            clearInterval(heartbeat);
+            cleanup();
           }
         }, 25000);
 
-        req.signal.addEventListener("abort", () => {
-          clearInterval(heartbeat);
-          unsubscribe();
-          try {
-            controller.close();
-          } catch {}
-        });
+        if (req.signal.aborted) {
+          cleanup();
+        } else {
+          req.signal.addEventListener("abort", onAbort, { once: true });
+        }
+      },
+      cancel() {
+        cleanupStream?.();
       },
     });
 

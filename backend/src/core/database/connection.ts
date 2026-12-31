@@ -146,19 +146,24 @@ export async function connectToDatabase() {
         }
       }
 
-      // Initialize Background Workers and Cron Jobs asynchronously so the first HTTP request is never blocked
+      // Initialize Cron Jobs asynchronously so the first HTTP request is never blocked.
+      // BullMQ workers run in the dedicated `s4r-worker` PM2 process (src/worker.ts).
+      // Only start inline workers inside the API process if RUN_INLINE_WORKERS=true.
       if (process.env.NODE_ENV !== "test" && !isServerless && !cached.workersInitialized) {
         cached.workersInitialized = true;
         setImmediate(async () => {
           try {
             const { initCronJobs } = await import("../cron/order.cron");
-            await import("../queue/email.worker");
-            await import("../queue/migration.worker");
+            if (process.env.RUN_INLINE_WORKERS === "true") {
+              await import("../queue/email.worker");
+              await import("../queue/migration.worker");
+              logger.info("Inline BullMQ workers enabled via RUN_INLINE_WORKERS=true.");
+            }
             initCronJobs();
-            logger.info("Enterprise Background Workers and Cron Jobs successfully initialized!");
+            logger.info("Cron Jobs successfully initialized (BullMQ workers delegated to s4r-worker).");
           } catch (workerErr) {
             cached.workersInitialized = false;
-            logger.error(workerErr, "Failed to initialize background workers");
+            logger.error(workerErr, "Failed to initialize background cron jobs");
           }
         });
       }

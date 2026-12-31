@@ -64,7 +64,19 @@ export type SpecConcept =
   | "color"
   | "size";
 
+export type SpecExtractionMode = "strict" | "suggest";
+
 export interface ProductSpecExtractionContext {
+  /**
+   * "strict" (default, PDP): only explicit customSpecs, product.attributes,
+   * structured schema fields, and exact-key 2-column HTML specification tables
+   * with strict value validation. Zero free-text prose scraping.
+   * "suggest" (Admin form chips): additionally extracts conservative suggestions
+   * from name, shortDescription, description bullets, and key-value lines.
+   */
+  extractionMode?: SpecExtractionMode;
+  /** Optional category name/slug/template title hint to scope context-sensitive checks (e.g. Helmet vs Jacket). */
+  categoryHint?: string;
   name?: string;
   shortDescription?: string;
   description?: string;
@@ -255,13 +267,19 @@ export function inferSpecConcept(key: string, label?: string): SpecConcept | nul
   if (combined.includes("weight in ml") || combined.includes("net volume") || combined.includes("net quantity") || combined.includes("fluid")) {
     return "weight_in_ml";
   }
+  if (combined.includes("battery") || combined.includes("talk time")) return "battery_runtime";
   if (combined.includes("capacity") || combined.includes("luggage volume") || combined.includes("storage volume")) {
     return "capacity";
   }
-  if (combined.includes("country") || combined.includes("origin") || combined.includes("manufacture") || combined.includes("made in")) {
+  if (combined.includes("warranty")) return "warranty";
+  if (
+    combined.includes("country") ||
+    combined.includes("origin") ||
+    combined.includes("made in") ||
+    (combined.includes("manufacture") && !combined.includes("manufacturer"))
+  ) {
     return "country_of_origin";
   }
-  if (combined.includes("warranty")) return "warranty";
   if (combined.includes("waterproof") || combined.includes("water resist") || combined.includes("weather resist") || combined.includes("rain protection")) {
     return "waterproof";
   }
@@ -273,12 +291,23 @@ export function inferSpecConcept(key: string, label?: string): SpecConcept | nul
   if (combined.includes("sun visor") || combined.includes("dual visor")) return "sun_visor";
   if (combined.includes("bluetooth") || combined.includes("intercom ready") || combined.includes("speaker pocket")) return "bluetooth_ready";
   if (combined.includes("intercom range") || combined.includes("mesh range")) return "intercom_range";
-  if (combined.includes("battery") || combined.includes("talk time")) return "battery_runtime";
   if (combined.includes("visor wipe") || combined.includes("visor wiper")) return "visor_wipe";
   if (combined.includes("external pocket") || combined.includes("outer pocket")) return "external_pockets";
   if (combined.includes("sole") && (combined.includes("grip") || combined.includes("rubber"))) return "sole_grip";
   if (combined.includes("riding style") || (combined.includes("style") && combined.includes("fit"))) return "riding_style";
-  if (combined.includes("certif") || combined.includes("homolog") || combined.includes("safety standard") || combined.includes("armor protection") || combined.includes("armour") || combined.includes("included armor")) {
+  // Keep body-slot armor fields (e.g. Hip Armour, Shoulder Armour, Back Protector) distinct from Certification
+  const isSpecificArmorSlot =
+    /\b(?:hip|shoulder|elbow|back|chest|knee|shin|thigh|tailbone|spine)\b/.test(combined) &&
+    /\b(?:armor|armour|protector|pad)\b/.test(combined);
+  if (
+    !isSpecificArmorSlot &&
+    (combined.includes("certif") ||
+      combined.includes("homolog") ||
+      combined.includes("safety standard") ||
+      combined.includes("armor protection") ||
+      combined.includes("armour") ||
+      combined.includes("included armor"))
+  ) {
     return "certification";
   }
   if (combined.includes("knuckle")) return "knuckle_protection";
@@ -291,11 +320,22 @@ export function inferSpecConcept(key: string, label?: string): SpecConcept | nul
   if (combined.includes("closure") || combined.includes("fasten") || combined.includes("chin strap") || combined.includes("retention")) {
     return "closure_type";
   }
-  if (combined.includes("material") || combined.includes("shell") || combined.includes("fabric") || combined.includes("construction")) {
+  const isNonPrimaryMaterialField =
+    /\b(?:number\s+of\s+shells|shell\s+(?:count|weight|sizes?)|liner|lining|palm|visor|lens|strap|buckle|padding|inner)\b/.test(
+      combined
+    );
+  if (
+    !isNonPrimaryMaterialField &&
+    (combined.includes("material") || combined.includes("shell") || combined.includes("fabric") || combined.includes("construction"))
+  ) {
     return "material";
   }
   if (combined.includes("motorcycle") || combined.includes("compatible bike")) return "motorcycle_model";
-  if (combined.includes("fitment") || combined.includes("compatibility")) return "bike_compatibility";
+  const isNonBikeCompatibility =
+    /\b(?:intercom|helmet|pinlock|bluetooth|visor|device|phone|communicator|camera|app|charger)\b/.test(combined);
+  if (!isNonBikeCompatibility && (combined.includes("fitment") || combined.includes("compatibility"))) {
+    return "bike_compatibility";
+  }
   if (combined.includes("placement") || combined.includes("mounting location") || combined.includes("mounting position")) {
     return "placement";
   }
@@ -338,7 +378,11 @@ export function inferSpecConcept(key: string, label?: string): SpecConcept | nul
   if (combined.includes("application") || combined.includes("dispenser")) return "application_type";
   if (combined.includes("gender") || combined.includes("rider fit")) return "gender";
   if (combined.includes("brand") || combined.includes("manufacturer")) return "brand";
-  if (combined.includes("weight") && !combined.includes("lightweight")) return "weight";
+  const isNonProductWeightField =
+    /\b(?:max\s+rider|rider\s+weight|weight\s+limit|load\s+weight|carry\s+weight|shipping\s+weight)\b/.test(combined);
+  if (!isNonProductWeightField && combined.includes("weight") && !combined.includes("lightweight")) {
+    return "weight";
+  }
   if (combined.includes("dimension")) return "dimensions";
 
   return null;
@@ -420,13 +464,21 @@ function stripNoiseToPlainText(raw?: string): string {
     .replace(/\n{2,}/g, "\n")
     .trim();
 
-  // Strip FAQ question lines (e.g. "Q4: Are the Tornado Pro 5 Gloves waterproof?") so interrogative phrasing never triggers false-positive specs
+  // Strip FAQ blocks (heading + Q/A lines) so FAQ answers mentioning other models/specs never leak
+  const faqHeadingIdx = cleaned.search(/(?:^|\n)\s*(?:frequently\s+asked\s+questions|faqs?)\s*[:\-–]?\s*(?:\n|$)/i);
+  if (faqHeadingIdx !== -1) {
+    cleaned = cleaned.slice(0, faqHeadingIdx);
+  }
+
   cleaned = cleaned
     .split("\n")
     .filter((line) => {
       const t = line.trim();
       if (!t) return false;
       if (/^(?:q\s*\d*\s*[:.)-]|\d+\.\s*(?:is|are|does|do|can|will)\b)/i.test(t) && t.endsWith("?")) {
+        return false;
+      }
+      if (/^a\s*\d*\s*[:.)-]\s+/i.test(t)) {
         return false;
       }
       if (/^(?:is\s+(?:it|this|the)|are\s+(?:these|the|they))\b[^.]{0,120}\?$/i.test(t)) {
@@ -438,6 +490,10 @@ function stripNoiseToPlainText(raw?: string): string {
       line
         .replace(
           /[^.!?\n]*\b(?:mild\s+soap|microfib(?:er|re)\s+cloth|machine[- ]?wash|tumble\s+dry|harsh\s+chemicals|guide\s+to\s+helmet\s+maintenance)\b[^.!?\n]*[.!?]?/gi,
+          " "
+        )
+        .replace(
+          /[^.!?\n]*\b(?:unlike|compared\s+to|compare\s+with|upgrade\s+from|alternative\s+to|check\s+out\s+our|see\s+also)\b[^.!?\n]*[.!?]?/gi,
           " "
         )
         .replace(/\s+/g, " ")
@@ -481,7 +537,7 @@ function hasNegationNear(text: string, matchIdx: number, matchLen = 0): boolean 
   );
   const clauseBefore = (clauseSepIdx >= 0 ? beforeSlice.slice(clauseSepIdx + 1) : beforeSlice).toLowerCase();
 
-  if (/\b(?:no|not|without|non|never|avoid|lacks?|free from|doesn't|does not|won't|will not)\b/.test(clauseBefore)) {
+  if (/\b(?:no|not|without|non|never|avoid|lacks?|free from|doesn't|does not|won't|will not|optional|unlike|instead of|rather than|not\s+100%)\b/.test(clauseBefore)) {
     return true;
   }
 
@@ -489,7 +545,7 @@ function hasNegationNear(text: string, matchIdx: number, matchLen = 0): boolean 
     const afterSlice = text.slice(matchIdx + matchLen, matchIdx + matchLen + 75).toLowerCase();
     const afterBoundary = afterSlice.search(/[.\n;!]/);
     const clauseAfter = afterBoundary >= 0 ? afterSlice.slice(0, afterBoundary) : afterSlice;
-    if (/(?:will not|won't|does not|doesn't|not\s+(?:included|available|compatible|supported|work)|damaged|peeling\s+off)/.test(clauseAfter)) {
+    if (/(?:will not|won't|does not|doesn't|not\s+(?:included|available|compatible|supported|work)|sold\s+separately|purchased\s+separately|available\s+separately|bought\s+separately|optional\s+(?:extra|add[- ]?on|upgrade|accessory)|extra\s+cost|damaged|peeling\s+off)/.test(clauseAfter)) {
       return true;
     }
   }
@@ -609,6 +665,68 @@ function isSizeChartTableHtml(tableHtml: string, preceding: string): boolean {
   );
 }
 
+function isComparisonTableHtml(tableHtml: string, preceding: string): boolean {
+  const rowMatches = tableHtml.match(/<tr\b[\s\S]*?<\/tr>/gi) || [];
+  const hasMultiColumnMatrix = rowMatches.some((rowHtml) => {
+    const cellMatches = rowHtml.match(/<t[hd]\b[^>]*>[\s\S]*?<\/t[hd]>/gi) || [];
+    return cellMatches.length > 2;
+  });
+  if (hasMultiColumnMatrix) return true;
+  if (/\b(?:compare|comparison|vs\.?|versus|difference\s+between|other\s+models?|alternatives?|which\s+\w+\s+is\s+right|faq|frequently\s+asked)\b/i.test(preceding)) {
+    return true;
+  }
+  return false;
+}
+
+function isProseLikeSpecValue(val: string): boolean {
+  const trimmed = val.trim();
+  if (!trimmed || trimmed.length > 85) return true;
+  if (/[.!?]\s+[A-Z]/.test(trimmed)) return true;
+  const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
+  return wordCount >= 12;
+}
+
+function isHelmetContext(ctx?: ProductSpecExtractionContext | null, fieldLabel?: string): boolean {
+  const hint = `${ctx?.categoryHint || ""} ${ctx?.name || ""}`.trim();
+  if (/\b(?:helmet|helmets)\b/i.test(hint) && !/\b(?:bag|cleaner|spray|lock|visor\s+wipe|pinlock\s+insert|communicator|intercom|pant|jacket|glove|boot|vest)\b/i.test(hint)) {
+    return true;
+  }
+  if (fieldLabel && /\bshell\s+material\b/i.test(fieldLabel) && !/\bouter\s+shell\b/i.test(fieldLabel) && !/\b(?:jacket|pant|suit|apparel|bag|luggage|glove|boot)\b/i.test(hint)) {
+    return true;
+  }
+  return false;
+}
+
+function isNonHelmetShellCategory(ctx?: ProductSpecExtractionContext | null, fieldLabel?: string): boolean {
+  const hint = `${ctx?.categoryHint || ""} ${ctx?.name || ""}`.trim();
+  if (fieldLabel && /\bouter\s*shell\b/i.test(fieldLabel)) return true;
+  return /\b(?:jacket|jackets|pant|pants|suit|suits|jeans|apparel|bag|bags|luggage|tank\s*bag|tail\s*bag|saddle\s*bag|dry\s*bag|glove|gloves|boot|boots|shoe|shoes|vest|rain\s*wear)\b/i.test(hint);
+}
+
+function parseNumericWeightFromText(raw: string): string {
+  const clean = raw.replace(/\b(?:up\s*to\s+)?\d+(?:\.\d+)?\s*(?:kg|kgs|g|gm|gms|grams?)\s+of\s+weight\b/gi, " ");
+  const m =
+    clean.match(/\b(?:weighs?|weight)(?:\s+(?:around|approx\.?|approximately|about|is|of)){0,2}\s*[:\-–~]?\s*(?:~|approx\.?\s*)?(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(?:\(\s*±\s*(\d+)\s*(?:g|gr\.?|gm|gms|grams?)?\s*\)\s*)?(kg|kgs|g|gr\.?|gm|gms|grams?)\b/i) ||
+    clean.match(/\b(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(?:\(?\s*±\s*(\d+)\s*(?:g|gr\.?|gm|gms|grams?)?\s*\)?\s*)?(kg|kgs|g|gr\.?|gm|gms|grams?)\b(?=.{0,25}\b(?:helmet|shell|weight|lightweight|gram)\b)/i);
+  if (m) {
+    const numStr = m[1].replace(/,/g, "");
+    const num = Number(numStr);
+    if (!Number.isFinite(num) || num <= 0) return "";
+    const unitRaw = m[3].toLowerCase();
+    const unit = unitRaw.startsWith("kg") ? "kg" : "g";
+    if (unit === "g" && num > 15000) return "";
+    if (unit === "kg" && num > 100) return "";
+    const tol = m[2] ? ` (±${m[2]} g)` : "";
+    return `${numStr} ${unit}${tol}`;
+  }
+  const bareWithTol = clean.match(/^\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(?:\(\s*±\s*(\d+)\s*(?:g|gr\.?|gm|gms|grams?)?\s*\))\s*$/i);
+  if (bareWithTol) {
+    const numStr = bareWithTol[1].replace(/,/g, "");
+    return `${numStr} g (±${bareWithTol[2]} g)`;
+  }
+  return "";
+}
+
 function cleanKvText(raw: string): string {
   return decodeHtmlEntities(raw.replace(/<[^>]{0,1000}>/g, " "))
     .replace(/\s+/g, " ")
@@ -662,7 +780,7 @@ function matchesAnyTemplateField(
       for (const t of kvTokens) {
         if (fTokens.has(t)) overlap++;
       }
-      if (overlap >= 2 || (overlap === 1 && kvTokens.size === 1 && fTokens.size <= 2)) {
+      if (overlap >= 2) {
         return true;
       }
     }
@@ -672,12 +790,14 @@ function matchesAnyTemplateField(
 
 function extractStructuredKeyValues(
   ctx?: ProductSpecExtractionContext | null,
-  templateFields?: SpecFieldDefinition[] | null
+  templateFields?: SpecFieldDefinition[] | null,
+  options?: { tablesOnly?: boolean }
 ): ExtractedKeyValue[] {
   if (!ctx) return [];
   const rawSources = [ctx.shortDescription || "", ctx.description || ""].filter(Boolean);
   if (rawSources.length === 0) return [];
 
+  const tablesOnly = Boolean(options?.tablesOnly);
   const activeTemplateFields = Array.isArray(templateFields) ? templateFields : [];
   const results: ExtractedKeyValue[] = [];
   const seen = new Set<string>();
@@ -686,7 +806,7 @@ function extractStructuredKeyValues(
     const k = rawKey.replace(/[:\-–\s]+$/, "").trim();
     const v = rawVal.replace(/^[:\-–\s]+/, "").trim();
     if (!k || k.length > 48 || !v || v.length > 180) return;
-    if (/^(?:q|a)\s*\d+$/i.test(k) || /^step\s*\d+$/i.test(k)) return;
+    if (/^(?:q|a)\s*\d*$/i.test(k) || /^step\s*\d+$/i.test(k)) return;
     const normKey = normalizeLookupKey(k);
     if (!normKey || IGNORED_KV_KEYS.has(normKey)) return;
     if (isJunkSpecValue(v)) return;
@@ -702,13 +822,18 @@ function extractStructuredKeyValues(
   };
 
   for (const rawHtml of rawSources) {
-    // 1. HTML specification tables (skipping size charts)
+    // Strip FAQ sections before scanning tables/bullets so FAQ answers never pollute specs
+    const faqCutIdx = rawHtml.search(/<h[1-6][^>]*>\s*(?:frequently\s+asked\s+questions|faqs?)\b/i);
+    const scopedHtml = faqCutIdx !== -1 ? rawHtml.slice(0, faqCutIdx) : rawHtml;
+
+    // 1. HTML specification tables (skipping size charts & comparison matrices)
     const tableRe = /<table\b[\s\S]*?<\/table>/gi;
     let tm: RegExpExecArray | null;
-    while ((tm = tableRe.exec(rawHtml)) !== null) {
+    while ((tm = tableRe.exec(scopedHtml)) !== null) {
       const tableHtml = tm[0];
-      const preceding = rawHtml.slice(Math.max(0, tm.index - 200), tm.index);
+      const preceding = scopedHtml.slice(Math.max(0, tm.index - 200), tm.index);
       if (isSizeChartTableHtml(tableHtml, preceding)) continue;
+      if (isComparisonTableHtml(tableHtml, preceding)) continue;
       const rowMatches = tableHtml.match(/<tr\b[\s\S]*?<\/tr>/gi) || [];
       for (const rowHtml of rowMatches) {
         const cellMatches = rowHtml.match(/<t[hd]\b[^>]*>[\s\S]*?<\/t[hd]>/gi) || [];
@@ -720,10 +845,13 @@ function extractStructuredKeyValues(
       }
     }
 
+    // Strict PDP mode stops after clean 2-column HTML specification tables
+    if (tablesOnly) continue;
+
     // 2. HTML <li> / <p> with <strong>Key:</strong> Value or <b>Key:</b> Value (also handles colon outside tag and dash separator)
     const boldKvRe = /<(?:li|p)\b[^>]*>\s*(?:<span\b[^>]*>\s*)?<(?:strong|b)>([^<]{2,55}?)(?::\s*<\/(?:strong|b)>|<\/(?:strong|b)>\s*(?::|–|-)\s*)(?:<\/span>\s*)?([\s\S]{1,220}?)<\/(?:li|p)>/gi;
     let bm: RegExpExecArray | null;
-    while ((bm = boldKvRe.exec(rawHtml)) !== null) {
+    while ((bm = boldKvRe.exec(scopedHtml)) !== null) {
       const k = cleanKvText(bm[1]);
       const v = cleanKvText(bm[2]);
       pushPair(k, v);
@@ -731,7 +859,7 @@ function extractStructuredKeyValues(
 
     // 3. Plain <li>Key: Value</li>, <p>/<br>/<div>-separated lines, and pipe/semicolon-delimited pairs
     // Matches any known SpecConcept OR any active admin-configured template field key/label.
-    const lineChunks = rawHtml
+    const lineChunks = scopedHtml
       .replace(/<br\s*\/?>/gi, "\n")
       .replace(/<\/(?:li|p|div|tr)>/gi, "\n")
       .split("\n");
@@ -766,36 +894,62 @@ function extractStructuredKeyValues(
 function normalizeMatchedKvValue(
   kv: ExtractedKeyValue,
   fieldLabel: string,
-  concept: SpecConcept | null
+  concept: SpecConcept | null,
+  ctx?: ProductSpecExtractionContext | null
 ): string {
-  const val = kv.value;
+  const val = kv.value.trim();
+  const helmetCtx = isHelmetContext(ctx, fieldLabel);
   if (concept === "waterproof") {
-    return extractWaterproofFromTexts(val) || val;
+    const extracted = extractWaterproofFromTexts(val);
+    if (extracted) return extracted;
+    if (isProseLikeSpecValue(val)) return "";
+    return /\b(?:water\s*proof|water[- ]?resistant|stormproof|ip[- ]?(?:x|[0-6])[ -]?[5-8]|membrane|seam[- ]?sealed|heat[- ]?welded)\b/i.test(val)
+      ? val
+      : "";
   }
   if (concept === "certification") {
-    return extractCertificationFromTexts(val) || val;
+    return extractCertificationFromTexts(val, { isHelmetContext: helmetCtx });
   }
   if (concept === "warranty") {
-    return extractWarrantyFromTexts(val) || val;
+    return extractWarrantyFromTexts(val);
   }
   if (concept === "material") {
-    if (/\bshell\b/i.test(fieldLabel)) {
-      return extractMaterialFromTexts(val, fieldLabel);
-    }
-    return val;
+    if (!isProseLikeSpecValue(val)) return val;
+    return extractMaterialFromTexts(val, fieldLabel, ctx);
   }
   if (concept === "weight") {
-    const wMatch = val.match(/(\d+(?:\.\d+)?)\s*(kg|kgs|g|gm|gms|grams?)\b/i);
-    if (wMatch) {
-      return `${wMatch[1]} ${wMatch[2].toLowerCase().startsWith("kg") ? "kg" : "g"}`;
-    }
+    const parsedWeight = parseNumericWeightFromText(`${kv.rawKey}: ${val}`) || parseNumericWeightFromText(val);
+    return parsedWeight;
+  }
+  if (concept === "color_temperature") {
+    const kRange = val.match(/\b(\d{4}\s*k(?:\s*(?:-|to|–)\s*\d{4}\s*k)?)\b/i);
+    if (!kRange) return "";
+    const firstNum = parseInt(kRange[1], 10);
+    if (!Number.isFinite(firstNum) || firstNum < 2700 || firstNum > 10000) return "";
+    return !isProseLikeSpecValue(val) ? val : kRange[1].toUpperCase().replace(/\s+/g, " ");
+  }
+  if (concept === "voltage") {
+    const vMatch = val.match(/\b(?:DC\s*)?\d{1,2}(?:\.\d+)?(?:\s*(?:-|to|–)\s*\d{1,2}(?:\.\d+)?)?\s*V(?:DC)?\b/i);
+    if (!vMatch) return "";
+    return !isProseLikeSpecValue(val) ? val.replace(/\.$/, "") : vMatch[0].trim();
+  }
+  if (concept === "wattage") {
+    const wMatch = val.match(/\b\d+(?:\.\d+)?\s*(?:W|watts?)\b/i);
+    if (!wMatch) return "";
+    return !isProseLikeSpecValue(val) ? val.replace(/\.$/, "") : wMatch[0].trim();
+  }
+  if (concept === "lumens") {
+    const lMatch = val.match(/\b(?:\d{1,3}(?:,\d{3})+|\d{3,5})(?:\s*(?:-|to|–)\s*(?:\d{1,3}(?:,\d{3})+|\d{3,5}))?\s*(?:lumens?|lm)\b/i);
+    if (!lMatch) return "";
+    return !isProseLikeSpecValue(val) ? val.replace(/\.$/, "") : lMatch[0].trim();
   }
   if (concept === "front_sprocket_teeth" || concept === "rear_sprocket_teeth") {
     if (isNonTeethSprocketKey(kv.rawKey)) return "";
     const extracted = extractConceptFromTexts(
       concept,
       { primaryText: `${kv.rawKey}: ${val}`, bodyText: "", allText: `${kv.rawKey}: ${val}` },
-      fieldLabel
+      fieldLabel,
+      ctx
     );
     if (extracted) return extracted;
     const bareNum = val.match(/^\s*(\d{1,2})\s*T?\s*$/i);
@@ -819,10 +973,35 @@ function normalizeMatchedKvValue(
     const extracted = extractConceptFromTexts(
       concept,
       { primaryText: `${kv.rawKey}: ${val}`, bodyText: "", allText: `${kv.rawKey}: ${val}` },
-      fieldLabel
+      fieldLabel,
+      ctx
     );
     if (extracted) return extracted;
+    return "";
   }
+  if (concept === "closure_type") {
+    if (!isProseLikeSpecValue(val)) return val.replace(/\.$/, "");
+    return extractClosureFromTexts(val);
+  }
+  if (
+    concept === "pinlock_ready" ||
+    concept === "sun_visor" ||
+    concept === "bluetooth_ready" ||
+    concept === "rain_cover" ||
+    concept === "thermal_liner" ||
+    concept === "db_killer" ||
+    concept === "touchscreen_friendly" ||
+    concept === "visor_wipe"
+  ) {
+    if (!isProseLikeSpecValue(val)) return val;
+    return extractConceptFromTexts(
+      concept,
+      { primaryText: val, bodyText: "", allText: val },
+      fieldLabel,
+      ctx
+    );
+  }
+  if (isProseLikeSpecValue(val)) return "";
   return val;
 }
 
@@ -839,9 +1018,11 @@ function tokenizeSpecName(raw: string): Set<string> {
 function resolveFromStructuredKeyValues(
   kvEntries: ExtractedKeyValue[],
   field: SpecFieldDefinition,
-  concept: SpecConcept | null
+  concept: SpecConcept | null,
+  options?: { strictMatch?: boolean; ctx?: ProductSpecExtractionContext | null }
 ): string {
   if (kvEntries.length === 0) return "";
+  const strictMatch = Boolean(options?.strictMatch);
   const fieldNormKey = normalizeLookupKey(field.key || "");
   const fieldNormLabel = normalizeLookupKey(field.label || "");
   const fieldStrippedLabel = normalizeLookupKey(stripParentheticalUnit(field.label || ""));
@@ -855,6 +1036,10 @@ function resolveFromStructuredKeyValues(
       (concept === "front_sprocket_teeth" || concept === "rear_sprocket_teeth") &&
       isNonTeethSprocketKey(kv.rawKey)
     ) {
+      continue;
+    }
+    // Never let a single generic token like "Color" collide with "Color Temperature"
+    if (concept === "color_temperature" && kv.concept && kv.concept !== "color_temperature") {
       continue;
     }
     let score = 0;
@@ -883,15 +1068,15 @@ function resolveFromStructuredKeyValues(
         conceptAliases.has(strippedKvNorm))
     ) {
       score = 90;
-    } else if (concept && kv.concept === concept) {
+    } else if (!strictMatch && concept && kv.concept === concept) {
       score = 80;
-    } else if (fieldTokens.size > 0) {
+    } else if (!strictMatch && fieldTokens.size > 0) {
       const kvTokens = tokenizeSpecName(stripParentheticalUnit(kv.rawKey));
       let overlap = 0;
       for (const t of kvTokens) {
         if (fieldTokens.has(t)) overlap++;
       }
-      if (overlap >= 2 || (overlap === 1 && kvTokens.size === 1 && fieldTokens.size <= 2)) {
+      if (overlap >= 2) {
         score = 60 + overlap * 5;
       }
     }
@@ -902,7 +1087,7 @@ function resolveFromStructuredKeyValues(
   }
 
   if (!best) return "";
-  return normalizeMatchedKvValue(best.kv, field.label || "", concept);
+  return normalizeMatchedKvValue(best.kv, field.label || "", concept, options?.ctx);
 }
 
 interface PreparedTexts {
@@ -964,70 +1149,161 @@ function extractVolumeInMlFromTexts(texts: PreparedTexts): string {
   return "";
 }
 
-function extractCertificationFromTexts(allText: string): string {
+function extractCertificationFromTexts(
+  allText: string,
+  options?: { isHelmetContext?: boolean }
+): string {
+  const allowHelmetCerts = options?.isHelmetContext !== false;
   const helmetCerts: string[] = [];
-  if (/\bece\s*(?:r[- ]?)?22\.?06\b/i.test(allText)) helmetCerts.push("ECE 22.06");
-  else if (/\bece\s*(?:r[- ]?)?22\.?05(?:\s*\(p\/j\))?/i.test(allText)) {
-    helmetCerts.push(/\bece\s*(?:r[- ]?)?22\.?05\s*\(p\/j\)/i.test(allText) ? "ECE 22.05 (P/J)" : "ECE 22.05");
-  } else if (/\bece\s*r[- ]?22\b/i.test(allText)) {
-    helmetCerts.push("ECE R22");
+
+  if (allowHelmetCerts) {
+    const ece2206 = allText.match(/\bece\s*(?:r[- ]?)?22\.?06\b/i);
+    if (ece2206 && !hasNegationNear(allText, ece2206.index || 0, ece2206[0].length) && !isInsideQuestionOrHypothetical(allText, ece2206.index || 0, ece2206[0].length)) {
+      helmetCerts.push("ECE 22.06");
+    } else {
+      const ece2205 = allText.match(/\bece\s*(?:r[- ]?)?22\.?05(?:\s*\(p\/j\))?/i);
+      if (ece2205 && !hasNegationNear(allText, ece2205.index || 0, ece2205[0].length) && !isInsideQuestionOrHypothetical(allText, ece2205.index || 0, ece2205[0].length)) {
+        helmetCerts.push(/\bece\s*(?:r[- ]?)?22\.?05\s*\(p\/j\)/i.test(ece2205[0]) ? "ECE 22.05 (P/J)" : "ECE 22.05");
+      } else {
+        const ece22 = allText.match(/\bece\s*r[- ]?22\b/i);
+        if (ece22 && !hasNegationNear(allText, ece22.index || 0, ece22[0].length) && !isInsideQuestionOrHypothetical(allText, ece22.index || 0, ece22[0].length)) {
+          helmetCerts.push("ECE R22");
+        }
+      }
+    }
+
+    const dotMatch = allText.match(/\bDOT\b(?!\s*(?:matrix|pattern|print|grid))|\bdot\s*(?:certified|approved|fmvss)\b/i);
+    if (dotMatch && !hasNegationNear(allText, dotMatch.index || 0, dotMatch[0].length) && !isInsideQuestionOrHypothetical(allText, dotMatch.index || 0, dotMatch[0].length)) {
+      helmetCerts.push("DOT");
+    }
+
+    const isiMatch = allText.match(/\b(?:is\s*4151|isi\s*(?:certified|approved|mark))\b|\bISI\b(?!\s*[-–]\s*ISO\b|\s+fittings?\b)/i);
+    if (
+      isiMatch &&
+      !/\bisi\s*[-–]\s*iso\b/i.test(allText.slice(Math.max(0, (isiMatch.index || 0) - 2), (isiMatch.index || 0) + isiMatch[0].length + 6)) &&
+      !hasNegationNear(allText, isiMatch.index || 0, isiMatch[0].length) &&
+      !isInsideQuestionOrHypothetical(allText, isiMatch.index || 0, isiMatch[0].length)
+    ) {
+      helmetCerts.push("ISI");
+    }
+
+    const snellMatch = allText.match(/\bSNELL\s*(?:M\d{4}|certified|approved|homologat\w*|standard)\b/i);
+    if (snellMatch && !hasNegationNear(allText, snellMatch.index || 0, snellMatch[0].length) && !isInsideQuestionOrHypothetical(allText, snellMatch.index || 0, snellMatch[0].length)) {
+      helmetCerts.push(snellMatch[0].replace(/\s*(?:certified|approved|homologat\w*|standard)$/i, "").trim().toUpperCase());
+    }
+
+    const fimMatch = allText.match(/\bFIM\b(?=\s*(?:homologat|certifi|approv|spec|racing))/i);
+    if (fimMatch && !hasNegationNear(allText, fimMatch.index || 0, fimMatch[0].length) && !isInsideQuestionOrHypothetical(allText, fimMatch.index || 0, fimMatch[0].length)) {
+      helmetCerts.push("FIM");
+    }
+
+    if (helmetCerts.length > 0) {
+      return Array.from(new Set(helmetCerts)).join(" & ");
+    }
   }
 
-  if (/\bDOT\b/.test(allText) || /\bdot\s*(?:certified|approved|fmvss)\b/i.test(allText)) {
-    helmetCerts.push("DOT");
-  }
-  if (/\bISI\b/.test(allText) || /\b(?:is\s*4151|isi\s*(?:certified|approved))\b/i.test(allText)) {
-    helmetCerts.push("ISI");
-  }
-  const snellMatch = allText.match(/\bSNELL(?:\s*M\d{4})?\b/i);
-  if (snellMatch) helmetCerts.push(snellMatch[0].toUpperCase());
-  if (/\bFIM\b(?=\s*(?:homologat|certifi|approv|spec|racing))/i.test(allText)) {
-    helmetCerts.push("FIM");
-  }
-  if (helmetCerts.length > 0) {
-    return Array.from(new Set(helmetCerts)).join(" & ");
-  }
+  const isOptionalArmorMention = (idx: number, len: number): boolean => {
+    const before = allText.slice(Math.max(0, idx - 32), idx).toLowerCase();
+    if (/\b(?:optional|compatible\s+with|upgrade\s+to|ready\s+for|pocket\s+for|fits)\s+$/.test(before)) {
+      return true;
+    }
+    return hasNegationNear(allText, idx, len) || isInsideQuestionOrHypothetical(allText, idx, len);
+  };
 
   const armorCerts: string[] = [];
-  if (/\bce\s*(?:approved\s*|certified\s*)?level\s*[-]?\s*2\b|\blevel\s*[-]?\s*2\s*(?:ce\s*)?(?:armor|armour|protector)/i.test(allText)) {
+  const l2Match = allText.match(/\bce\s*(?:approved\s*|certified\s*)?level\s*[-]?\s*2\b|\blevel\s*[-]?\s*2\s*(?:ce\s*)?(?:armor|armour|protector)/i);
+  const l1Match = allText.match(/\bce\s*(?:approved\s*|certified\s*)?level\s*[-]?\s*1\b|\blevel\s*[-]?\s*1\s*(?:ce\s*)?(?:armor|armour|protector)/i);
+  const enBaseMatch = allText.match(/\b(?:ce\s*[- ]?(?:approved|certified)|en\s*13594|en\s*13634|en\s*17092|en\s*1621[- ]?[123])\b/i);
+
+  if (l2Match && !isOptionalArmorMention(l2Match.index || 0, l2Match[0].length)) {
     armorCerts.push("CE Level 2");
-  } else if (/\bce\s*(?:approved\s*|certified\s*)?level\s*[-]?\s*1\b|\blevel\s*[-]?\s*1\s*(?:ce\s*)?(?:armor|armour|protector)/i.test(allText)) {
+  } else if (l1Match && !isOptionalArmorMention(l1Match.index || 0, l1Match[0].length)) {
     armorCerts.push("CE Level 1");
-  } else if (/\b(?:ce\s*[- ]?(?:approved|certified)|en\s*13594|en\s*13634|en\s*17092|en\s*1621[- ]?[123])\b/i.test(allText)) {
+  } else if (enBaseMatch && !isOptionalArmorMention(enBaseMatch.index || 0, enBaseMatch[0].length)) {
     const enMatch = allText.match(/\bEN\s*(13594(?::\d{4}(?:-\d)?)?(?:-KP)?|13634(?::\d{4})?|17092(?:-\d)?|1621-[123](?::\d{4})?)\b/i);
     armorCerts.push(enMatch ? `CE Certified (EN ${enMatch[1].toUpperCase()})` : "CE Certified");
   }
 
-  if (/\bsas[- ]?tec\b/i.test(allText)) armorCerts.push("SAS-TEC");
-  if (/\bknox\s*micro[- ]?lock\b/i.test(allText)) armorCerts.push("Knox Micro-Lock");
-  else if (/\bknox\s*sps\b/i.test(allText)) armorCerts.push("Knox SPS");
-  else if (/\bknox\b/i.test(allText)) armorCerts.push("Knox Armor");
-  if (/\bd3o\b/i.test(allText)) armorCerts.push("D3O");
+  const sasMatch = allText.match(/\bsas[- ]?tec\b/i);
+  if (sasMatch && !isOptionalArmorMention(sasMatch.index || 0, sasMatch[0].length)) armorCerts.push("SAS-TEC");
+
+  const knoxMicroMatch = allText.match(/\bknox\s*micro[- ]?lock\b/i);
+  const knoxSpsMatch = allText.match(/\bknox\s*sps\b/i);
+  const knoxMatch = allText.match(/\bknox\b/i);
+  if (knoxMicroMatch && !isOptionalArmorMention(knoxMicroMatch.index || 0, knoxMicroMatch[0].length)) {
+    armorCerts.push("Knox Micro-Lock");
+  } else if (knoxSpsMatch && !isOptionalArmorMention(knoxSpsMatch.index || 0, knoxSpsMatch[0].length)) {
+    armorCerts.push("Knox SPS");
+  } else if (knoxMatch && !isOptionalArmorMention(knoxMatch.index || 0, knoxMatch[0].length)) {
+    armorCerts.push("Knox Armor");
+  }
+
+  const d3oMatch = allText.match(/\bd3o\b/i);
+  if (d3oMatch && !isOptionalArmorMention(d3oMatch.index || 0, d3oMatch[0].length)) armorCerts.push("D3O");
 
   return Array.from(new Set(armorCerts)).join(" • ");
 }
 
+function getLocalClauseAround(text: string, idx: number, len: number): string {
+  const before = text.slice(Math.max(0, idx - 80), idx);
+  const after = text.slice(idx + len, Math.min(text.length, idx + len + 80));
+  const start = Math.max(before.lastIndexOf("."), before.lastIndexOf("\n"), before.lastIndexOf("!"));
+  const end = after.search(/[.\n!]/);
+  return `${start >= 0 ? before.slice(start + 1) : before}${text.slice(idx, idx + len)}${end >= 0 ? after.slice(0, end) : after}`;
+}
+
 function extractWaterproofFromTexts(allText: string): string {
   const ipMatch = allText.match(/\bip[- ]?(x|[0-6])[ -]?([5-8])\b/i);
-  if (ipMatch) {
+  if (
+    ipMatch &&
+    !hasNegationNear(allText, ipMatch.index || 0, ipMatch[0].length) &&
+    !isInsideQuestionOrHypothetical(allText, ipMatch.index || 0, ipMatch[0].length)
+  ) {
     return `IP${ipMatch[1].toUpperCase()}${ipMatch[2]} Waterproof`;
   }
 
-  if (/\bReissa\b/i.test(allText)) return "100% Waterproof (Reissa Membrane)";
-  if (/\bGore[- ]?Tex\b/i.test(allText)) return "100% Waterproof (Gore-Tex Membrane)";
-  if (/\bDryTek\b/i.test(allText)) return "100% Waterproof (DryTek Membrane)";
-  if (/\bHumax\b/i.test(allText)) return "100% Waterproof (Humax Membrane)";
-  if (/\bHipora\b/i.test(allText)) return "100% Waterproof (Hipora Membrane)";
-  if (/\bDrystar\b/i.test(allText)) return "100% Waterproof (Drystar Membrane)";
+  const membranes: Array<{ pattern: RegExp; label: string }> = [
+    { pattern: /\bReissa\b/i, label: "100% Waterproof (Reissa Membrane)" },
+    { pattern: /\bGore[- ]?Tex\b/i, label: "100% Waterproof (Gore-Tex Membrane)" },
+    { pattern: /\bDryTek\b/i, label: "100% Waterproof (DryTek Membrane)" },
+    { pattern: /\bHumax\b/i, label: "100% Waterproof (Humax Membrane)" },
+    { pattern: /\bHipora\b/i, label: "100% Waterproof (Hipora Membrane)" },
+    { pattern: /\bDrystar\b/i, label: "100% Waterproof (Drystar Membrane)" },
+  ];
+  for (const mem of membranes) {
+    const mm = allText.match(mem.pattern);
+    if (
+      mm &&
+      !hasNegationNear(allText, mm.index || 0, mm[0].length) &&
+      !isInsideQuestionOrHypothetical(allText, mm.index || 0, mm[0].length)
+    ) {
+      return mem.label;
+    }
+  }
 
-  if (/\b100%\s*water\s*proof\b/i.test(allText)) {
-    if (/heat[- ]?welded/i.test(allText)) return "100% Waterproof (Heat-Welded Seams)";
-    if (/seam[- ]?sealed/i.test(allText)) return "100% Waterproof (Seam-Sealed)";
+  const hundredRe = /\b100%\s*water\s*proof\b/gi;
+  let hm: RegExpExecArray | null;
+  while ((hm = hundredRe.exec(allText)) !== null) {
+    if (isInsideQuestionOrHypothetical(allText, hm.index, hm[0].length)) continue;
+    if (hasNegationNear(allText, hm.index, hm[0].length)) {
+      return "Not Waterproof";
+    }
+    const local = getLocalClauseAround(allText, hm.index, hm[0].length);
+    if (/heat[- ]?welded/i.test(local) || /heat[- ]?welded\s+seams/i.test(allText)) {
+      return "100% Waterproof (Heat-Welded Seams)";
+    }
+    if (/seam[- ]?sealed/i.test(local) || /seam[- ]?sealed/i.test(allText)) {
+      return "100% Waterproof (Seam-Sealed)";
+    }
     return "100% Waterproof";
   }
 
   const rainLinerMatch = allText.match(/\b(?:external\s+|detachable\s+|standalone\s+)?(?:waterproof\s+)?rain\s*liner\b/i);
-  if (rainLinerMatch && !hasNegationNear(allText, rainLinerMatch.index || 0, rainLinerMatch[0].length)) {
+  if (
+    rainLinerMatch &&
+    !hasNegationNear(allText, rainLinerMatch.index || 0, rainLinerMatch[0].length) &&
+    !isInsideQuestionOrHypothetical(allText, rainLinerMatch.index || 0, rainLinerMatch[0].length)
+  ) {
     return "Rain Liner Included";
   }
 
@@ -1039,31 +1315,42 @@ function extractWaterproofFromTexts(allText: string): string {
   while ((wm = wpRe.exec(allText)) !== null) {
     if (isInsideQuestionOrHypothetical(allText, wm.index, wm[0].length)) continue;
 
-    // Ignore waterproof when it only refers to a small pocket, zipper, or separate socks
-    const afterWord = allText.slice(wm.index + wm[0].length, wm.index + wm[0].length + 24).toLowerCase();
-    if (/^\s*(?:socks?|pockets?|zippers?|tech\s+for\s+protected|dry\s+bags?)\b/.test(afterWord)) continue;
+    // Ignore waterproof when it only refers to a small pocket, zipper, tech pocket, or separate socks
+    const afterWord = allText.slice(wm.index + wm[0].length, wm.index + wm[0].length + 28).toLowerCase();
+    if (/^\s*(?:socks?|pockets?|zippers?|tech\s+pockets?|tech\s+for\s+protected|dry\s+bags?|riding\s+gear)\b/.test(afterWord)) continue;
     const beforeSlice = allText.slice(Math.max(0, wm.index - 45), wm.index).toLowerCase();
-    if (/\b(?:cargo\s+pocket|pocket\s*:\s*[^.\n]{0,30}|pocket\s+uses|internal\s+waterproof)\b/.test(beforeSlice)) continue;
+    if (/\b(?:cargo\s+pocket|napoleon\s+pocket|drycore|pocket\s*:\s*[^.\n]{0,30}|pocket\s+uses|internal\s+waterproof)\b/.test(beforeSlice)) continue;
 
     if (!hasNegationNear(allText, wm.index, wm[0].length)) {
-      if (/heat[- ]?welded/i.test(allText)) return "100% Waterproof (Heat-Welded Seams)";
-      if (/seam[- ]?sealed/i.test(allText)) return "100% Waterproof (Seam-Sealed)";
+      const local = getLocalClauseAround(allText, wm.index, wm[0].length);
+      if (/heat[- ]?welded/i.test(local)) return "100% Waterproof (Heat-Welded Seams)";
+      if (/seam[- ]?sealed/i.test(local)) return "100% Waterproof (Seam-Sealed)";
       return "Waterproof";
     }
     return "Not Waterproof";
   }
 
   const wrMatch = allText.match(/\bwater[- ]?(?:resistant|repellent)\b/i);
-  if (wrMatch && !hasNegationNear(allText, wrMatch.index || 0, wrMatch[0].length)) {
+  if (
+    wrMatch &&
+    !hasNegationNear(allText, wrMatch.index || 0, wrMatch[0].length) &&
+    !isInsideQuestionOrHypothetical(allText, wrMatch.index || 0, wrMatch[0].length)
+  ) {
     return "Water-Resistant";
   }
 
   return "";
 }
 
-function extractMaterialFromTexts(allText: string, fieldLabel?: string): string {
-  const isShellMaterialField = Boolean(fieldLabel && /\bshell\b/i.test(fieldLabel));
-  const candidates: Array<{ pattern: RegExp; label: string; group?: string; shellMaterial?: boolean }> = [
+function extractMaterialFromTexts(
+  allText: string,
+  fieldLabel?: string,
+  ctx?: ProductSpecExtractionContext | null
+): string {
+  const isHelmetShellField =
+    Boolean(fieldLabel && /\bshell\b/i.test(fieldLabel)) &&
+    !isNonHelmetShellCategory(ctx, fieldLabel);
+  const candidates: Array<{ pattern: RegExp; label: string; group?: string; shellMaterial?: boolean; guard?: (text: string, idx: number, matchLen: number) => boolean }> = [
     // Composites / Helmets
     { pattern: /\b(?:100%\s*)?carbon\s*fib(?:er|re)\b/i, label: "Carbon Fiber", group: "carbon", shellMaterial: true },
     { pattern: /\btri[- ]?composite(?:\s*fiber\s*glass|\s*fibreglass|\s*fiberglass)?\b/i, label: "Tri-Composite Fiberglass", group: "fiberglass", shellMaterial: true },
@@ -1073,7 +1360,25 @@ function extractMaterialFromTexts(allText: string, fieldLabel?: string): string 
     { pattern: /\bhirp\b/i, label: "HIRP Polycarbonate", group: "poly", shellMaterial: true },
     { pattern: /\bpolycarbonate\b/i, label: "Polycarbonate", group: "poly", shellMaterial: true },
     { pattern: /\beirt\b|\bthermoplastic\b(?!\s*rubber\b)/i, label: "High-Impact Thermoplastic", shellMaterial: true },
-    { pattern: /\bhigh[- ]?impact\s*abs\b|\babs\s+shell\b|\babs\b/i, label: "High-Impact ABS", shellMaterial: true },
+    {
+      pattern: /\bhigh[- ]?impact\s*abs\b|\binjected\s*abs\b|\babs\s+(?:plastic\s+)?shell\b|\babs\s+(?:thermoplastic|composite|polymer|outer\s+shell)\b|\babs\b/i,
+      label: "High-Impact ABS",
+      shellMaterial: true,
+      guard: (text, idx, matchLen) => {
+        const matched = text.slice(idx, idx + matchLen).toLowerCase();
+        if (matched !== "abs") return true;
+        const before = text.slice(Math.max(0, idx - 28), idx).toLowerCase();
+        const after = text.slice(idx + matchLen, Math.min(text.length, idx + matchLen + 28)).toLowerCase();
+        // Exclude motorcycle braking ABS and small ABS hardware/buckles/hooks/palm sliders
+        if (/\b(?:dual[- ]?channel|single[- ]?channel|brake|braking|zx-?\d+\w*|rtr|z\d+|duke|dominar|pulsar|apache|\d{3})\s+$/.test(before)) {
+          return false;
+        }
+        if (/^\s*(?:base|model|version|variant|brake|braking|equipped|plastic\s+hooks?|hooks?|buckles?|protectors?|palm|sliders?|buttons?)\b/.test(after)) {
+          return false;
+        }
+        return isHelmetShellField;
+      },
+    },
     // Technical Fabrics / Luggage
     { pattern: /\b1680d\s*(?:ballistic\s*)?nylon\b/i, label: "1680D Ballistic Nylon", group: "1680d" },
     { pattern: /\b1680d\s*fabric\b/i, label: "1680D Heavy-Duty Fabric", group: "1680d" },
@@ -1092,7 +1397,25 @@ function extractMaterialFromTexts(allText: string, fieldLabel?: string): string 
     { pattern: /\b3d\s*air\s*mesh\b/i, label: "3D Air Mesh", group: "mesh" },
     { pattern: /\bnylon\s*mesh\b/i, label: "Nylon Mesh", group: "mesh" },
     { pattern: /\bperforated\s*mesh\b|\bair\s*mesh\b/i, label: "Breathable Air Mesh", group: "mesh" },
-    { pattern: /\bmesh\b/i, label: "Breathable Mesh", group: "mesh" },
+    {
+      pattern: /\bmesh\b/i,
+      label: "Breathable Mesh",
+      group: "mesh",
+      guard: (text, idx, matchLen) => {
+        const before = text.slice(Math.max(0, idx - 32), idx).toLowerCase();
+        const after = text.slice(idx + matchLen, Math.min(text.length, idx + matchLen + 24)).toLowerCase();
+        if (/\b(?:braided|inner|internal|under[- ]?flap|outside|back|side|cardo|sena|intercom)\s+$/.test(before)) {
+          return false;
+        }
+        if (/\bback\s*panel\s*[:\-]?\s*(?:3d\s+)?(?:micro\s+)?$/.test(before)) {
+          return false;
+        }
+        if (/^\s*(?:pockets?|dividers?|sleeves?|intercom|network|back\s*panel|lining|liner|pouch|organi[sz]er|compartment|insert)s?\b/.test(after)) {
+          return false;
+        }
+        return true;
+      },
+    },
     { pattern: /\bpolyester\b/i, label: "Polyester Textile", group: "polyester" },
     { pattern: /\bpolyamide(?:[- ]elastane)?\b/i, label: "Polyamide-Elastane Blend", group: "polyamide" },
     { pattern: /\b(?:elastane|spandex)\b/i, label: "Stretch Elastane / Spandex", group: "polyamide" },
@@ -1123,13 +1446,19 @@ function extractMaterialFromTexts(allText: string, fieldLabel?: string): string 
   const usedGroups = new Set<string>();
 
   for (const item of candidates) {
-    if (isShellMaterialField && !item.shellMaterial) continue;
-    const match = allText.match(item.pattern);
-    if (!match) continue;
-    if (hasNegationNear(allText, match.index || 0, match[0].length)) continue;
-    if (item.group && usedGroups.has(item.group)) continue;
-    if (item.group) usedGroups.add(item.group);
-    found.push(item.label);
+    if (isHelmetShellField && !item.shellMaterial) continue;
+    const flags = item.pattern.flags.includes("g") ? item.pattern.flags : `${item.pattern.flags}g`;
+    const re = new RegExp(item.pattern.source, flags);
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(allText)) !== null) {
+      if (hasNegationNear(allText, match.index, match[0].length)) continue;
+      if (isInsideQuestionOrHypothetical(allText, match.index, match[0].length)) continue;
+      if (item.guard && !item.guard(allText, match.index, match[0].length)) continue;
+      if (item.group && usedGroups.has(item.group)) break;
+      if (item.group) usedGroups.add(item.group);
+      found.push(item.label);
+      break;
+    }
     if (found.length >= 2) break;
   }
 
@@ -1137,15 +1466,23 @@ function extractMaterialFromTexts(allText: string, fieldLabel?: string): string 
 }
 
 function extractClosureFromTexts(allText: string): string {
-  if (/\bdouble\s*d[- ]?ring\b/i.test(allText)) return "Double D-Ring";
-  if (/\bmicrometric\b/i.test(allText)) return "Micrometric Quick-Release Buckle";
-  if (/\bboa\b(?=\s*(?:dial|lacing|fit|closure|system))/i.test(allText)) return "BOA Quick Dial System";
-  if (/\bratchet\s*buckle/i.test(allText)) return "Micro-Metric Ratchet Buckles";
-  if (/\broll[- ]?top(?:\s*(?:clos|seal|fold|system))?/i.test(allText)) return "Roll-Top Closure";
-  if (/\bquick[- ]?release\s*(?:buckle|clasp|strap)/i.test(allText)) return "Quick-Release Buckle";
-  if (/\bykk\b(?:\s*(?:heavy[- ]?duty|waterproof))?\s*zip/i.test(allText)) return "YKK Zippers";
-  if (/\bvelcro\b/i.test(allText)) {
-    return /\bzip(?:per)?\b/i.test(allText) ? "Zipper & Velcro" : "Velcro Closure";
+  const validMatch = (pattern: RegExp): boolean => {
+    const m = allText.match(pattern);
+    if (!m) return false;
+    return (
+      !hasNegationNear(allText, m.index || 0, m[0].length) &&
+      !isInsideQuestionOrHypothetical(allText, m.index || 0, m[0].length)
+    );
+  };
+  if (validMatch(/\bdouble\s*d[- ]?ring\b/i)) return "Double D-Ring";
+  if (validMatch(/\bmicrometric\b/i)) return "Micrometric Quick-Release Buckle";
+  if (validMatch(/\bboa\b(?=\s*(?:dial|lacing|fit|closure|system))/i)) return "BOA Quick Dial System";
+  if (validMatch(/\bratchet\s*buckle/i)) return "Micro-Metric Ratchet Buckles";
+  if (validMatch(/\broll[- ]?top(?:\s*(?:clos|seal|fold|system))?/i)) return "Roll-Top Closure";
+  if (validMatch(/\bquick[- ]?release\s*(?:buckle|clasp|strap)/i)) return "Quick-Release Buckle";
+  if (validMatch(/\bykk\b(?:\s*(?:heavy[- ]?duty|waterproof))?\s*zip/i)) return "YKK Zippers";
+  if (validMatch(/\bvelcro\s*(?:closure|strap|straps|cuff|flap|fasten\w*|wrist|system)\b/i)) {
+    return validMatch(/\bzip(?:per)?\b/i) ? "Zipper & Velcro" : "Velcro Closure";
   }
   return "";
 }
@@ -1153,7 +1490,8 @@ function extractClosureFromTexts(allText: string): string {
 function extractConceptFromTexts(
   concept: SpecConcept,
   texts: PreparedTexts,
-  fieldLabel?: string
+  fieldLabel?: string,
+  ctx?: ProductSpecExtractionContext | null
 ): string {
   const { allText } = texts;
   if (!allText) return "";
@@ -1164,11 +1502,13 @@ function extractConceptFromTexts(
     case "weight_in_ml":
       return extractVolumeInMlFromTexts(texts);
     case "certification":
-      return extractCertificationFromTexts(allText);
+      return extractCertificationFromTexts(allText, {
+        isHelmetContext: isHelmetContext(ctx, fieldLabel),
+      });
     case "waterproof":
       return extractWaterproofFromTexts(allText);
     case "material":
-      return extractMaterialFromTexts(allText, fieldLabel);
+      return extractMaterialFromTexts(allText, fieldLabel, ctx);
     case "closure_type":
       return extractClosureFromTexts(allText);
 
@@ -1261,7 +1601,7 @@ function extractConceptFromTexts(
         return "TPU Hard Molded Knuckles";
       }
       if (/\bknox\s*sps\b/i.test(allText)) return "Knox SPS Scaphoid Sliders & Knuckle Armor";
-      if (/\btpr(?:\s+\w+){0,2}\s+knuckle|\bviscoelastic\b|\bd3o\b.{0,25}\b(?:knuckle|palm)/i.test(allText)) {
+      if (/\btpr(?:\s+\w+){0,2}\s+knuckle|\b(?:viscoelastic|d3o)\b.{0,25}\bknuckle|\bknuckle\b.{0,25}\b(?:viscoelastic|d3o)\b/i.test(allText)) {
         return "TPR / Viscoelastic Knuckle Protection";
       }
       if (/\b(?:rigid|reinforced|moulded|molded)\s+(?:knuckle|knuckles)\b/i.test(allText)) {
@@ -1334,7 +1674,7 @@ function extractConceptFromTexts(
 
     case "external_pockets": {
       const m =
-        allText.match(/\b(\d+)\s*(?:external|outer|front|cargo|waterproof)?\s*pockets?\b/i) ||
+        allText.match(/\b(\d+)\s*(?:external|outer|front|cargo)\s*(?:waterproof\s*)?pockets?\b/i) ||
         allText.match(/\bexternal\s*pockets?\s*[:\-]?\s*(\d+)\b/i);
       if (m) return m[1];
       if (/\bexternal\s*pockets?\b/i.test(allText)) return "Multiple External Pockets";
@@ -1383,12 +1723,12 @@ function extractConceptFromTexts(
     }
 
     case "motorcycle_model": {
-      if (/\buniversal\b/i.test(texts.primaryText) && !/\bfor\s+(?:royal enfield|ktm|bmw|himalayan|triumph|honda|yamaha|bajaj)\b/i.test(texts.primaryText)) {
+      const titleLine = texts.primaryText.split("\n")[0] || "";
+      if (/\buniversal\b/i.test(titleLine) && !/\bfor\s+(?:royal enfield|ktm|bmw|himalayan|triumph|honda|yamaha|bajaj)\b/i.test(titleLine)) {
         return "Universal Motorcycle Fit";
       }
       const bikeBrandModelRe =
         /\b(?:meteor|classic|hunter|himalayan|interceptor|continental|scram|guerrilla|bullet|thunderbird|duke|adventure|rc\s*\d+|dominar|pulsar|avenger|platina|ct\s*\d+|discover|apache|ronin|rr\s*310|rtr|speed\s*400|scrambler|triumph|ktm|royal\s*enfield|yamaha|r15|mt[- ]?15|fz\w*|fazer|aerox|honda|cb\d*|cbr\s*\d*|hornet|unicorn|shine|sp\s*125|h'ness|highness|xpulse|karizma|xtreme|glamour|splendor|ninja|versys|v-strom|gixxer|gs\s*\d+|africa\s*twin|tenere|kawasaki|suzuki|bmw|bajaj|tvs|hero|jawa|yezdi|benelli|imperiale|tnt\s*\d*|leoncino|trk|ducati|harley|aprilia|husqvarna|vitpilen|svartpilen|mahindra|mojo)\b/i;
-      const titleLine = texts.primaryText.split("\n")[0] || "";
       const bikeForDelimited = titleLine.match(
         /\bfor\s+([A-Z0-9][A-Za-z0-9\s,&/+.-]{3,70}?)(?:\s*[-–|]\s*(?:\d{1,2}\s*T|\d{2,3}\s*L|chain|front|rear|kit|sprocket|brass|o[- ]?ring|x[- ]?ring|heavy\s*duty|noise[- ]?free)|\s*\()/i
       );
@@ -1413,20 +1753,29 @@ function extractConceptFromTexts(
         /\b(?:compatible\s+with|designed\s+for|suitable\s+for|fits(?:\s+for)?)\s*[:\-]?\s*([A-Z0-9][A-Za-z0-9\s,&/+.()-]{2,80}?)(?=[.\n;]|$)/i
       );
       if (descFitMatch && bikeBrandModelRe.test(descFitMatch[1])) {
-        const cleaned = descFitMatch[1].replace(/\s+/g, " ").trim();
-        if (!isJunkSpecValue(cleaned)) return cleaned;
+        const cleaned = descFitMatch[1]
+          .replace(/^(?:the\s+engine\s+of\s+(?:the\s+)?|all\s+models\s+of\s+|all\s+|most\s+of\s+(?:the\s+)?)/i, "")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (
+          cleaned &&
+          !isJunkSpecValue(cleaned) &&
+          !/\b(?:riders?|tall\s+wind\s*screen|adventure\s+motorcycles?)\b/i.test(cleaned)
+        ) {
+          return cleaned;
+        }
       }
       return "";
     }
 
     case "front_sprocket_teeth": {
       const m =
-        allText.match(/\bfront\s+(?:engine\s+)?sprocket\s*(?:\(\s*z\s*\)|teeth|size|tooth)?\s*[:\-–=]\s*(\d{1,2})\s*(?:T\b|teeth\b|tooth\b)?/i) ||
+        allText.match(/\bfront\s+(?:engine\s+)?sprocket\s*(?:\(\s*z\s*\)|teeth|size|tooth)?\s*[:\-–=]\s*(\d{1,2})\s*(?:T\b|teeth\b|tooth\b)?(?!\s*(?:psi|bar|mm|cm|kg|g|nm|hp|bhp|rpm|km)\b)/i) ||
         allText.match(/\bfront\s+(?:engine\s+)?sprocket(?:\s+teeth|\s+size|\s+tooth)?\s+(\d{1,2})\s*(?:T\b|teeth\b|tooth\b)/i) ||
         allText.match(/\b(\d{1,2})\s*(?:T|teeth)\s*(?:front|engine)\s*sprocket\b/i) ||
         allText.match(/\bsprocket\s*teeth\s*[:\-–=]?\s*front\s*[:\-–=]?\s*(\d{1,2})\s*(?:T\b|teeth\b)?/i) ||
         allText.match(/\b(\d{1,2})\s*T?\s*(?:front)\s*[/|,&]\s*\d{1,2}\s*T?\s*(?:rear)\b/i) ||
-        allText.match(/\bfront\s*[:\-–=]\s*(\d{1,2})(?:\s*(?:T\b|teeth\b)|\s*[,/|])/i) ||
+        allText.match(/\bfront\s*[:\-–=]\s*(\d{1,2})(?:\s*(?:T\b|teeth\b)|\s*[,/|])(?!\s*(?:psi|bar|mm|cm|kg|g|nm|hp|bhp|rpm|km)\b)/i) ||
         allText.match(/\bfront\s+sprocket\b[^.\n]{0,35}?[-–]\s*(\d{1,2})\s*(?:teeth\b|T\b)/i);
       if (m) {
         const num = Number(m[1]);
@@ -1437,13 +1786,13 @@ function extractConceptFromTexts(
 
     case "rear_sprocket_teeth": {
       const m =
-        allText.match(/\brear\s+(?:wheel\s+)?sprocket\s*(?:\(\s*z\s*\)|teeth|size|tooth)?\s*[:\-–=]\s*(\d{2})\s*(?:T\b|teeth\b|tooth\b)?/i) ||
+        allText.match(/\brear\s+(?:wheel\s+)?sprocket\s*(?:\(\s*z\s*\)|teeth|size|tooth)?\s*[:\-–=]\s*(\d{2})\s*(?:T\b|teeth\b|tooth\b)?(?!\s*(?:psi|bar|mm|cm|kg|g|nm|hp|bhp|rpm|km)\b)/i) ||
         allText.match(/\brear\s+(?:wheel\s+)?sprocket(?:\s+teeth|\s+size|\s+tooth)?\s+(\d{2})\s*(?:T\b|teeth\b|tooth\b)/i) ||
         allText.match(/\b(\d{2})\s*(?:T|teeth)\s*(?:rear|wheel)\s*sprocket\b/i) ||
         allText.match(/\bsprocket\s*teeth\s*[:\-–=]?[^.\n]{0,30}?\brear\s*[:\-–=\s]\s*(\d{2})\s*(?:T\b|teeth\b)?/i) ||
         allText.match(/\b\d{1,2}\s*T?\s*(?:front)\s*[/|,&]\s*(\d{2})\s*T?\s*(?:rear)\b/i) ||
         allText.match(/\brear\s*[:\-–=\s]\s*(\d{2})\s*(?:T\b|teeth\b)/i) ||
-        allText.match(/\brear\s*[:\-–=]\s*(\d{2})\b/i) ||
+        allText.match(/\brear\s*[:\-–=]\s*(\d{2})\b(?!\s*(?:psi|bar|mm|cm|kg|g|nm|hp|bhp|rpm|km)\b)/i) ||
         allText.match(/\brear\s+sprocket\b[^.\n]{0,35}?[-–]\s*(\d{2})\s*(?:teeth\b|T\b)/i);
       if (m) {
         const num = Number(m[1]);
@@ -1509,28 +1858,31 @@ function extractConceptFromTexts(
     }
 
     case "color_temperature": {
-      const m = allText.match(/\b(\d{4}\s*k)\b/i);
-      return m ? m[1].toUpperCase().replace(/\s+/g, "") : "";
+      const m = allText.match(/\b(\d{4}\s*k(?:\s*(?:-|to|–)\s*\d{4}\s*k)?)\b/i);
+      if (!m) return "";
+      const kelvin = parseInt(m[1], 10);
+      if (!Number.isFinite(kelvin) || kelvin < 2700 || kelvin > 10000) return "";
+      return m[1].toUpperCase().replace(/\s+/g, "");
     }
 
     case "pad_compound": {
-      if (/\bsintered\b/i.test(allText)) return "Sintered Metal";
-      if (/\bceramic\b/i.test(allText)) return "Ceramic";
-      if (/\bsemi[- ]?metallic\b/i.test(allText)) return "Semi-Metallic";
-      if (/\borganic\b/i.test(allText)) return "Organic";
+      const matchPad = (re: RegExp) => {
+        const m = allText.match(re);
+        return Boolean(
+          m &&
+            !hasNegationNear(allText, m.index || 0, m[0].length) &&
+            !isInsideQuestionOrHypothetical(allText, m.index || 0, m[0].length)
+        );
+      };
+      if (matchPad(/\bsintered\b/i)) return "Sintered Metal";
+      if (matchPad(/\bceramic\b/i)) return "Ceramic";
+      if (matchPad(/\bsemi[- ]?metallic\b/i)) return "Semi-Metallic";
+      if (matchPad(/\borganic\b(?!\s+(?:cotton|material|fabric|cleaner|soap))/i)) return "Organic";
       return "";
     }
 
     case "weight": {
-      const m =
-        allText.match(/\b(?:weighs?|weight)\s*(?:around|approx\.?|approximately|about|is|:|-|~)?\s*(?:~|approx\.?\s*)?(\d+(?:\.\d+)?)\s*(kg|kgs|g|gm|gms|grams?)\b/i) ||
-        allText.match(/\b(\d{3,4})\s*(?:±\s*\d+\s*)?(g|gm|gms|grams?)\b(?=.{0,25}\b(?:helmet|shell|weight|lightweight)\b)/i);
-      if (m) {
-        const rawUnit = m[2].toLowerCase();
-        const unit = rawUnit.startsWith("kg") ? "kg" : "g";
-        return `${m[1]} ${unit}`;
-      }
-      return "";
+      return parseNumericWeightFromText(allText);
     }
 
     case "warranty":
@@ -1542,7 +1894,14 @@ function extractConceptFromTexts(
 }
 
 function extractWarrantyFromTexts(allText: string): string {
-  if (/\bno\s+warranty\b|\bwithout\s+warranty\b/i.test(allText)) return "No Warranty";
+  const noWarrantyMatch = allText.match(/\b(?:no|without)\s+warranty\b/i);
+  if (noWarrantyMatch) {
+    const after = allText.slice((noWarrantyMatch.index || 0) + noWarrantyMatch[0].length, (noWarrantyMatch.index || 0) + noWarrantyMatch[0].length + 40).toLowerCase();
+    const isNarrowExclusion = /^\s+(?:on|for|against)\s+(?:wear|tear|crash|accidental|impact|visor|accessories|consumables|water|cosmetic|misuse|physical)/.test(after);
+    if (!isNarrowExclusion && !isInsideQuestionOrHypothetical(allText, noWarrantyMatch.index || 0, noWarrantyMatch[0].length)) {
+      return "No Warranty";
+    }
+  }
   const m =
     allText.match(
       /\b(\d+(?:\s*(?:-|to|–)\s*\d+)?)\s*[\s-]+(years?|months?)[\s-]+(?:manufacturer\s*|official\s*|brand\s*|replacement\s*)?warranty\b|\blifetime\s*warranty\b/i
@@ -1567,6 +1926,91 @@ function extractWarrantyFromTexts(allText: string): string {
     return `${cleanNum} ${unitLabel} Manufacturer Warranty`;
   }
   return "";
+}
+
+function escapeRegexLiteral(input: string): string {
+  return input.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function matchPresetChipsInTexts(field: SpecFieldDefinition, texts: PreparedTexts): string {
+  const presets = Array.isArray(field.presets) ? field.presets : [];
+  if (presets.length === 0 || !texts.allText) return "";
+
+  const text = texts.allText;
+  const matched: string[] = [];
+  const seen = new Set<string>();
+
+  for (const rawPreset of presets) {
+    const preset = String(rawPreset || "").trim();
+    if (!preset || isJunkSpecValue(preset)) continue;
+    if (preset.length < 3) continue;
+
+    // Build candidate literal phrases: full preset, text before "(...)", and slash-separated parts >= 3 chars
+    const candidates: string[] = [preset];
+    const baseWithoutParen = preset.replace(/\s*\([^)]*\)\s*/g, " ").replace(/\s+/g, " ").trim();
+    if (baseWithoutParen.length >= 3 && baseWithoutParen.toLowerCase() !== preset.toLowerCase()) {
+      candidates.push(baseWithoutParen);
+    }
+    if (baseWithoutParen.includes("/")) {
+      for (const part of baseWithoutParen.split("/")) {
+        const cleanPart = part.trim();
+        if (cleanPart.length >= 3) candidates.push(cleanPart);
+      }
+    }
+
+    let isHit = false;
+    for (const candidate of candidates) {
+      // Avoid matching generic yes/no/standard tokens or bare "no warranty" exclusions
+      if (/^(?:yes|no|none|other|standard|default)$/i.test(candidate)) continue;
+      if (/^no\s+warranty$/i.test(candidate)) {
+        const nw = text.match(/\bno\s+warranty\b/i);
+        if (nw) {
+          const after = text.slice((nw.index || 0) + nw[0].length, (nw.index || 0) + nw[0].length + 40).toLowerCase();
+          if (
+            !/^\s+(?:on|for|against)\s+(?:wear|tear|crash|accidental|impact|visor|accessories|consumables|water|cosmetic|misuse|physical)/.test(after) &&
+            !isInsideQuestionOrHypothetical(text, nw.index || 0, nw[0].length)
+          ) {
+            isHit = true;
+            break;
+          }
+        }
+        continue;
+      }
+
+      const pattern = new RegExp(`\\b${escapeRegexLiteral(candidate)}\\b`, "gi");
+      let m: RegExpExecArray | null;
+      while ((m = pattern.exec(text)) !== null) {
+        if (candidate.toUpperCase() === "DOT") {
+          const afterDot = text.slice(m.index + m[0].length, m.index + m[0].length + 14);
+          if (m[0] !== "DOT" || /^\s*(?:matrix|pattern|print|grid)\b/i.test(afterDot)) continue;
+        }
+        if (candidate.toUpperCase() === "ISI") {
+          const around = text.slice(Math.max(0, m.index - 2), m.index + m[0].length + 6);
+          if (/\bisi\s*[-–]\s*iso\b/i.test(around)) continue;
+        }
+        if (candidate.toUpperCase() === "SNELL" && !/\bsnell\s*(?:m\d{4}|certified|approved|homologat\w*|standard)\b/i.test(text.slice(m.index, m.index + 24))) {
+          continue;
+        }
+        if (hasNegationNear(text, m.index, m[0].length)) continue;
+        if (isInsideQuestionOrHypothetical(text, m.index, m[0].length)) continue;
+        isHit = true;
+        break;
+      }
+      if (isHit) break;
+    }
+
+    if (isHit) {
+      const key = preset.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        matched.push(preset);
+      }
+    }
+  }
+
+  if (matched.length === 0) return "";
+  if (field.multiSelect) return matched.join(" & ");
+  return matched.sort((a, b) => b.length - a.length)[0];
 }
 
 function buildAttributeLookup(
@@ -1607,14 +2051,20 @@ const FALLBACK_SKIP_KV_KEYS = new Set([
 
 /**
  * Generates ordered PDP technical specifications strictly from a Category Specifications & Attributes Template.
- * Never auto-generates unconfigured attribute keys when a template is configured, and never scrapes arbitrary prose.
- * When no template is configured for a category, falls back to clean structured Key-Value tables/bullets if present.
+ *
+ * - Default (`extractionMode: "strict"`): Customer-facing PDP mode. Uses ONLY explicit
+ *   `customSpecs`, `product.attributes`, structured Product schema fields, and exact-key
+ *   2-column HTML specification tables with strict value validation. Zero prose scraping.
+ * - Admin suggestion mode (`extractionMode: "suggest"`): Used by Admin ProductSpecsTab chips
+ *   to suggest values from name, shortDescription, description bullets, and KV lines for human review.
  */
 export function buildSpecificationsFromTemplate(
   templateFields: SpecFieldDefinition[] | undefined | null,
   attributes?: Record<string, string> | Map<string, string> | null,
   productContext?: ProductSpecExtractionContext | null
 ): ProductSpecificationItem[] {
+  const extractionMode: SpecExtractionMode = productContext?.extractionMode === "suggest" ? "suggest" : "strict";
+  const isStrictMode = extractionMode === "strict";
   const customSpecsList = Array.isArray(productContext?.customSpecs) ? productContext.customSpecs : [];
   const hasTemplate = Array.isArray(templateFields) && templateFields.length > 0;
 
@@ -1622,8 +2072,10 @@ export function buildSpecificationsFromTemplate(
   const templateKeys = new Set(
     (hasTemplate ? templateFields : []).map((f) => normalizeLookupKey(f.key || "")).filter(Boolean)
   );
-  const preparedTexts = productContext ? prepareTexts(productContext) : null;
-  const structuredKVs = extractStructuredKeyValues(productContext, hasTemplate ? templateFields : null);
+  const preparedTexts = !isStrictMode && productContext ? prepareTexts(productContext) : null;
+  const structuredKVs = extractStructuredKeyValues(productContext, hasTemplate ? templateFields : null, {
+    tablesOnly: isStrictMode,
+  });
 
   if (!hasTemplate && customSpecsList.length === 0 && structuredKVs.length === 0) {
     return [];
@@ -1668,7 +2120,7 @@ export function buildSpecificationsFromTemplate(
       if (seenKeys.has(kv.normKey) || seenLabels.has(kv.rawKey.toLowerCase())) continue;
       if (kv.concept && seenConcepts.has(kv.concept)) continue;
 
-      const value = normalizeMatchedKvValue(kv, kv.rawKey, kv.concept);
+      const value = normalizeMatchedKvValue(kv, kv.rawKey, kv.concept, productContext);
       if (!value || isJunkSpecValue(value)) continue;
 
       seenKeys.add(kv.normKey);
@@ -1730,14 +2182,16 @@ export function buildSpecificationsFromTemplate(
       Array.isArray(field.presets) &&
       field.presets.some((p) => /\bgrams?\b/i.test(p));
 
+    const kvOptions = { strictMatch: isStrictMode, ctx: productContext };
+
     if (preferExtractedWeight) {
       // For categories whose Weight presets are in grams (e.g. Helmets), prefer explicit
-      // spec-table / description weight (e.g. "1600 g") before generic shipping weight ("1.6 kg").
+      // spec-table weight (and description weight in suggest mode only) before shipping weight.
       if (!resolvedValue && structuredKVs.length > 0) {
-        resolvedValue = resolveFromStructuredKeyValues(structuredKVs, field, concept);
+        resolvedValue = resolveFromStructuredKeyValues(structuredKVs, field, concept, kvOptions);
       }
-      if (!resolvedValue && preparedTexts && concept) {
-        resolvedValue = extractConceptFromTexts(concept, preparedTexts, label);
+      if (!resolvedValue && !isStrictMode && preparedTexts && concept) {
+        resolvedValue = extractConceptFromTexts(concept, preparedTexts, label, productContext);
       }
       if (!resolvedValue && productContext && concept) {
         resolvedValue = resolveStructuredField(concept, productContext);
@@ -1748,14 +2202,19 @@ export function buildSpecificationsFromTemplate(
         resolvedValue = resolveStructuredField(concept, productContext);
       }
 
-      // Tier 2.5: Explicit Key-Value rows extracted from HTML tables or bold-colon specs
+      // Tier 2.5: Clean 2-column HTML spec tables (strict mode) or tables + bold/plain KV lines (suggest mode)
       if (!resolvedValue && structuredKVs.length > 0) {
-        resolvedValue = resolveFromStructuredKeyValues(structuredKVs, field, concept);
+        resolvedValue = resolveFromStructuredKeyValues(structuredKVs, field, concept, kvOptions);
       }
 
-      // Tier 3: Conservative factual extraction from product name & descriptions
-      if (!resolvedValue && preparedTexts && concept) {
-        resolvedValue = extractConceptFromTexts(concept, preparedTexts, label);
+      // Tier 3: Description/name prose extraction & preset-chip matching — ONLY enabled for Admin suggestion chips
+      if (!resolvedValue && !isStrictMode && preparedTexts) {
+        if (concept) {
+          resolvedValue = extractConceptFromTexts(concept, preparedTexts, label, productContext);
+        }
+        if (!resolvedValue && Array.isArray(field.presets) && field.presets.length > 0) {
+          resolvedValue = matchPresetChipsInTexts(field, preparedTexts);
+        }
       }
     }
 

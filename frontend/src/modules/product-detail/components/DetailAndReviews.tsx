@@ -80,7 +80,10 @@ export const DetailAndReviews: React.FC<{
 
     const hasCustomSpecs = Array.isArray(customSpecs) && customSpecs.length > 0;
     if ((Array.isArray(specTemplate) && specTemplate.length > 0 && attributes) || hasCustomSpecs) {
-      return buildSpecificationsFromTemplate(specTemplate, attributes, { customSpecs }).map((spec) => ({
+      return buildSpecificationsFromTemplate(specTemplate, attributes, {
+        extractionMode: "strict",
+        customSpecs,
+      }).map((spec) => ({
         rawKey: spec.key,
         label: spec.label,
         value: spec.value,

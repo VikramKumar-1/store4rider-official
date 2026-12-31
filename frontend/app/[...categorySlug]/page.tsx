@@ -387,9 +387,7 @@ async function ProductPageBody({
   const hasBackendSpecs = Array.isArray(product?.specifications);
   const needsTreeResolution = Boolean(product && !hasBackendTemplate && !hasBackendSpecs);
   const needsSpecEnrichment = Boolean(
-    product &&
-      (needsTreeResolution ||
-        (hasBackendTemplate && (!hasBackendSpecs || product.specifications.length <= 1)))
+    product && (needsTreeResolution || (hasBackendTemplate && !hasBackendSpecs))
   );
   const hasRelatedSkus = Boolean(
     Array.isArray(product?.relatedSkus) && product.relatedSkus.some((s: string) => Boolean(s?.trim()))

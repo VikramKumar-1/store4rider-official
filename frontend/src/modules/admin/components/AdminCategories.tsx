@@ -1563,7 +1563,7 @@ export const AdminCategories = () => {
                   Category Specifications & Attributes Template
                 </label>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Define the exact technical specifications and presets shown on product pages in this category. Missing product attributes are also smartly extracted from product descriptions to match these fields.
+                  Define the exact technical specifications shown on product pages in this category. Missing product attributes are automatically filled from clean spec tables, hardened description rules, and matching Quick-Pick preset chips (ignoring FAQs and comparison tables).
                 </p>
               </div>
               <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
